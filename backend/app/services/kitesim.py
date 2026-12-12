@@ -1,0 +1,241 @@
+"""Kitesim 上游客户端（httpx 传输，契约见 PROMPT.md §8）。
+
+对外两个类：
+    KitesimHTTP    —— 薄传输层：url/headers/信封解包/错误码
+    KitesimService —— 领域方法：验证码/注册/登录/号码/套餐/下单/支付/短信
+
+设计说明（ADR：docs/DECISIONS.md）
+* 与 kitesim-tool 的 urllib 版客户端接口保持一致，换 httpx 是为了统一超时、
+  便于测试用 respx 打桩（不新增第二套契约）。
+* 全局节流：最小请求间隔 kitesim_min_interval_ms，最大并发 kitesim_max_concurrency。
+"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+import urllib.parse
+from typing import Any
+
+import httpx
+
+from ..config import settings
+
+UA_PHONE = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+            "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
+
+BIZ_PHONE_PURCHASE = 1
+BIZ_ESIM_ORDER = 2
+
+
+class ApiError(Exception):
+    """上游业务错误（code != 200）或 HTTP 错误。"""
+
+    def __init__(self, code: int | str, message: str, data: Any = None):
+        super().__init__(f"[{code}] {message}")
+        self.code = code
+        self.message = message
+        self.data = data
+
+
+class _Throttle:
+    def __init__(self, min_interval_ms: int, max_concurrency: int):
+        self.min_interval = max(0, min_interval_ms) / 1000.0
+        self.sem = threading.Semaphore(max(1, max_concurrency))
+        self.lock = threading.Lock()
+        self.last = 0.0
+
+    def __enter__(self):
+        self.sem.acquire()
+        with self.lock:
+            wait = self.min_interval - (time.monotonic() - self.last)
+            if wait > 0:
+                time.sleep(wait)
+            self.last = time.monotonic()
+        return self
+
+    def __exit__(self, *exc):
+        self.sem.release()
+        return False
+
+
+_throttle = _Throttle(settings.kitesim_min_interval_ms, settings.kitesim_max_concurrency)
+
+
+class KitesimHTTP:
+    def __init__(self, token: str | None = None, base: str | None = None,
+                 origin: str | None = None, timeout: float = 15.0):
+        self.token = token
+        self.base = (base or settings.kitesim_base).rstrip("/")
+        self.origin = origin or settings.kitesim_origin
+        self.timeout = timeout
+        self.last_raw: str = ""
+
+    def _headers(self, token: str | None = None) -> dict[str, str]:
+        h = {
+            "User-Agent": UA_PHONE,
+            "Origin": self.origin,
+            "Referer": self.origin + "/",
+            "Accept": "application/json, text/plain, */*",
+        }
+        tok = self.token if token is None else token
+        if tok:
+            h["token"] = tok
+        return h
+
+    def request(self, method: str, path: str, body: Any = None,
+                token: str | None = None) -> tuple[int, Any]:
+        url = path if path.startswith("http") else self.base + path
+        with _throttle:
+            try:
+                resp = httpx.request(method, url, json=body, headers=self._headers(token),
+                                     timeout=self.timeout)
+            except httpx.HTTPError as exc:
+                raise ApiError("NETWORK", f"网络错误: {exc}") from exc
+        self.last_raw = resp.text
+        try:
+            return resp.status_code, resp.json()
+        except Exception:
+            return resp.status_code, resp.text
+
+    def call(self, path: str, method: str = "GET", body: Any = None,
+             token: str | None = None) -> Any:
+        status, js = self.request(method, path, body, token)
+        if status != 200:
+            if isinstance(js, dict):
+                raise ApiError(js.get("code", status), js.get("message", "http error"),
+                               js.get("data"))
+            raise ApiError(status, str(js)[:300])
+        if not isinstance(js, dict) or "code" not in js:
+            return js
+        if js["code"] != 200:
+            raise ApiError(js.get("code"), js.get("message"), js.get("data"))
+        return js.get("data")
+
+
+class KitesimService:
+    """高层业务封装。所有方法成功返回上游 data，失败抛 ApiError。"""
+
+    def __init__(self, token: str | None = None, http: KitesimHTTP | None = None):
+        self.http = http or KitesimHTTP(token=token)
+
+    # ---------------- 认证 ----------------
+    def captcha(self) -> dict:
+        return self.http.call("/index/captcha-image-base64")
+
+    def send_email_code(self, email: str):
+        return self.http.call("/index/send-email", "POST", {"email": email})
+
+    def sign_up(self, email: str, password: str, code: str, captcha_code: str,
+                captcha_key: str, invite: str = "", device_id: str = ""):
+        return self.http.call("/index/sign-up", "POST", {
+            "email": email, "pass": password, "code": code, "invite": invite,
+            "captchaCode": captcha_code, "captchaKey": captcha_key,
+            "deviceId": device_id,
+        })
+
+    def sign_in(self, email: str, password: str, captcha_code: str, captcha_key: str) -> str:
+        return self.http.call("/index/sign-in", "POST", {
+            "email": email, "pass": password,
+            "captchaCode": captcha_code, "captchaKey": captcha_key,
+        })
+
+    def user_info(self) -> dict:
+        return self.http.call("/user/info")
+
+    # ---------------- 号码 / 套餐 ----------------
+    def available_numbers(self, country: str) -> list[dict]:
+        return self.http.call(f"/countryCode/getPhoneNumber/{country}") or []
+
+    def number_packages(self, country: str, phone_number: str) -> list[dict]:
+        return self.http.call("/package/getNumberPackageList"
+                              f"?countryCode={country}&phoneNumber={phone_number}") or []
+
+    def buy_number(self, country: str, phone_number: str, package_id: str) -> dict:
+        return self.http.call("/userPhonePurchase/buyPhoneNumberOrder", "POST", {
+            "countryCode": country, "phoneNumber": phone_number, "packageId": package_id,
+            "couponId": None, "autoRenew": 0, "isSelected": 0, "couponType": None,
+            "type": 1, "serviceId": "",
+        })
+
+    def order_detail(self, order_no: str) -> dict:
+        return self.http.call(f"/userPhonePurchase/getOrderDetail?orderNo={order_no}")
+
+    def order_page(self, page: int = 1, size: int = 50, status: int | None = None,
+                   phone: str = "") -> dict:
+        q = f"/userPhonePurchase/getOrderPage?page={page}&size={size}&phone={phone}"
+        if status is not None:
+            q += f"&status={status}"
+        return self.http.call(q)
+
+    def delete_order(self, order_id: int | str):
+        return self.http.call(f"/userPhonePurchase/deleteOrder?id={order_id}")
+
+    # ---------------- 支付 ----------------
+    def pay_methods(self, scene: str = "H5") -> list[dict]:
+        return self.http.call(f"/rechargeMethod/list/{scene}") or []
+
+    def payment_create(self, body: dict) -> dict:
+        return self.http.call("/payment/create", "POST", body)
+
+    def payment_query(self, out_trans_no: str, channel: str,
+                      pay_order_id: str | None = None) -> dict:
+        body = {"originalOrderNo": out_trans_no, "thirdPartyPayChannel": channel}
+        if pay_order_id:
+            body["payOrderId"] = pay_order_id
+        return self.http.call("/payment/query", "POST", body)
+
+    # ---------------- 短信 ----------------
+    def sms(self, order_id: int | str, phone_number: str) -> dict:
+        return self.http.call("/userPhonePurchase/seePhoneNubmerSms"
+                              f"?orderId={order_id}&phoneNumber={phone_number}")
+
+    # ---------------- 组装支付请求 ----------------
+    @staticmethod
+    def build_payment_body(*, order_no: str, amount: float, pay_method: dict,
+                           goods_detail: str = "number", currency: str = "HKD",
+                           os_type: str = "IOS",
+                           business_type: int = BIZ_PHONE_PURCHASE) -> dict:
+        body = {
+            "transBusinessType": business_type,
+            "orderNo": order_no,
+            "amount": amount,
+            "currency": currency,
+            "transType": pay_method.get("transType") or "",
+            "thirdPartyPayChannel": pay_method.get("payChannelCode") or "",
+            "returnUrl": (f"{settings.kitesim_origin}/#/pages/successful/successful"
+                          f"?type={goods_detail}&back=/pages/order/order"),
+            "referUrl": settings.kitesim_origin,
+            "paymentInstitution": pay_method.get("walletType") or "",
+            "goodsDetail": goods_detail,
+            "osType": os_type,
+        }
+        if (pay_method.get("walletType") or "") == "ALIPAYCN":
+            # 必须是紧凑 JSON，带空格会 0012 签名失败
+            body["tradeInformation"] = json.dumps(
+                {"business_type": "5", "other_business_type": goods_detail},
+                separators=(",", ":"))
+        return body
+
+
+def alipay_url(pay_info: dict) -> str:
+    pi = dict(pay_info)
+    action = pi.pop("action")
+    pi.pop("method", None)
+    return action + "&" + urllib.parse.urlencode(pi)
+
+
+def alipay_form(pay_info: dict, form_id: str = "alipaysubmit") -> str:
+    import html
+
+    pi = dict(pay_info)
+    action = pi.pop("action")
+    pi.pop("method", None)
+    out = [f'<form id="{form_id}" name="{form_id}" action="{html.escape(action)}"'
+           ' accept-charset="UTF-8" method="post">']
+    for k, v in pi.items():
+        out.append(f'<input type="hidden" name="{html.escape(k)}"'
+                   f' value="{html.escape(str(v))}" />')
+    out.append("</form>")
+    out.append(f"<script>document.forms['{form_id}'].submit();</script>")
+    return "\n".join(out)

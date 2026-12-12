@@ -1,0 +1,69 @@
+"""pydantic I/O 模型。"""
+from __future__ import annotations
+
+from typing import Any, Generic, TypeVar
+
+from pydantic import BaseModel, Field
+
+T = TypeVar("T")
+
+
+class Envelope(BaseModel, Generic[T]):
+    ok: bool = True
+    data: T | None = None
+
+
+class ErrBody(BaseModel):
+    code: str
+    message: str
+
+
+class ErrEnvelope(BaseModel):
+    ok: bool = False
+    error: ErrBody
+
+
+class LoginIn(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class PasswordIn(BaseModel):
+    old_password: str
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class RegisterIn(BaseModel):
+    count: int = Field(default=1, ge=1, le=5)
+    password: str | None = Field(default=None, max_length=64)
+    invite: str = ""
+    country: str | None = None
+
+
+class AccountPatch(BaseModel):
+    status: str | None = None
+    note: str | None = None
+
+
+class OrderIn(BaseModel):
+    account_id: int
+    phone_number: str
+    country: str = "CA"
+    package_id: str | None = None
+    pay_method_id: int = 2
+
+
+class NumberPatch(BaseModel):
+    is_public: bool | None = None
+    label: str | None = None
+
+
+class SettingsIn(BaseModel):
+    values: dict[str, Any]
+
+
+class Paged(BaseModel):
+    items: list[Any]
+    total: int
+    page: int
+    size: int

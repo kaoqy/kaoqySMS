@@ -1,0 +1,53 @@
+import os
+import tempfile
+
+# 必须在导入 app 之前设置环境，config 在 import 时读取 env
+_TMP = tempfile.mkdtemp(prefix="kaoqysms-test-")
+os.environ["DATA_DIR"] = _TMP
+os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(_TMP, "test.db")
+os.environ["SESSION_SECRET"] = "test-secret-0123456789abcdef0123456789"
+os.environ["ADMIN_USERNAME"] = "admin"
+os.environ["ADMIN_PASSWORD"] = "test12345"
+os.environ["FERNET_KEY"] = ""
+os.environ["TG_ENABLED"] = "false"
+os.environ["KEEPALIVE_ENABLED"] = "false"
+os.environ["KAOQYSMS_DISABLE_SCHEDULER"] = "1"
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from backend.app.db import init_db  # noqa: E402
+from backend.app.main import app  # noqa: E402
+from backend.app.services import settings_store  # noqa: E402
+from backend.app.services.bootstrap import seed_admin_if_needed  # noqa: E402
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _prepare_db():
+    init_db()
+    seed_admin_if_needed()
+    yield
+
+
+@pytest.fixture()
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture()
+def admin_client(client):
+    resp = client.post("/api/admin/login", json={"username": "admin", "password": "test12345"})
+    assert resp.status_code == 200, resp.text
+    return client
+
+
+@pytest.fixture(autouse=True)
+def _reset_state():
+    from backend.app.security import rate_limiter
+
+    settings_store.invalidate()
+    rate_limiter._hits.clear()
+    yield
+    settings_store.invalidate()
+    rate_limiter._hits.clear()

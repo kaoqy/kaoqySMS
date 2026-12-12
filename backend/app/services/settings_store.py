@@ -1,0 +1,113 @@
+"""设置读写：env 为默认值，settings 表覆盖；带进程内缓存。"""
+from __future__ import annotations
+
+import threading
+from typing import Any
+
+from ..config import settings as env
+from ..db import SessionLocal
+from ..models import Setting
+
+DEFAULTS: dict[str, Any] = {
+    "tg_enabled": env.tg_enabled,
+    "tg_bot_token": env.tg_bot_token,
+    "tg_chat_id": env.tg_chat_id,
+    "tg_on_sms": env.tg_on_sms,
+    "tg_on_order_paid": env.tg_on_order_paid,
+    "tg_on_register": env.tg_on_register,
+    "tg_on_error": env.tg_on_error,
+    "mail_provider": env.mail_provider,
+    "mail_base": env.mail_base,
+    "mail_admin_password": env.mail_admin_password,
+    "mail_domain": env.mail_domain,
+    "sms_poll_interval": env.sms_poll_interval,
+    "sms_poll_idle_interval": env.sms_poll_idle_interval,
+    "order_poll_interval": env.order_poll_interval,
+    "order_poll_timeout": env.order_poll_timeout,
+    "keepalive_enabled": env.keepalive_enabled,
+    "keepalive_window_start": env.keepalive_window_start,
+    "keepalive_window_end": env.keepalive_window_end,
+    "public_rate_limit": env.public_rate_limit,
+    "register_default_country": env.kitesim_default_country,
+    "register_concurrency": 1,
+    "kitesim_pay_method_id": env.kitesim_pay_method_id,
+    "kitesim_trial_package_id": env.kitesim_trial_package_id,
+    "kitesim_fallback_package_id": env.kitesim_fallback_package_id,
+    "kitesim_min_interval_ms": env.kitesim_min_interval_ms,
+    "kitesim_max_concurrency": env.kitesim_max_concurrency,
+    "mail_admin_header": env.mail_admin_header,
+}
+
+SECRET_KEYS = {"tg_bot_token", "mail_admin_password"}
+
+_lock = threading.Lock()
+_cache: dict[str, Any] | None = None
+
+
+def _load() -> dict[str, Any]:
+    global _cache
+    with _lock:
+        if _cache is None:
+            data = dict(DEFAULTS)
+            try:
+                with SessionLocal() as db:
+                    for row in db.query(Setting).all():
+                        if isinstance(row.value, dict) and "v" in row.value:
+                            data[row.key] = row.value["v"]
+            except Exception:
+                pass
+            _cache = data
+        return _cache
+
+
+def invalidate() -> None:
+    global _cache
+    with _lock:
+        _cache = None
+
+
+def get(key: str, default: Any = None) -> Any:
+    return _load().get(key, DEFAULTS.get(key, default))
+
+
+def get_int(key: str, default: int = 0) -> int:
+    try:
+        return int(get(key, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def get_bool(key: str, default: bool = False) -> bool:
+    v = get(key, default)
+    if isinstance(v, bool):
+        return v
+    return str(v).lower() in ("1", "true", "yes", "on")
+
+
+def all_values(mask: bool = True) -> dict[str, Any]:
+    from ..security import mask_secret
+
+    data = dict(_load())
+    if mask:
+        for k in SECRET_KEYS:
+            if data.get(k):
+                data[k] = mask_secret(str(data[k]))
+    return data
+
+
+def set_many(values: dict[str, Any]) -> dict[str, Any]:
+    allowed = {k: v for k, v in values.items() if k in DEFAULTS}
+    skip_secrets = {k for k, v in allowed.items()
+                    if k in SECRET_KEYS and (v is None or "*" in str(v))}
+    for k in skip_secrets:
+        allowed.pop(k, None)
+    with SessionLocal() as db:
+        for k, v in allowed.items():
+            row = db.get(Setting, k)
+            if row:
+                row.value = {"v": v}
+            else:
+                db.add(Setting(key=k, value={"v": v}))
+        db.commit()
+    invalidate()
+    return all_values()

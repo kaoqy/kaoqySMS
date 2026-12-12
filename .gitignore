@@ -1,0 +1,43 @@
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# runtime data
+data/
+.kitesim/
+.localtest/
+.setup-test/
+*.db
+*.db-wal
+*.db-shm
+smoke.out.log
+smoke.err.log
+cj.txt
+spa.html
+
+# node
+node_modules/
+frontend/dist/
+frontend/.vite/
+
+# env / secrets
+.env
+.env.local
+
+# build
+backend/app/static/
+
+# test / lint caches
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# editors
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

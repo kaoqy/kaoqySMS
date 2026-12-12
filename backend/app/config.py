@@ -1,0 +1,96 @@
+"""全局配置：env 作为默认值，DB settings 表可覆盖（见 services/settings_store.py）。"""
+from __future__ import annotations
+
+import os
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _default_data_dir() -> str:
+    return os.environ.get("DATA_DIR") or str(Path(__file__).resolve().parent.parent / "data")
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
+
+    app_name: str = "kaoqySMS"
+    app_version: str = "0.1.0"
+    host: str = "0.0.0.0"
+    port: int = 8000
+    log_level: str = "INFO"
+    tz: str = "Asia/Shanghai"
+    data_dir: str = ""
+    database_url: str = ""
+    allowed_origins: str = "http://localhost:8000,http://127.0.0.1:8000"
+
+    # security
+    session_secret: str = "dev-only-change-me-32bytes-minimum"
+    fernet_key: str = ""
+    cookie_secure: bool = False
+    session_days: int = 7
+    admin_username: str = "admin"
+    admin_password: str = "admin12345"
+    public_rate_limit: int = 6
+
+    # temp mail
+    mail_provider: str = "cf_admin_api"
+    mail_base: str = "https://temp-mail.api.kaoqy.me"
+    mail_admin_password: str = ""
+    mail_admin_header: str = "x-admin-auth"
+    mail_domain: str = "kaoqy.me"
+    mail_static_pool: str = ""
+
+    # kitesim upstream
+    kitesim_base: str = "https://api.kitesim.co"
+    kitesim_origin: str = "https://h5.kitesim.co"
+    kitesim_default_country: str = "CA"
+    kitesim_trial_package_id: str = "1958014808238002177"
+    kitesim_fallback_package_id: str = "1958014854161436673"
+    kitesim_pay_method_id: int = 2
+    kitesim_min_interval_ms: int = 300
+    kitesim_max_concurrency: int = 2
+
+    # polling / keepalive
+    sms_poll_interval: int = 5
+    sms_poll_idle_interval: int = 60
+    order_poll_interval: int = 10
+    order_poll_timeout: int = 1800
+    keepalive_enabled: bool = True
+    keepalive_window_start: str = "02:00"
+    keepalive_window_end: str = "06:00"
+
+    # telegram
+    tg_enabled: bool = False
+    tg_bot_token: str = ""
+    tg_chat_id: str = ""
+    tg_on_sms: bool = True
+    tg_on_order_paid: bool = True
+    tg_on_register: bool = True
+    tg_on_error: bool = True
+    tg_template_sms: str = "\U0001F4E9 <b>{label}</b> {phone}"
+
+    @property
+    def data_path(self) -> Path:
+        p = Path(self.data_dir) if self.data_dir else Path(_default_data_dir())
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def db_url(self) -> str:
+        if self.database_url:
+            return self.database_url
+        return "sqlite:///" + str(self.data_path / "kaoqysms.db")
+
+    @property
+    def origins(self) -> list[str]:
+        return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()
