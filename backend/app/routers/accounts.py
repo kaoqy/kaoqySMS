@@ -3,19 +3,22 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..deps import audit, current_admin
+from ..deps import audit, current_admin, no_store, site_write_guard
 from ..errors import fail
 from ..expiry import shanghai_now
-from ..models import Account, AccountStatus, Admin, Number, Order, OrderStatus
+from ..models import Account, AccountStatus, Admin, Number, Order, OrderStatus, Proxy
 from ..schemas import AccountCreate, AccountPatch, RegisterIn
 from ..security import decrypt, encrypt
 from ..services import account_ops, settings_store
 from ..services import register as register_service
 from ..services import sync as sync_service
 from ..services.kitesim import ApiError
+from ..services.proxy_config import ProxyConfigError, http_proxy
+from .proxies import ProxyBinding, proxy_summary
 
 router = APIRouter()
 
@@ -25,6 +28,7 @@ def _serialize(a: Account) -> dict:
         "id": a.id, "email": a.email, "kitesim_user_id": a.kitesim_user_id,
         "status": a.status, "register_state": a.register_state,
         "balance": a.balance, "note": a.note, "last_error": a.last_error,
+        "proxy_id": a.proxy_id,
         "last_login_at": a.last_login_at.isoformat() if a.last_login_at else None,
         "next_keepalive_at": a.next_keepalive_at.isoformat() if a.next_keepalive_at else None,
         "token_updated_at": a.token_updated_at.isoformat() if a.token_updated_at else None,
@@ -135,6 +139,52 @@ def get_account(account_id: int, db: Session = Depends(get_db),
     return {"ok": True, "data": data}
 
 
+def _account_for_proxy(db: Session, account_id: int) -> Account:
+    if not 1 <= account_id <= 2**63 - 1:
+        fail(404, "NOT_FOUND", "账号不存在")
+    account = db.get(Account, account_id)
+    if account is None:
+        fail(404, "NOT_FOUND", "账号不存在")
+    return account
+
+
+@router.get("/accounts/{account_id}/proxy", dependencies=[Depends(no_store)])
+def get_account_proxy(account_id: int, db: Session = Depends(get_db),
+                      _: Admin = Depends(current_admin)):
+    account = _account_for_proxy(db, account_id)
+    proxy = db.get(Proxy, account.proxy_id) if account.proxy_id is not None else None
+    return {"ok": True, "data": {"proxy_id": account.proxy_id,
+                                  "proxy": proxy_summary(proxy) if proxy is not None else None}}
+
+
+@router.patch("/accounts/{account_id}/proxy", dependencies=[Depends(no_store), Depends(site_write_guard)])
+def patch_account_proxy(account_id: int, body: ProxyBinding, request: Request,
+                        db: Session = Depends(get_db), admin: Admin = Depends(current_admin)):
+    account = _account_for_proxy(db, account_id)
+    proxy = None
+    if body.proxy_id is not None:
+        proxy = db.get(Proxy, body.proxy_id)
+        if proxy is None:
+            fail(404, "NOT_FOUND", "代理不存在")
+        try:
+            http_proxy(proxy)
+        except ProxyConfigError as exc:
+            fail(409, "PROXY_UNAVAILABLE", str(exc))
+    account.proxy_id = body.proxy_id
+    try:
+        audit(db, actor=f"admin:{admin.username}", action="account_proxy_bind",
+              target_type="account", target_id=account_id, payload={"proxy_id": body.proxy_id},
+              ip=request.client.host if request.client else None)
+    except IntegrityError:
+        db.rollback()
+        fail(409, "PROXY_UNAVAILABLE", "绑定失败，账号或代理已变更，请刷新后重试")
+    except SQLAlchemyError:
+        db.rollback()
+        fail(500, "PROXY_STORAGE_ERROR", "无法保存账号代理绑定")
+    return {"ok": True, "data": {"proxy_id": account.proxy_id,
+                                  "proxy": proxy_summary(proxy) if proxy is not None else None}}
+
+
 @router.post("/accounts/{account_id}/sync-numbers")
 def sync_numbers(account_id: int, request: Request, db: Session = Depends(get_db),
                  admin: Admin = Depends(current_admin)):
@@ -180,7 +230,10 @@ def verify_account(account_id: int, db: Session = Depends(get_db),
     account = db.get(Account, account_id)
     if not account:
         fail(404, "NOT_FOUND", "账号不存在")
-    info = account_ops.touch_user_info(db, account)
+    try:
+        info = account_ops.touch_user_info(db, account)
+    except ApiError as exc:
+        fail(502, "UPSTREAM_ERROR", exc.message)
     if info is None:
         account.status = AccountStatus.need_relogin.value
         db.commit()
@@ -235,16 +288,18 @@ def available_numbers(account_id: int, country: str = "CA",
     if not account:
         fail(404, "NOT_FOUND", "账号不存在")
 
-    kite = account_ops.get_client(account)
     try:
-        raw = kite.available_numbers(country)
-    except ApiError as exc:
-        if str(exc.code) == "401":
+        kite = account_ops.get_client(account)
+        try:
+            raw = kite.available_numbers(country)
+        except ApiError as exc:
+            if str(exc.code) != "401":
+                raise
             account_ops.login_account(db, account)
             kite = account_ops.get_client(account)
             raw = kite.available_numbers(country)
-        else:
-            fail(502, "UPSTREAM_ERROR", f"拉取号码失败：{exc.message}")
+    except ApiError as exc:
+        fail(502, "UPSTREAM_ERROR", f"拉取号码失败：{exc.message}")
 
     if not raw:
         return {"ok": True, "data": {"items": [], "batch_id": None,
@@ -296,8 +351,8 @@ def number_packages(country: str = "CA", phone: str = "",
                     db: Session = Depends(get_db), _: Admin = Depends(current_admin)):
     if not phone:
         fail(422, "VALIDATION", "需要 phone 参数")
-    kite = account_ops.get_client(db.query(Account).first() or Account(email="x"))
     try:
+        kite = account_ops.get_client(db.query(Account).first() or Account(email="x"))
         return {"ok": True, "data": kite.number_packages(country, phone)}
     except ApiError as exc:
         fail(502, "UPSTREAM_ERROR", exc.message)

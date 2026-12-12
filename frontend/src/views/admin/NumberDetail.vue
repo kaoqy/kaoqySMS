@@ -12,14 +12,14 @@
         <header class="detail-head">
           <div class="detail-identity">
             <p class="eyebrow">NUMBER RECORD <span class="mono">/ {{ detail.country_code }}</span></p>
-            <h2 id="detail-number-title" class="number-title mono">{{ detail.phone_display }}</h2>
+            <h2 id="detail-number-title" class="number-title mono">{{ formatPhone(detail.phone_number, detail.phone_display) }}</h2>
             <div class="status-line">
               <StatusTag :status="detail.status" />
               <span v-if="detail.label" class="faint">{{ detail.label }}</span>
             </div>
           </div>
           <div class="detail-actions">
-            <CopyButton :text="detail.phone_display" label="复制号码" variant="outline" />
+            <CopyButton :text="detail.phone_number" label="复制号码" variant="outline" />
             <AppButton size="sm" variant="primary" :disabled="!detail.renewable" :title="detail.renewable ? '延长有效期' : '此号码暂不可续费'" @click="showRenew = true">
               <template #icon><Icon name="sync" :size="15" /></template>
               续费号码
@@ -57,9 +57,9 @@
             <p v-if="detail.is_public && detail.status === 'active' && detail.public_slug" class="public-url">
               <a :href="`/n/${detail.public_slug}`" target="_blank" rel="noopener noreferrer" class="mono">/n/{{ detail.public_slug }} <Icon name="external" :size="14" /></a>
             </p>
-            <p v-else class="faint">{{ detail.status !== 'active' ? '只有生效号码才会在前台展示。' : '此号码目前没有公开链接。' }}</p>
+            <p v-else class="faint">{{ detail.owner_user_id != null ? '此号码已兑换，短信保持私有。' : detail.status !== 'active' ? '只有生效号码才会在前台展示。' : '此号码目前没有公开链接。' }}</p>
           </div>
-          <NumberVisibility :model-value="detail.is_public" :phone="detail.phone_display" :available="detail.status === 'active'" :disabled="loading || polling || toggling" @update:model-value="togglePublic" />
+          <NumberVisibility :model-value="detail.is_public" :phone="formatPhone(detail.phone_number, detail.phone_display)" :available="detail.status === 'active' && detail.owner_user_id == null" :disabled="loading || polling || toggling" @update:model-value="togglePublic" />
         </div>
       </template>
       <DeskState v-else-if="loading && !infoError" kind="loading" icon="clock" title="正在读取号码资料…" />
@@ -73,9 +73,9 @@
           <p v-if="!smsError" class="faint">已加载 <strong class="mono">{{ items.length }}</strong> 条短信</p>
         </div>
         <div class="inbox-actions">
-          <AppButton size="sm" variant="outline" :loading="polling" :disabled="loading || toggling || !detail" @click="poll">
+          <AppButton size="sm" variant="outline" :loading="polling" :disabled="loading || toggling || detail?.status !== 'active'" @click="poll">
             <template #icon><Icon name="zap" :size="15" /></template>
-            立即抓取
+            加入后台轮询
           </AppButton>
           <RefreshButton :cooldown-seconds="2" :loading="loading || polling || toggling" @refresh="load()" />
         </div>
@@ -96,7 +96,7 @@
         :items="items"
         :loading="loading && !items.length"
         empty-title="此号码还没有收到短信"
-        empty-hint="可以点「立即抓取」检查新消息，或等待下一轮后台轮询。"
+        empty-hint="短信由后台错峰抓取；可加入高频轮询，稍后再刷新查看。"
       />
     </section>
 
@@ -127,7 +127,7 @@ import SmsList from '@/components/SmsList.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { apiGet, apiPatch, apiPost, ApiError } from '@/api/client'
 import type { AdminNumber, AdminNumberDetail, AdminSms, AdminSmsResponse } from '@/api/types'
-import { formatAmount } from '@/utils/format'
+import { formatAmount, formatPhone } from '@/utils/format'
 import { fullTime, shortTime } from '@/utils/time'
 
 const route = useRoute()
@@ -152,7 +152,7 @@ function failure(reason: unknown) {
   return reason instanceof ApiError ? reason.message : '请稍后刷新重试。'
 }
 
-async function load(live = false) {
+async function load() {
   if (loadingInFlight || toggling.value) return
   if (!Number.isInteger(id) || id < 1) {
     infoError.value = '号码编号无效，请从号码清单重新打开。'
@@ -162,7 +162,7 @@ async function load(live = false) {
   loadingInFlight = true
   loading.value = true
   const [sms, info] = await Promise.allSettled([
-    apiGet<AdminSmsResponse>(`/admin/numbers/${id}/sms`, { live: live ? 1 : 0, limit: 200 }),
+    apiGet<AdminSmsResponse>(`/admin/numbers/${id}/sms`, { limit: 200 }),
     apiGet<AdminNumberDetail>(`/admin/numbers/${id}`),
   ])
   if (info.status === 'fulfilled') {
@@ -212,9 +212,8 @@ async function poll() {
   if (!detail.value || polling.value || loading.value || toggling.value) return
   polling.value = true
   try {
-    const data = await apiPost<{ added: number }>(`/admin/numbers/${id}/sms/poll`)
-    if (data.added > 0) message.success(`新增 ${data.added} 条短信`)
-    else message.info('暂时没有新短信')
+    await apiPost(`/admin/numbers/${id}/sms/poll`)
+    message.success('已标记为高频号码，请稍后刷新查看')
     reloadAfter = false
     await load()
   } catch (err) {
@@ -235,7 +234,7 @@ watch(auto, (on) => {
   }, 5000) : undefined
 })
 
-onMounted(() => { void load(true) })
+onMounted(() => { void load() })
 onUnmounted(() => { if (timer !== undefined) window.clearInterval(timer) })
 </script>
 

@@ -8,7 +8,7 @@
         <article>
           <header class="message-head">
             <h3>{{ item.sender || '未知发送方' }}</h3>
-            <time v-if="item.send_time" :title="item.send_time" :datetime="item.send_time">{{ shortTime(item.send_time) }}</time>
+            <time v-if="item.send_time" :title="item.send_time" :datetime="item.send_time">{{ dateTime(item.send_time, 'upstream') }}</time>
             <span v-else class="faint">时间未知</span>
           </header>
           <p class="message-text">{{ item.content }}</p>
@@ -37,7 +37,7 @@ import EmptyState from './EmptyState.vue'
 import Icon from './Icon.vue'
 import type { PublicSms } from '@/api/types'
 import { copyText } from '@/utils/clipboard'
-import { shortTime } from '@/utils/time'
+import { dateTime } from '@/utils/time'
 
 withDefaults(defineProps<{ items: PublicSms[]; loading?: boolean; emptyTitle?: string; emptyHint?: string }>(), {
   loading: false,

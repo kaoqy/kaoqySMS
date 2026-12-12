@@ -19,6 +19,17 @@ export function formatAmount(amount: number | null, currency: string | null): st
   return code ? `${num} ${code}` : num
 }
 
+/** Display NANP lines as +1 (613) 490-7519, preserving a masked last four. */
+export function formatPhone(phone: string, display = ''): string {
+  const value = phone.trim() || display.trim()
+  const compact = value.replace(/[+()（）.\s-]/g, '')
+  const nanp = /^1(\d{3})(\d{3})(\d{4}|\*{4})$/.exec(compact)
+  if (nanp) return `+1 (${nanp[1]}) ${nanp[2]}-${nanp[3]}`
+  const cnMobile = /^(86)(1\d{2})(\d{4})(\d{4})$/.exec(compact)
+  if (cnMobile) return `+${cnMobile.slice(1).join(' ')}`
+  return display.trim() || (/^\d{7,15}$/.test(value) ? `+${value}` : value)
+}
+
 export function formatInt(n: number | null | undefined): string {
   if (n === null || n === undefined) return '--'
   return new Intl.NumberFormat('zh-CN').format(n)

@@ -5,8 +5,10 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Barrier, Event
+from unittest.mock import patch
 
 from backend.app.expiry import expiry_fields, expiry_iso, parse_upstream_time, service_expiry
+from backend.app.schedule import PollPlan, sms_interval_seconds
 from backend.app.traffic import RateLimiter, RefreshCache
 from backend.app.upstream_throttle import UpstreamCooldown, UpstreamThrottle, retry_after_delay
 
@@ -48,6 +50,29 @@ class ExpiryTest(unittest.TestCase):
             "expire_at": None, "remaining_seconds": None, "days_left": None,
             "expired": False, "expiring_soon": False,
         })
+
+
+class PollPlanTest(unittest.TestCase):
+    def test_scheduler_window_uses_shanghai_midnight_and_five_am(self):
+        for utc_hour, expected in [(15, (10, 30)), (16, (30, 60)), (20, (30, 60)), (21, (10, 30))]:
+            at = datetime(2040, 1, 1, utc_hour, tzinfo=timezone.utc)
+            with patch("backend.app.schedule.secrets.randbelow", side_effect=lambda n: 0):
+                self.assertEqual(sms_interval_seconds(at), expected[0])
+            with patch("backend.app.schedule.secrets.randbelow", side_effect=lambda n: n - 1):
+                self.assertEqual(sms_interval_seconds(at), expected[1])
+
+    def test_initial_spread_and_independent_post_attempt_intervals(self):
+        plan = PollPlan()
+        knobs = {"night": False, "hot_min": 5, "idle_max": 60}
+        with patch("backend.app.schedule.secrets.randbelow", side_effect=[0, 1999, 0, 9999]):
+            self.assertEqual(plan.due(100.0, {1: True, 2: False}, **knobs), [])
+        self.assertEqual(plan.due(102.0, {1: True, 2: False}, **knobs), [1])
+        with patch("backend.app.schedule.secrets.randbelow", return_value=0):
+            plan.finished(1, 103.0, **knobs)
+            plan.finished(2, 111.0, **{**knobs, "night": True})
+        self.assertEqual(plan.next_poll_at, {1: 113.0, 2: 156.0})
+        self.assertEqual(plan.due(114.0, {1: True}, **knobs), [1])
+        self.assertNotIn(2, plan.next_poll_at)
 
 
 class RateLimiterTest(unittest.TestCase):

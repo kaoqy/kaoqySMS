@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 import jwt
 from argon2 import PasswordHasher
@@ -56,23 +57,31 @@ def decrypt(token: str) -> str:
         return ""
 
 
-def create_session_token(subject: str) -> str:
+def create_session_token(subject: str, kind: Literal["admin", "user"] = "admin", *,
+                         version: int = 0) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": subject,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(days=settings.session_days)).timestamp()),
         "iss": settings.app_name,
+        "role": kind,
+        "ver": version,
     }
     return jwt.encode(payload, settings.session_secret, algorithm="HS256")
 
 
-def decode_session_token(token: str) -> dict | None:
+def decode_session_token(token: str, kind: Literal["admin", "user"] = "admin") -> dict | None:
     try:
-        return jwt.decode(token, settings.session_secret, algorithms=["HS256"],
-                          issuer=settings.app_name)
-    except Exception:
-        return None
+        payload = jwt.decode(token, settings.session_secret, algorithms=["HS256"],
+                             issuer=settings.app_name, options={"require": ["sub", "iat", "exp"]})
+        # v0.1.3 及之前只签发过管理员会话。无 role 的旧 token 不允许进入站点域。
+        role = payload.get("role", "admin")
+        if role == kind and isinstance(payload.get("sub"), str):
+            return payload
+    except (jwt.InvalidTokenError, TypeError, ValueError, OverflowError):
+        pass
+    return None
 
 
 def mask_secret(value: str | None, keep: int = 4) -> str:
@@ -83,10 +92,16 @@ def mask_secret(value: str | None, keep: int = 4) -> str:
     return value[:keep] + "*" * 6 + value[-keep:]
 
 
-def mask_phone(phone: str) -> str:
-    if not phone or len(phone) < 7:
-        return phone or ""
-    return f"+{phone[0]} {phone[1:4]}****{phone[-3:]}"
+def mask_phone(phone: str, mode: Literal["tail4", "middle"] = "tail4") -> str:
+    digits = "".join(c for c in (phone or "") if c.isascii() and c.isdigit())
+    if len(digits) < 7:
+        return "****"
+    if mode == "middle" and len(digits) >= 10:
+        return f"+{digits[:4]} **** {digits[-4:]}"
+    prefix = digits[:-4]
+    if len(digits) == 11 and digits.startswith("1"):
+        return f"+1 ({prefix[1:4]}) {prefix[4:]}-****"
+    return f"+{prefix}****"
 
 
 rate_limiter = RateLimiter()

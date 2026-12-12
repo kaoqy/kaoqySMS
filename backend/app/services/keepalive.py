@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..db import session_scope
 from ..models import Account, AccountStatus
-from . import account_ops, notify, settings_store
+from . import account_ops, settings_store
 from .kitesim import ApiError
 
 log = logging.getLogger("kaoqysms.keepalive")
@@ -55,7 +55,6 @@ def keepalive_one(account_id: int, force: bool = False) -> dict:
             account.status = AccountStatus.need_relogin.value
             account.last_error = str(exc)
             db.commit()
-            notify.push_error(db, "保活", f"account#{account_id}: {exc}")
             return {"ok": False, "relogin": False, "message": str(exc)}
         return {"ok": True, "relogin": True, "message": "已重新登录"}
 

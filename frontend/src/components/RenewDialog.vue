@@ -15,7 +15,7 @@
     <template v-if="step === 'pick'">
       <div class="renew-number">
         <p class="eyebrow">NUMBER <span v-if="countryCode || options?.country_code">/ {{ countryCode || options?.country_code }}</span></p>
-        <p class="mono">{{ phoneDisplay || options?.phone_number || '—' }}</p>
+        <p class="mono">{{ formatPhone(phoneDisplay || options?.phone_number || '') || '—' }}</p>
       </div>
       <DeskState v-if="loading" kind="loading" icon="clock" title="正在读取续费套餐…" />
       <DeskState v-else-if="error && !options" kind="error" title="无法读取续费套餐" :hint="error">
@@ -45,7 +45,7 @@
     <div v-else-if="step === 'done'" class="renew-done" role="status">
       <Icon name="checkCircle" :size="23" />
       <div>
-        <p>号码 <strong class="mono">{{ phoneDisplay || order?.phone_display || '—' }}</strong> 已续费</p>
+        <p>号码 <strong class="mono">{{ formatPhone(phoneDisplay || order?.phone_display || '') || '—' }}</strong> 已续费</p>
         <p class="faint renew-hint">返回号码页面即可查看更新后的有效期。</p>
       </div>
     </div>
@@ -77,7 +77,7 @@ import PaymentTicket from './admin/PaymentTicket.vue'
 import Icon from './Icon.vue'
 import { apiGet, apiPost } from '@/api/client'
 import type { OrderCheckResult, OrderCreated, RenewOptions } from '@/api/types'
-import { formatAmount } from '@/utils/format'
+import { formatAmount, formatPhone } from '@/utils/format'
 
 const props = withDefaults(defineProps<{
   modelValue: boolean

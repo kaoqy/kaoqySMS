@@ -3,14 +3,18 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from fastapi import Cookie, Depends, HTTPException, Request
+from fastapi import Cookie, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
+from .config import settings
 from .db import get_db
-from .models import Admin, AuditLog
+from .models import Admin, AuditLog, User
 from .security import decode_session_token
 
 SESSION_COOKIE = "kaoqysms_session"
+SITE_COOKIE = "site_session"
+SITE_COOKIE_PATH = "/api/site"
+NO_STORE = {"Cache-Control": "no-store"}
 
 
 def current_admin(
@@ -28,6 +32,38 @@ def current_admin(
     if not admin:
         raise HTTPException(status_code=401, detail={"code": "AUTH_FAILED", "message": "账号不存在"})
     return admin
+
+
+def current_user(token: str | None = Cookie(default=None, alias=SITE_COOKIE),
+                 db: Session = Depends(get_db)) -> User:
+    if not token:
+        raise HTTPException(status_code=401, detail={"code": "AUTH_REQUIRED", "message": "请先登录站点账号"},
+                            headers=NO_STORE)
+    payload = decode_session_token(token, kind="user")
+    user = (db.query(User).filter(User.username == payload["sub"], User.status == "active").first()
+            if payload else None)
+    if not payload or not user or payload.get("ver") != user.auth_version:
+        raise HTTPException(status_code=401, detail={"code": "AUTH_FAILED", "message": "站点会话已失效"},
+                            headers=NO_STORE)
+    return user
+
+
+def no_store(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+
+
+def site_write_guard(request: Request) -> None:
+    """Block browser cross-site form posts; allow same-origin and configured CORS callers."""
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return
+    if request.headers.get("sec-fetch-site") == "cross-site":
+        raise HTTPException(status_code=403, detail={"code": "FORBIDDEN", "message": "禁止跨站写入"},
+                            headers=NO_STORE)
+    origin = request.headers.get("origin")
+    if origin is not None and origin != f"{request.url.scheme}://{request.url.netloc}" \
+            and origin not in settings.origins and request.headers.get("sec-fetch-site") != "same-origin":
+        raise HTTPException(status_code=403, detail={"code": "FORBIDDEN", "message": "请求来源不受信任"},
+                            headers=NO_STORE)
 
 
 def audit(db: Session, *, actor: str, action: str, target_type: str | None = None,

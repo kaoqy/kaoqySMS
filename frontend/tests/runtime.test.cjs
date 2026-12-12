@@ -1,8 +1,10 @@
 const assert = require('node:assert/strict')
 const { readFileSync } = require('node:fs')
-const { resolve } = require('node:path')
+const { dirname, resolve } = require('node:path')
 const { test } = require('node:test')
 const ts = require('typescript')
+const { compileScript, parse } = require('vue/compiler-sfc')
+const { createRouter, createMemoryHistory } = require('vue-router')
 
 // Exercise the same small TS modules under Node without a Vite/runtime dependency.
 function loadPureModule(name) {
@@ -15,6 +17,7 @@ function loadPureModule(name) {
 
 const { expiryTimestamp, secondsBeforeExpiry, numberValidity } = loadPureModule('expiry')
 const { readRetryAfter, refreshDeadline, cooldownSeconds } = loadPureModule('refresh')
+const { formatPhone } = loadPureModule('format')
 
 const instant = Date.UTC(2026, 11, 12, 4, 0, 0)
 
@@ -65,4 +68,73 @@ test('refresh cooldown uses a deadline and cannot be shortened by later response
   assert.equal(cooldownSeconds(second, instant + 20_000), 0)
   assert.equal(refreshDeadline(second, 8, instant + 5_000), second)
   assert.equal(refreshDeadline(second, Number.NaN, instant), second)
+})
+
+test('NANP phone presentation keeps the country code and accepts legacy formatting', () => {
+  assert.equal(formatPhone('16134907519', '+1 6134907519'), '+1 (613) 490-7519')
+  assert.equal(formatPhone('', '+1 6134907519'), '+1 (613) 490-7519')
+  assert.deepEqual(['16135550142', '14165550117', '12125550184'].map(n => formatPhone(n)),
+    ['+1 (613) 555-0142', '+1 (416) 555-0117', '+1 (212) 555-0184'])
+  assert.equal(formatPhone('+1 613490****'), '+1 (613) 490-****')
+  assert.equal(formatPhone('+1 （613）490-7519'), '+1 (613) 490-7519')
+  assert.equal(formatPhone('442079460958', '+44 20 7946 0958'), '+44 20 7946 0958')
+  assert.equal(formatPhone('+1 (613) 490-****'), '+1 (613) 490-****')
+})
+
+// Use the real route records and guard with in-memory history and SFC loader fixtures.
+// A browser/build still exercises the emitted chunks and actual component rendering.
+test('new route components compile and resolve with the expected role guards', async () => {
+  const site = { active: false, async me() { return this.active } }
+  const fakeModules = {
+    'vue-router': { createRouter, createWebHistory: createMemoryHistory },
+    '@/api/client': { apiGet: async () => ({ needs_setup: false }) },
+    '@/stores/siteAuth': { useSiteAuthStore: () => site },
+  }
+  const root = resolve(__dirname, '../src')
+  const compiled = new Map()
+  function component(name) {
+    const filename = resolve(root, name.slice(2))
+    if (compiled.has(filename)) return compiled.get(filename)
+    const { errors, descriptor } = parse(readFileSync(filename, 'utf8'), { filename })
+    assert.deepEqual(errors, [])
+    const script = compileScript(descriptor, {
+      id: filename, inlineTemplate: true,
+      fs: { fileExists(path) { try { readFileSync(path); return true } catch { return false } },
+        readFile: (path) => readFileSync(path, 'utf8') },
+      // No runtime evaluation of components in this unit test.
+    })
+    const entry = { default: { name: filename.slice(dirname(filename).length + 1), __file: filename } }
+    assert.ok(script.content.includes('export default'))
+    compiled.set(filename, entry)
+    return entry
+  }
+  const text = readFileSync(resolve(root, 'router/index.ts'), 'utf8')
+  const { outputText } = ts.transpileModule(text, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020,
+  } })
+  const storage = new Map()
+  const doc = { title: '' }
+  const exports = {}
+  Function('require', 'exports', 'document', 'localStorage', outputText)(
+    (name) => name.endsWith('.vue') ? component(name) : fakeModules[name], exports, doc,
+    { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
+  )
+  const router = exports.default
+  const go = async (path, name, title) => {
+    await router.push(path)
+    assert.equal(router.currentRoute.value.name, name)
+    assert.equal(doc.title, `${title} · kaoqySMS`)
+  }
+  await go('/shop', 'siteLogin', '站点登录')
+  assert.equal(router.currentRoute.value.query.next, '/shop')
+  await go('/register', 'siteRegister', '注册站点账号')
+  site.active = true
+  await go('/login', 'siteMe', '我的后台')
+  await go('/shop', 'siteShop', '号码兑换')
+  await go('/admin/redeem-codes', 'login', '管理员登录')
+  storage.set('kaoqysms_authed', '1')
+  await go('/admin/redeem-codes', 'redeemCodes', '兑换码')
+  await go('/admin/site-orders', 'siteOrders', '用户兑换订单')
+  await go('/admin/proxies', 'proxies', 'SOCKS 代理')
+  await go('/unmatched/test', 'notFound', '页面未找到')
 })

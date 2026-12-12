@@ -11,11 +11,10 @@ from ..models import Setting
 DEFAULTS: dict[str, Any] = {
     "tg_enabled": env.tg_enabled,
     "tg_bot_token": env.tg_bot_token,
+    "tg_bot_username": env.tg_bot_username,
     "tg_chat_id": env.tg_chat_id,
-    "tg_on_sms": env.tg_on_sms,
-    "tg_on_order_paid": env.tg_on_order_paid,
-    "tg_on_register": env.tg_on_register,
-    "tg_on_error": env.tg_on_error,
+    "tg_daily_report": env.tg_daily_report,
+    "tg_sms_number_ids": env.tg_sms_number_ids,
     "mail_provider": env.mail_provider,
     "mail_base": env.mail_base,
     "mail_admin_password": env.mail_admin_password,
@@ -52,8 +51,13 @@ def _load() -> dict[str, Any]:
             try:
                 with SessionLocal() as db:
                     for row in db.query(Setting).all():
-                        if isinstance(row.value, dict) and "v" in row.value:
-                            data[row.key] = row.value["v"]
+                        if row.key in DEFAULTS and isinstance(row.value, dict) and "v" in row.value:
+                            value = row.value["v"]
+                            if row.key == "tg_bot_token" and isinstance(value, str) and value.startswith("enc:"):
+                                from ..security import decrypt
+
+                                value = decrypt(value[4:])
+                            data[row.key] = value
             except Exception:
                 pass
             _cache = data
@@ -124,6 +128,10 @@ def set_many(values: dict[str, Any]) -> dict[str, Any]:
         allowed.pop(k, None)
     with SessionLocal() as db:
         for k, v in allowed.items():
+            if k == "tg_bot_token" and v:
+                from ..security import encrypt
+
+                v = "enc:" + encrypt(v)
             row = db.get(Setting, k)
             if row:
                 row.value = {"v": v}

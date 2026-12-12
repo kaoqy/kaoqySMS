@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { apiGet } from '@/api/client'
+import { useSiteAuthStore } from '@/stores/siteAuth'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -13,13 +14,27 @@ const router = createRouter({
           path: '',
           name: 'home',
           component: () => import('@/views/public/Home.vue'),
-          meta: { title: '号码墙' },
+          meta: { title: '公开号码目录' },
         },
         {
           path: 'n/:slug',
           name: 'number',
           component: () => import('@/views/public/NumberDetail.vue'),
           meta: { title: '号码详情' },
+        },
+        {
+          path: 'shop', name: 'siteShop', component: () => import('@/views/site/Shop.vue'),
+          meta: { title: '号码兑换', site: true },
+        },
+        {
+          path: 'me', name: 'siteMe', component: () => import('@/views/site/Me.vue'),
+          meta: { title: '我的后台', site: true },
+        },
+        {
+          path: ':pathMatch(.*)*',
+          name: 'notFound',
+          component: () => import('@/views/NotFound.vue'),
+          meta: { title: '页面未找到' },
         },
       ],
     },
@@ -28,6 +43,14 @@ const router = createRouter({
       name: 'setup',
       component: () => import('@/views/Setup.vue'),
       meta: { title: '初始化向导' },
+    },
+    {
+      path: '/login', name: 'siteLogin', component: () => import('@/views/site/SiteLogin.vue'),
+      meta: { title: '站点登录', siteGuest: true },
+    },
+    {
+      path: '/register', name: 'siteRegister', component: () => import('@/views/site/SiteRegister.vue'),
+      meta: { title: '注册站点账号', siteGuest: true },
     },
     {
       path: '/admin/login',
@@ -77,6 +100,18 @@ const router = createRouter({
           },
         },
         {
+          path: 'redeem-codes', name: 'redeemCodes', component: () => import('@/views/admin/RedeemCodes.vue'),
+          meta: { title: '兑换码', subtitle: '批量生成兑换码、限制套餐与管理可用次数' },
+        },
+        {
+          path: 'site-orders', name: 'siteOrders', component: () => import('@/views/admin/SiteOrders.vue'),
+          meta: { title: '用户兑换订单', subtitle: '追踪号码发放记录；与上游支付订单分开' },
+        },
+        {
+          path: 'proxies', name: 'proxies', component: () => import('@/views/admin/Proxies.vue'),
+          meta: { title: 'SOCKS 代理', subtitle: '维护可信代理、测试连通并为上游账号指定出口' },
+        },
+        {
           path: 'numbers',
           name: 'numbers',
           component: () => import('@/views/admin/Numbers.vue'),
@@ -114,7 +149,6 @@ const router = createRouter({
         },
       ],
     },
-    { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
 
@@ -144,10 +178,20 @@ router.beforeEach(async (to) => {
   if (needsSetup && to.name !== 'setup') return { name: 'setup' }
   // 已初始化：不再允许进向导
   if (!needsSetup && to.name === 'setup') return { name: 'login' }
+  if (to.meta.site || to.meta.siteGuest) {
+    const site = useSiteAuthStore()
+    const isSiteUser = await site.me(false)
+    if (to.meta.site && !isSiteUser) return { name: 'siteLogin', query: { next: to.fullPath } }
+    if (to.meta.siteGuest && isSiteUser) return { name: 'siteMe' }
+  }
   if (to.meta.admin && localStorage.getItem(AUTH_KEY) !== '1') {
     return { name: 'login', query: { next: to.fullPath } }
   }
   return true
+})
+
+router.afterEach((to, _from, failure) => {
+  if (!failure) document.title = `${to.meta.title ?? '信号簿'} · kaoqySMS`
 })
 
 export function markAuthed(v: boolean): void {

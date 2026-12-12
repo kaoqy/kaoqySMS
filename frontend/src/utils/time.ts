@@ -26,6 +26,13 @@ export function fullTime(iso: string | null, source?: Source): string {
   )}:${pad(d.getSeconds())}`
 }
 
+/** 2026-07-14 18:22 */
+export function dateTime(iso: string | null, source?: Source): string {
+  const d = toDate(iso, source)
+  if (!d) return '—'
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
 /** 18:22:31 */
 export function clockTime(iso: string | null): string {
   const d = toDate(iso)

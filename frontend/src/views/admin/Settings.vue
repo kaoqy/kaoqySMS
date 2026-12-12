@@ -18,32 +18,56 @@
 
       <form class="settings-sheet config-form" aria-label="系统配置" @submit.prevent="save">
         <fieldset class="config-fields" :disabled="saving">
-          <DeskSettingsSection section-id="settings-telegram" index="01 / NOTIFICATIONS" title="Telegram 推送" description="管理推送开关、接收位置和事件类型。">
-            <div class="switch-field"><span>启用 Telegram 推送</span><AppSwitch v-model="f.tg_enabled" ariaLabel="启用 Telegram 推送" /></div>
-            <div class="form-grid">
+          <DeskSettingsSection section-id="settings-telegram" index="01 / NOTIFICATIONS" title="Telegram 推送" description="站点用户验证私聊后可用同一个机器人接收私人短信；管理员的接收范围单独设置。">
+            <div class="switch-field tg-switch">
+              <div><strong>启用站点 Telegram 机器人</strong><p class="faint hint">总开关关闭时，站点用户和管理员都不会收到推送。</p></div>
+              <AppSwitch v-model="f.tg_enabled" ariaLabel="启用站点 Telegram 机器人" />
+            </div>
+            <div class="form-grid tg-grid">
               <div class="settings-field">
-                <span>Bot Token</span>
-                <AppInput v-model="f.tg_bot_token" type="password" mono :placeholder="secretsSet.tg_bot_token ? '已设置，留空不变' : '输入 Bot Token'" ariaLabel="Telegram Bot Token" />
+                <label class="field-label" for="settings-tg-token">站点 Bot Token</label>
+                <AppInput v-model="f.tg_bot_token" input-id="settings-tg-token" type="password" mono :maxlength="255"
+                  :placeholder="savedBotTokenMask ? '留空保留已保存的 Token' : '输入 Bot Token'" described-by="settings-tg-token-hint" />
+                <p id="settings-tg-token-hint" class="field-hint">
+                  <template v-if="savedBotTokenMask">已保存：<code class="mono">{{ savedBotTokenMask }}</code>。留空不改。</template>
+                  <template v-else>凭据只在管理员设置中填写，保存后仅显示脱敏值。</template>
+                </p>
               </div>
               <div class="settings-field">
-                <span>Chat ID</span>
-                <AppInput v-model="f.tg_chat_id" mono placeholder="-1001234567890" ariaLabel="Telegram Chat ID" />
+                <label class="field-label" for="settings-tg-username">机器人用户名 <span class="faint">（选填）</span></label>
+                <AppInput v-model="f.tg_bot_username" input-id="settings-tg-username" mono placeholder="例如 signal_desk_bot" :maxlength="32"
+                  described-by="settings-tg-username-hint" />
+                <p id="settings-tg-username-hint" class="field-hint">不加 @。用于为站点用户提供打开机器人的链接。</p>
+                <a v-if="telegramBotLink" class="btn btn-ghost btn-sm tg-reference" :href="telegramBotLink" target="_blank" rel="noopener noreferrer">
+                  <Icon name="external" :size="14" />打开机器人
+                </a>
+              </div>
+              <div class="settings-field form-wide">
+                <label class="field-label" for="settings-tg-admin-chat">管理员接收 Chat ID</label>
+                <AppInput v-model="f.tg_chat_id" input-id="settings-tg-admin-chat" mono placeholder="例如 -1001234567890" :maxlength="64"
+                  described-by="settings-tg-admin-chat-hint" />
+                <p id="settings-tg-admin-chat-hint" class="field-hint">管理员日报、选定号码的短信和测试消息会送到这里。可填数字会话 ID，或以 @ 开头的频道名。站点用户的私聊绑定不使用此值。</p>
               </div>
             </div>
-            <fieldset class="nested-fields">
-              <legend>推送事件</legend>
-              <div class="switch-grid">
-                <div class="switch-field"><span>短信</span><AppSwitch v-model="f.tg_on_sms" size="sm" ariaLabel="推送短信" /></div>
-                <div class="switch-field"><span>支付成功</span><AppSwitch v-model="f.tg_on_order_paid" size="sm" ariaLabel="推送支付成功" /></div>
-                <div class="switch-field"><span>注册成功</span><AppSwitch v-model="f.tg_on_register" size="sm" ariaLabel="推送注册成功" /></div>
-                <div class="switch-field"><span>错误</span><AppSwitch v-model="f.tg_on_error" size="sm" ariaLabel="推送错误" /></div>
-              </div>
-            </fieldset>
+            <div class="switch-field tg-switch">
+              <div><strong>发送管理员日报</strong><p class="faint hint">每天 09:00（上海时间）发送前一日的汇总。</p></div>
+              <AppSwitch v-model="f.tg_daily_report" ariaLabel="发送管理员日报" />
+            </div>
+            <div class="settings-field">
+              <label class="field-label" for="settings-tg-number-ids">推送给管理员的私人号码 #ID</label>
+              <textarea id="settings-tg-number-ids" v-model="f.tg_sms_number_ids" class="tg-id-input mono" rows="2"
+                placeholder="例如 #12, #34" autocomplete="off" spellcheck="false" aria-describedby="settings-tg-number-ids-hint"
+                :aria-invalid="smsNumberIds === null || undefined" />
+              <p id="settings-tg-number-ids-hint" class="field-hint">填号码清单中的 #ID，不是电话号码。用逗号或空格隔开，最多 200 个；留空则不向管理员推送任何短信。</p>
+              <p v-if="smsNumberIds === null" class="field-hint tg-invalid">请输入有效的正整数 #ID，最多 200 个。</p>
+              <p class="faint hint">可明确选入已兑换的私人号码。无论是否填入 #ID，公开号码都不会推送。</p>
+              <RouterLink to="/admin/numbers" class="btn btn-ghost btn-sm tg-reference"><Icon name="phone" :size="14" />到号码清单查看 #ID</RouterLink>
+            </div>
             <div class="inline-actions">
-              <AppButton size="sm" variant="outline" :loading="testing" @click="testTg">
+              <AppButton size="sm" variant="outline" :loading="testing" :disabled="!canTestTelegram || saving" @click="testTg">
                 <template #icon><Icon name="send" :size="15" /></template>发送测试
               </AppButton>
-              <p class="faint hint">测试使用已保存的配置，并会向配置的会话发送一条消息。</p>
+              <p class="faint hint">{{ canTestTelegram ? '使用已保存的设置，向管理员会话发送一条不含短信内容的测试消息。' : '先保存已启用的机器人、Bot Token 和管理员 Chat ID，再发送测试。' }}</p>
             </div>
             <p v-if="testResult" class="notice" :class="testTone" :role="testTone === 'bad' ? 'alert' : 'status'">{{ testResult }}</p>
           </DeskSettingsSection>
@@ -60,10 +84,11 @@
 
           <DeskSettingsSection section-id="settings-schedule" index="03 / SCHEDULER" title="轮询与保活" description="设置后台查询间隔、每日保活和前台访问限流。">
             <div class="form-grid">
-              <div class="settings-field"><span>短信轮询</span><AppNumber v-model="f.sms_poll_interval" :min="5" :max="300" suffix="秒" ariaLabel="短信轮询间隔（秒）" /></div>
+              <div class="settings-field"><span>高频号码最快间隔</span><AppNumber v-model="f.sms_poll_interval" :min="5" :max="60" suffix="秒" ariaLabel="高频号码最快间隔（秒）" /></div>
               <div class="settings-field"><span>订单轮询</span><AppNumber v-model="f.order_poll_interval" :min="10" :max="600" suffix="秒" ariaLabel="订单轮询间隔（秒）" /></div>
               <div class="settings-field"><span>前台限流</span><AppNumber v-model="f.public_rate_limit" :min="1" :max="60" suffix="次/分" ariaLabel="前台限流（次/分）" /></div>
             </div>
+            <p class="faint hint">后台按上海时间错峰扫描：白天 10–30 秒，00:00–05:00 为 30–60 秒。高频间隔是单号下限，不改变扫描周期。</p>
             <div class="switch-field"><span>启用每日保活</span><AppSwitch v-model="f.keepalive_enabled" ariaLabel="启用每日保活" /></div>
             <fieldset class="nested-fields">
               <legend>保活窗口 · UTC</legend>
@@ -115,6 +140,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import { useMessage } from 'naive-ui'
 import AppButton from '@/components/AppButton.vue'
 import AppInput from '@/components/AppInput.vue'
@@ -129,11 +155,11 @@ import { apiGet, apiPost, apiPut, ApiError } from '@/api/client'
 interface SettingsForm {
   tg_enabled: boolean
   tg_bot_token: string
+  tg_bot_username: string
   tg_chat_id: string
-  tg_on_sms: boolean
-  tg_on_order_paid: boolean
-  tg_on_register: boolean
-  tg_on_error: boolean
+  tg_daily_report: boolean
+  /** Form text only; buildValues serializes this as number[]. */
+  tg_sms_number_ids: string
   mail_provider: string
   mail_base: string
   mail_admin_password: string
@@ -155,11 +181,10 @@ function emptySettings(): SettingsForm {
   return {
     tg_enabled: false,
     tg_bot_token: '',
+    tg_bot_username: '',
     tg_chat_id: '',
-    tg_on_sms: true,
-    tg_on_order_paid: true,
-    tg_on_register: true,
-    tg_on_error: true,
+    tg_daily_report: false,
+    tg_sms_number_ids: '',
     mail_provider: 'cf_admin_api',
     mail_base: '',
     mail_admin_password: '',
@@ -193,8 +218,41 @@ const passwordTone = ref<'ok' | 'bad'>('ok')
 const f = ref<SettingsForm>(emptySettings())
 const baseline = ref<SettingsForm>(emptySettings())
 const snapshot = ref('')
-const secretsSet = ref({ tg_bot_token: false, mail_admin_password: false })
+const secretsSet = ref({ mail_admin_password: false })
+const savedBotTokenMask = ref('')
 const pwd = ref({ old: '', next: '' })
+
+function parseSmsNumberIds(text: string): number[] | null {
+  const ids = new Set<number>()
+  for (const part of text.split(/[\s,，、]+/).filter(Boolean)) {
+    if (!/^#?[1-9]\d*$/.test(part)) return null
+    const value = Number(part.replace(/^#/, ''))
+    if (!Number.isSafeInteger(value)) return null
+    ids.add(value)
+    if (ids.size > 200) return null
+  }
+  return [...ids].sort((a, b) => a - b)
+}
+function savedNumberIds(value: unknown): string {
+  if (!Array.isArray(value)) return ''
+  return value.filter(id => typeof id === 'number' && Number.isSafeInteger(id) && id > 0)
+    .map(id => `#${id}`).join(', ')
+}
+function tokenMask(value: unknown): string {
+  if (typeof value !== 'string' || !value) return ''
+  return /^(?:\*+|[A-Za-z0-9:_-]{4}\*{6}[A-Za-z0-9_-]{4})$/.test(value) ? value : '••••••••'
+}
+const botUsernamePattern = /^[A-Za-z][A-Za-z0-9_]{4,31}$/
+function validAdminChat(value: string) {
+  return value.startsWith('@') ? botUsernamePattern.test(value.slice(1))
+    : /^-?[1-9]\d{0,15}$/.test(value) && Math.abs(Number(value)) < 2 ** 52
+}
+const telegramBotLink = computed(() => {
+  const name = f.value.tg_bot_username.trim()
+  return botUsernamePattern.test(name) ? `https://t.me/${name}` : ''
+})
+const smsNumberIds = computed(() => parseSmsNumberIds(f.value.tg_sms_number_ids))
+const canTestTelegram = computed(() => baseline.value.tg_enabled && !!savedBotTokenMask.value && validAdminChat(baseline.value.tg_chat_id.trim()))
 
 const providerOptions = [
   { label: 'cf_admin_api（推荐）', value: 'cf_admin_api' },
@@ -232,11 +290,10 @@ function bool(data: Record<string, unknown>, key: string, fallback: boolean): bo
 function buildValues(): Record<string, unknown> {
   const v: Record<string, unknown> = {
     tg_enabled: f.value.tg_enabled,
-    tg_chat_id: f.value.tg_chat_id,
-    tg_on_sms: f.value.tg_on_sms,
-    tg_on_order_paid: f.value.tg_on_order_paid,
-    tg_on_register: f.value.tg_on_register,
-    tg_on_error: f.value.tg_on_error,
+    tg_bot_username: f.value.tg_bot_username.trim(),
+    tg_chat_id: f.value.tg_chat_id.trim(),
+    tg_daily_report: f.value.tg_daily_report,
+    tg_sms_number_ids: smsNumberIds.value,
     mail_provider: f.value.mail_provider,
     mail_base: f.value.mail_base,
     mail_domain: f.value.mail_domain,
@@ -270,19 +327,18 @@ async function load() {
     const next = emptySettings()
 
     next.tg_enabled = bool(data, 'tg_enabled', false)
-    secretsSet.value.tg_bot_token = str(data, 'tg_bot_token', '') !== ''
+    savedBotTokenMask.value = tokenMask(data.tg_bot_token)
+    next.tg_bot_username = str(data, 'tg_bot_username', '')
     next.tg_chat_id = str(data, 'tg_chat_id', '')
-    next.tg_on_sms = bool(data, 'tg_on_sms', true)
-    next.tg_on_order_paid = bool(data, 'tg_on_order_paid', true)
-    next.tg_on_register = bool(data, 'tg_on_register', true)
-    next.tg_on_error = bool(data, 'tg_on_error', true)
+    next.tg_daily_report = bool(data, 'tg_daily_report', false)
+    next.tg_sms_number_ids = savedNumberIds(data.tg_sms_number_ids)
 
     next.mail_provider = str(data, 'mail_provider', 'cf_admin_api')
     next.mail_base = str(data, 'mail_base', '')
     secretsSet.value.mail_admin_password = str(data, 'mail_admin_password', '') !== ''
     next.mail_domain = str(data, 'mail_domain', '')
 
-    next.sms_poll_interval = num(data, 'sms_poll_interval', 5)
+    next.sms_poll_interval = Math.max(5, Math.min(60, num(data, 'sms_poll_interval', 5)))
     next.order_poll_interval = num(data, 'order_poll_interval', 10)
     next.public_rate_limit = num(data, 'public_rate_limit', 6)
     next.keepalive_enabled = bool(data, 'keepalive_enabled', true)
@@ -316,36 +372,54 @@ async function save() {
     saveError.value = '凭据不能包含星号。若不需修改，请留空。'
     return
   }
+  const name = f.value.tg_bot_username.trim()
+  const chat = f.value.tg_chat_id.trim()
+  const ids = smsNumberIds.value
+  if (name && !botUsernamePattern.test(name)) {
+    saveError.value = '机器人用户名须以英文字母开头，共 5–32 位，只包含字母、数字和下划线，不加 @。'
+    return
+  }
+  if (chat && !validAdminChat(chat)) {
+    saveError.value = '管理员接收 Chat ID 应为数字会话 ID 或以 @ 开头的频道名。'
+    return
+  }
+  if (ids === null) {
+    saveError.value = '请更正「推送给管理员的私人号码 #ID」。'
+    return
+  }
   saving.value = true
   saveError.value = ''
+  const values = buildValues()
   try {
-    const values = buildValues()
-    await apiPut('/admin/settings', { values })
-    if (values.tg_bot_token) secretsSet.value.tg_bot_token = true
+    const data = await apiPut<Record<string, unknown>>('/admin/settings', { values })
+    if (data && 'tg_bot_token' in data) savedBotTokenMask.value = tokenMask(data.tg_bot_token)
+    else if (values.tg_bot_token) savedBotTokenMask.value = '••••••••'
     if (values.mail_admin_password) secretsSet.value.mail_admin_password = true
-    f.value = { ...f.value, tg_bot_token: '', mail_admin_password: '' }
+    f.value = { ...f.value, tg_bot_token: '', tg_bot_username: name, tg_chat_id: chat, tg_sms_number_ids: savedNumberIds(ids), mail_admin_password: '' }
     baseline.value = { ...f.value }
     snapshot.value = JSON.stringify(buildValues())
     testResult.value = ''
     message.success('设置已保存')
   } catch (err) {
-    saveError.value = err instanceof ApiError ? err.message : '保存设置失败'
+    const reason = err instanceof ApiError && err.status >= 400 && err.status < 500 ? err.message : '保存设置失败'
+    const token = f.value.tg_bot_token.trim()
+    saveError.value = token ? reason.split(token).join('••••••••') : reason
   } finally {
     saving.value = false
   }
 }
 
 async function testTg() {
-  if (testing.value || saving.value || loadError.value) return
+  if (testing.value || saving.value || loadError.value || !canTestTelegram.value) return
   testing.value = true
   testResult.value = ''
   try {
-    await apiPost('/admin/settings/tg/test')
-    testTone.value = 'ok'
-    testResult.value = '测试消息已发送，请查看已配置的 Telegram 会话。'
+    const result = await apiPost<{ sent: boolean }>('/admin/settings/tg/test')
+    testTone.value = result.sent ? 'ok' : 'bad'
+    testResult.value = result.sent ? '测试消息已发送，请查看已配置的管理员会话。' : '测试消息未发出，请检查已保存的设置。'
   } catch (err) {
     testTone.value = 'bad'
-    testResult.value = err instanceof ApiError ? err.message : '发送测试消息失败'
+    testResult.value = err instanceof ApiError && err.status === 429 ? '测试请求过于频繁，请稍后重试。' : '测试消息发送失败，请检查共享机器人和已保存的管理员 Chat ID。'
   } finally {
     testing.value = false
   }
@@ -388,13 +462,24 @@ onMounted(load)
 .config-fields, .nested-fields { min-inline-size: 0; padding: 0; margin: 0; border: 0; }
 .config-fields > section + section { border-top: 1px solid var(--line); }
 .nested-fields legend { font-weight: 600; padding: 0; margin-bottom: 7px; }
-.form-grid, .switch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px 14px; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px 14px; }
 .form-wide { grid-column: 1 / -1; }
 .settings-field { display: grid; gap: 5px; min-width: 0; }
 .settings-field > span { font-weight: 600; color: var(--ink-2); font-size: var(--fs-13, 13px); }
 .switch-field { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px 8px; border-bottom: 1px solid var(--line); min-height: 38px; padding-block: 5px; }
-.switch-grid .switch-field { min-height: 33px; font-size: var(--fs-13, 13px); }
 .hint { font-size: var(--fs-13, 13px); overflow-wrap: anywhere; }
+.tg-switch { min-height: 44px; }
+.tg-switch > div { flex: 1 1 18ch; min-width: 0; }
+.tg-reference { justify-self: start; padding-inline-start: 0; color: var(--acc); }
+.tg-id-input {
+  width: 100%; min-width: 0; min-height: 60px; padding: 8px 11px; resize: vertical;
+  border: 1px solid var(--control-line); border-radius: var(--r-sm); color: var(--ink-1); background: var(--surface);
+  font-size: var(--fs-13);
+}
+.tg-id-input:focus-visible { outline: 0; border-color: var(--acc); box-shadow: var(--sh-focus); }
+.tg-id-input[aria-invalid='true'] { border-color: var(--bad); }
+.tg-invalid { color: var(--bad); }
+@container (max-width: 460px) { .tg-grid { grid-template-columns: minmax(0, 1fr); } }
 .nested-fields .hint { margin-top: 6px; }
 .password-form { display: grid; gap: 12px; }
 .inline-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 10px; }

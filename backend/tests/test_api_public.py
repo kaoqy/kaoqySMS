@@ -124,7 +124,7 @@ def test_unknown_expiry_can_still_be_public(client, public_number):
     assert data["expired"] is data["expiring_soon"] is False
 
 
-@pytest.mark.parametrize(("quota", "expected"), [(6, 10), (7, 9), (2, 30), (1, 60)])
+@pytest.mark.parametrize(("quota", "expected"), [(6, 10), (7, 10), (2, 30), (1, 60)])
 def test_public_sms_success_and_cached_response_respect_quota(client, monkeypatch, public_number,
                                                               quota, expected):
     now = 0.0
@@ -132,10 +132,14 @@ def test_public_sms_success_and_cached_response_respect_quota(client, monkeypatc
     monkeypatch.setattr(public, "rate_limiter", limiter)
     monkeypatch.setattr(public, "_cache", RefreshCache(5, clock=lambda: now))
     monkeypatch.setattr(public.settings_store, "get_int", lambda *_: quota)
-    monkeypatch.setattr(public, "upstream_cooldown_remaining", lambda: 0)
-    calls = []
-    monkeypatch.setattr(sms_service, "fetch_and_store", lambda *a, **kw: calls.append(1))
-    _, slug = public_number
+    marked = []
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("public reads must not touch the upstream")
+
+    monkeypatch.setattr(sms_service, "fetch_and_store", unexpected)
+    monkeypatch.setattr(sms_service, "mark_access", marked.append)
+    number_id, slug = public_number
     path = f"/api/public/numbers/{slug}/sms"
     first = client.get(path, params={"limit": 1})
     assert first.status_code == 200
@@ -143,7 +147,9 @@ def test_public_sms_success_and_cached_response_respect_quota(client, monkeypatc
     data = first.json()["data"]
     assert data["next_refresh_after"] == expected
     assert data["cached"] is False
+    assert len(data["items"]) == 1 and data["total"] == 5
     assert data["items"][0]["content"] == "mock sms 4"
+    assert marked == [number_id]
     if quota == 1:
         assert client.get(path).headers["Retry-After"] == "60"
         now = 60.0
@@ -154,30 +160,24 @@ def test_public_sms_success_and_cached_response_respect_quota(client, monkeypatc
         assert second["next_refresh_after"] == (60 if quota == 2 else expected)
         assert second["fetched_at"] == data["fetched_at"]
         assert [s["content"] for s in second["items"]] == ["mock sms 4", "mock sms 3", "mock sms 2"]
-        assert calls == [1]
+        assert second["total"] == 5
+        assert marked == [number_id, number_id]
         now = 5.0
         if quota == 2:
             assert client.get(path).status_code == 429
         else:
             assert client.get(path).json()["data"]["cached"] is False
-            assert calls == [1, 1]
+            assert marked == [number_id] * 3
 
 
-def test_public_sms_falls_back_to_db_and_waits_for_upstream_cooldown(client, monkeypatch,
-                                                               public_number):
-    # 与传输层 429 测试分开：这里验证数据库回退和响应契约。
-    def unavailable(db, number, **kwargs):
-        raise RuntimeError("mock temporary failure")
-
+def test_public_cache_does_not_bypass_visibility(client, monkeypatch, public_number):
     monkeypatch.setattr(public.settings_store, "get_int", lambda *_: 6)
-    monkeypatch.setattr(public, "upstream_cooldown_remaining", lambda: 45)
-    monkeypatch.setattr(sms_service, "fetch_and_store", unavailable)
     number_id, slug = public_number
     path = f"/api/public/numbers/{slug}/sms"
     result = client.get(path)
     assert result.status_code == 200
     body = result.json()["data"]
-    assert body["next_refresh_after"] == 45
+    assert body["next_refresh_after"] == 10
     assert len(body["items"]) == 5
     with session_scope() as db:
         db.get(Number, number_id).is_public = False
@@ -190,13 +190,10 @@ def test_sms_metadata_reflects_refreshed_validity_not_cached_record(client, monk
     monkeypatch.setattr(public.settings_store, "get_int", lambda *_: 6)
     monkeypatch.setattr(public, "shanghai_now", lambda: now)
 
-    def refresh(db, number, **kwargs):
-        number.expire_at = datetime(2040, 1, 3)
-        db.commit()
-
-    monkeypatch.setattr(sms_service, "fetch_and_store", refresh)
     path = f"/api/public/numbers/{slug}"
     assert client.get(path).json()["data"]["expire_at"] is None
+    with session_scope() as db:
+        db.get(Number, number_id).expire_at = datetime(2040, 1, 3)
     first = client.get(path + "/sms").json()["data"]
     assert first["number"]["expire_at"] == "2040-01-03T00:00:00+08:00"
     assert first["number"]["remaining_seconds"] == 86400

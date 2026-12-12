@@ -19,7 +19,7 @@ from ..expiry import (
     storage_time,
 )
 from ..models import Account, Number, NumberStatus, Order, OrderStatus
-from . import account_ops, notify, settings_store
+from . import account_ops, settings_store
 from . import sms as sms_service
 from .kitesim import ApiError, KitesimService, alipay_form, alipay_url
 
@@ -287,9 +287,9 @@ def check_paid(db: Session, order_no: str) -> dict:
         kite = _kite(db, account)
         result = kite.payment_query(order.out_trans_no, "allinpay")
     except ApiError as exc:
-        if str(exc.code) == "429":
-            # 请求未取得渠道结果，不能把暂时限流当作支付失败。
-            return {"status": "pending", "order_no": order.order_no, "message": "上游暂时限流"}
+        if str(exc.code) == "429" or str(exc.code).startswith("PROXY_") or exc.code == "NETWORK":
+            # 未取得渠道结果；修复连接后仍需继续确认，不能误标支付失败。
+            return {"status": "pending", "order_no": order.order_no, "message": exc.message}
         order.status = OrderStatus.failed.value
         order.error_msg = str(exc)
         db.commit()
@@ -344,12 +344,8 @@ def check_paid(db: Session, order_no: str) -> dict:
     order.number_id = number.id
     db.commit()
 
-    try:
-        sms_service.fetch_and_store(db, number, notify_new=True)
-    except Exception as exc:                     # 短信失败不影响支付成功
-        log.warning("支付后拉短信失败 %s: %s", number.id, exc)
+    sms_service.mark_access(number.id)  # 激活后交给后台错峰抓取。
 
-    notify.push_order_paid(db, order, number)
     return _paid_payload(order, number, detail)
 
 

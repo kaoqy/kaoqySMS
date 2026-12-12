@@ -66,12 +66,10 @@ class Settings(BaseSettings):
     # telegram
     tg_enabled: bool = False
     tg_bot_token: str = ""
+    tg_bot_username: str = ""
     tg_chat_id: str = ""
-    tg_on_sms: bool = True
-    tg_on_order_paid: bool = True
-    tg_on_register: bool = True
-    tg_on_error: bool = True
-    tg_template_sms: str = "\U0001F4E9 <b>{label}</b> {phone}"
+    tg_daily_report: bool = False
+    tg_sms_number_ids: list[int] = []
 
     @property
     def data_path(self) -> Path:

@@ -11,8 +11,8 @@ from ..db import session_scope
 from ..models import Account, AccountStatus, Mailbox, RegisterState
 from ..security import encrypt
 from ..vendor.kitesim import ocr
-from . import account_ops, notify, settings_store
-from .kitesim import ApiError, KitesimService
+from . import account_ops, settings_store
+from .kitesim import ApiError
 from .mailbox import MailboxError, get_provider
 
 log = logging.getLogger("kaoqysms.register")
@@ -27,8 +27,8 @@ def _set_state(account: Account, state: RegisterState, err: str | None = None) -
 
 
 def register_one(db: Session, account: Account, password: str, invite: str = "") -> None:
+    kite = account_ops.get_client(account, token="")
     provider = get_provider()
-    kite = KitesimService()
 
     # 1) 建邮箱
     _set_state(account, RegisterState.fetching_mail)
@@ -77,7 +77,6 @@ def register_one(db: Session, account: Account, password: str, invite: str = "")
     _set_state(account, RegisterState.logged_in)
     account.status = AccountStatus.active.value
     db.commit()
-    notify.push_register(db, account)
 
 
 def _run_batch(account_ids: list[int], password: str, invite: str) -> None:
@@ -95,7 +94,6 @@ def _run_batch(account_ids: list[int], password: str, invite: str) -> None:
                     _set_state(account, RegisterState.failed, str(exc))
                     account.status = AccountStatus.need_relogin.value
                     db.commit()
-                    notify.push_error(db, "注册", f"account#{aid}: {exc}")
 
 
 def register_batch(db: Session, count: int, password: str | None = None,

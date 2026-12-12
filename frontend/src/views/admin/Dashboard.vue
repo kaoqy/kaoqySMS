@@ -31,14 +31,11 @@
             <h2 id="desk-queue-title" class="section-title">调度任务</h2>
             <p class="faint section-note">查看下次运行时间，也可手动触发任务。</p>
           </div>
-          <AppButton variant="outline" size="sm" :loading="running === 'sms_poller'" :disabled="!!running" @click="runJob('sms_poller')">
-            <template #icon><Icon name="zap" :size="15" /></template>
-            立即抓取短信
-          </AppButton>
+          <AppButton variant="outline" size="sm" :loading="loading" @click="load">刷新状态</AppButton>
         </header>
         <DeskState v-if="jobsError" class="inline-state" kind="error" title="调度状态暂不可用" :hint="jobsError" />
         <DeskState v-else-if="loading && !jobs.length" kind="loading" icon="clock" title="正在读取调度任务…" />
-        <DeskState v-else-if="!jobs.length" icon="server" title="没有已调度的任务" hint="后台没有返回定时任务。仍可使用上方的手动抓取入口。" />
+        <DeskState v-else-if="!jobs.length" icon="server" title="没有已调度的任务" hint="后台未返回定时任务。若短信持续不更新，请检查调度器是否启用。" />
         <ul v-if="jobs.length" class="ledger-list" role="list">
           <li v-for="job in jobs" :key="job.id" class="job-row">
             <div>
@@ -49,7 +46,8 @@
               <span>{{ job.next_run ? relativeTime(job.next_run) : '未调度' }}</span>
               <time v-if="job.next_run" :datetime="job.next_run" class="mono faint secondary">{{ shortTime(job.next_run) }}</time>
             </div>
-            <AppButton
+            <span v-if="job.id === 'sms_poller' || job.id === 'telegram_daily_report'" class="faint secondary">{{ job.id === 'sms_poller' ? '自动错峰' : '上海 09:00' }}</span>
+            <AppButton v-else
               variant="ghost"
               size="sm"
               :loading="running === job.id"
@@ -141,6 +139,7 @@ const jobLabels: Partial<Record<string, string>> = {
   order_watcher: '订单轮询',
   keepalive_dispatch: '账号保活',
   expire_sweep: '到期检查',
+  telegram_daily_report: 'Telegram 日报',
 }
 
 const shortcuts: { to: string; label: string; icon: IconName }[] = [

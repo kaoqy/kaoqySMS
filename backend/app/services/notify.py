@@ -1,82 +1,190 @@
-"""Telegram 推送（PROMPT.md §12）。"""
+"""One deployment-wide Telegram bot; only verified recipients and explicitly selected SMS."""
 from __future__ import annotations
 
 import html
 import logging
-import time
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta, timezone
+from threading import Lock
 
 import httpx
+from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ..expiry import SHANGHAI, shanghai_now, storage_time
+from ..models import (
+    Number,
+    Order,
+    OrderStatus,
+    Sms,
+    TelegramBinding,
+    TelegramReport,
+    User,
+    UserRedemption,
+    utcnow,
+)
+from ..upstream_throttle import UpstreamCooldown, UpstreamThrottle, retry_after_delay
 from . import settings_store
 
 log = logging.getLogger("kaoqysms.notify")
+sms_delivery_guard = Lock()  # 同进程内，公开开关不会插入一次短信发送的可见性检查和提交之间。
+_gate = UpstreamThrottle(lambda: (100, 2))
+_TOKEN = re.compile(r"[0-9]{5,16}:[A-Za-z0-9_-]{18,100}")
+_BOT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{4,31}")
+_ADMIN_CHAT = re.compile(r"(?:-?[1-9][0-9]{0,15}|@[A-Za-z][A-Za-z0-9_]{4,31})")
 
 
-def _cfg():
-    return (settings_store.get_bool("tg_enabled", False),
-            settings_store.get("tg_bot_token") or "",
-            str(settings_store.get("tg_chat_id") or ""))
+@dataclass(frozen=True)
+class BotConfig:
+    token: str = field(repr=False)
+    username: str | None = None
+    admin_chat: str = ""
+    daily_report: bool = False
+    number_ids: frozenset[int] = frozenset()
+
+    @property
+    def bot_id(self) -> str:
+        return self.token.partition(":")[0]
 
 
-def send(text: str, retries: int = 2) -> bool:
-    enabled, token, chat_id = _cfg()
-    if not enabled or not token or not chat_id:
+def valid_token(token: str) -> bool:
+    return _TOKEN.fullmatch(token) is not None
+
+
+def valid_username(username: str) -> bool:
+    return _BOT_NAME.fullmatch(username) is not None
+
+
+def valid_admin_chat(value: str) -> bool:
+    return _ADMIN_CHAT.fullmatch(value) is not None and (value.startswith("@") or abs(int(value)) < 2**52)
+
+
+def shared_bot() -> BotConfig | None:
+    values = settings_store.all_values(mask=False)
+    token = str(values.get("tg_bot_token") or "")
+    if str(values.get("tg_enabled")).lower() not in ("true", "1", "yes", "on") or not valid_token(token):
+        return None
+    username = str(values.get("tg_bot_username") or "")
+    chat = str(values.get("tg_chat_id") or "")
+    ids = values.get("tg_sms_number_ids")
+    return BotConfig(token, username if valid_username(username) else None, chat if valid_admin_chat(chat) else "",
+                     str(values.get("tg_daily_report")).lower() in ("true", "1", "yes", "on"),
+                     frozenset(n for n in ids if type(n) is int and 0 < n < 2**53) if isinstance(ids, list) else frozenset())
+
+
+class _HideTelegramURL(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return "api.telegram.org/bot" not in record.getMessage()
+
+
+logging.getLogger("httpx").addFilter(_HideTelegramURL())
+
+
+def send_via(token: str, chat_id: str, text: str) -> bool:
+    if not valid_token(token) or not valid_admin_chat(chat_id):
         return False
     url = f"https://api.telegram.org/bot{token}/sendMessage"
-    payload = {"chat_id": chat_id, "text": text[:4000],
-               "parse_mode": "HTML", "disable_web_page_preview": True}
-    for attempt in range(retries + 1):
-        try:
-            resp = httpx.post(url, json=payload, timeout=15)
-            if resp.status_code == 200:
+    payload = {"chat_id": chat_id if chat_id.startswith("@") else int(chat_id), "text": text,
+               "parse_mode": "HTML", "disable_web_page_preview": True, "protect_content": True}
+    try:
+        with _gate.slot():
+            resp = httpx.post(url, json=payload, timeout=8, follow_redirects=False, trust_env=False)
+            if resp.status_code == 200 and resp.json().get("ok") is True:
                 return True
-            log.warning("TG 发送失败 status=%s body=%s", resp.status_code, resp.text[:200])
-        except httpx.HTTPError as exc:
-            log.warning("TG 网络错误: %s", exc)
-        time.sleep([1, 3, 7][min(attempt, 2)])
+            if resp.status_code == 429:
+                _gate.cool_down(retry_after_delay(resp.headers.get("Retry-After")))
+            log.warning("TG 发送失败 status=%s", resp.status_code)
+    except UpstreamCooldown:
+        pass
+    except (httpx.HTTPError, ValueError, AttributeError) as exc:
+        log.warning("TG 请求异常 (%s)", type(exc).__name__)
     return False
 
 
-def push_sms(db: Session, number, sms) -> bool:
-    if not settings_store.get_bool("tg_on_sms", True):
-        return False
-    label = number.label or number.phone_display
-    head = f"\U0001F4E9 <b>{html.escape(str(label))}</b> {html.escape(number.phone_display)}"
-    body = html.escape(sms.content or "")
-    if sms.code:
-        head = f"\U0001F511 验证码：<code>{html.escape(sms.code)}</code>\n" + head
-    text = f"{head}\n\n{body}\n\n<i>{html.escape(str(sms.sender or ''))} · " \
-           f"{html.escape(str(sms.send_time or ''))}</i>"
-    ok = send(text)
-    if ok:
-        sms.pushed_at = __import__("datetime").datetime.utcnow()
-        db.commit()
-    return ok
-
-
-def push_order_paid(db: Session, order, number) -> bool:
-    if not settings_store.get_bool("tg_on_order_paid", True):
-        return False
-    text = (f"✅ 支付成功\n订单 <code>{html.escape(order.order_no)}</code>\n"
-            f"号码 {html.escape(number.phone_display if number else order.phone_number)}\n"
-            f"实付 {order.channel_amount or ''} {order.channel_currency or ''}")
-    return send(text)
-
-
-def push_register(db: Session, account) -> bool:
-    if not settings_store.get_bool("tg_on_register", True):
-        return False
-    text = (f"\U0001F195 账号注册成功\n{html.escape(account.email)}\n"
-            f"userId <code>{account.kitesim_user_id}</code>")
-    return send(text)
-
-
-def push_error(db: Session, module: str, error: str) -> bool:
-    if not settings_store.get_bool("tg_on_error", True):
-        return False
-    return send(f"⚠️ {html.escape(module)} 失败\n{html.escape(error)[:1500]}")
+def push_sms(db: Session, number: Number, sms: Sms) -> bool:
+    """Call after committing new SMS. Recheck privacy/ownership and dedupe by recipient."""
+    number_id, sms_id = number.id, sms.id
+    with sms_delivery_guard:
+        bot = shared_bot()
+        if bot is None:
+            return False
+        db.rollback()
+        number = db.get(Number, number_id, populate_existing=True)
+        sms = db.get(Sms, sms_id, populate_existing=True)
+        if (number is None or sms is None or sms.number_id != number_id or number.is_public
+                or sms.was_public or number.effective_status(shanghai_now()) != "active"):
+            return False
+        admin_chat = bot.admin_chat if number_id in bot.number_ids and sms.pushed_at is None else ""
+        owner_chat = ""
+        if sms.owner_user_id is not None and number.owner_user_id == sms.owner_user_id and sms.owner_pushed_at is None:
+            owner = db.get(User, sms.owner_user_id)
+            binding = db.get(TelegramBinding, sms.owner_user_id)
+            if owner and owner.status == "active" and binding and binding.bot_id == bot.bot_id:
+                owner_chat = binding.chat_id
+        if not admin_chat and not owner_chat:
+            return False
+        phone = html.escape((number.phone_display or number.phone_number)[:32])
+        sender = html.escape((sms.sender or "未知发送方")[:64])
+        content = sms.content or ""
+        preview = html.escape(content[:2900] + ("…" if len(content) > 2900 else ""))
+        text = f"<b>kaoqySMS · 新短信</b>\n号码：{phone}\n发送方：{sender}\n\n{preview}"
+        db.rollback()
+        delivered = False
+        for chat in dict.fromkeys([admin_chat, owner_chat]):
+            if not chat:
+                continue
+            if send_via(bot.token, chat, text):
+                current = db.get(Sms, sms_id)
+                stamp = utcnow()
+                if chat == admin_chat:
+                    current.pushed_at = stamp
+                if chat == owner_chat:
+                    current.owner_pushed_at = stamp
+                db.commit()
+                delivered = True
+        return delivered
 
 
 def send_test() -> bool:
-    return send("✅ kaoqySMS 测试消息：配置成功")
+    bot = shared_bot()
+    return bool(bot and bot.admin_chat and send_via(bot.token, bot.admin_chat, "kaoqySMS · 管理端连通测试"))
+
+
+def daily_report(db: Session, day: date | None = None) -> bool:
+    """Previous Shanghai day; counts only. Reserve one send attempt per date."""
+    bot = shared_bot()
+    if not bot or not bot.daily_report or not bot.admin_chat:
+        return False
+    day = day if day is not None else shanghai_now().date() - timedelta(days=1)
+    key = day.isoformat()
+    if db.get(TelegramReport, key) is not None:
+        return False
+    start = datetime.combine(day, time.min, SHANGHAI)
+    end = start + timedelta(days=1)
+    start_utc = start.astimezone(timezone.utc).replace(tzinfo=None)
+    end_utc = end.astimezone(timezone.utc).replace(tzinfo=None)
+    messages = db.query(Sms).filter(Sms.fetched_at >= start_utc, Sms.fetched_at < end_utc,
+                                   Sms.was_public.is_(False)).join(Number).filter(Number.is_public.is_(False)).count()
+    # paid_at 在历史数据中沿用上海裸时间。
+    paid = db.query(Order).filter(Order.status == OrderStatus.paid.value, Order.paid_at >= storage_time(start),
+                                  Order.paid_at < storage_time(end)).count()
+    redeemed = db.query(UserRedemption).filter(UserRedemption.created_at >= start_utc,
+                                               UserRedemption.created_at < end_utc).count()
+    active = db.query(Number.id).filter(Number.status == "active", Number.is_public.is_(False),
+                                       or_(Number.expire_at.is_(None), Number.expire_at > storage_time(shanghai_now()))).count()
+    report = TelegramReport(day=key)
+    db.add(report)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return False
+    text = (f"<b>kaoqySMS · 日报</b>\n{key}（上海时间）\n"
+            f"入库私有短信：{messages}\n确认付款：{paid}\n用户兑换：{redeemed}\n当前生效私有号码：{active}")
+    if not send_via(bot.token, bot.admin_chat, text):
+        return False
+    report.sent_at = utcnow()
+    db.commit()
+    return True

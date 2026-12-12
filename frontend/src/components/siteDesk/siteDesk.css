@@ -1,0 +1,65 @@
+/* Signal Desk ledger primitives. Every selector is limited to the new site/admin desks. */
+.sd-page, .sd-stack { display: grid; gap: var(--sp-4); min-width: 0; }
+.sd-page { gap: clamp(18px, 2.8vw, 32px); container-type: inline-size; }
+.sd-header {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end;
+  gap: 12px 24px; min-width: 0; padding-bottom: clamp(14px, 2.5vw, 24px);
+  border-bottom: 1px solid var(--line-strong);
+}
+.sd-header h1 { margin-block: 6px 9px; font-size: clamp(2.1rem, 5vw, 3.8rem); }
+.sd-header p:last-child { max-width: 46ch; overflow-wrap: anywhere; }
+.sd-toolbar { display: flex; align-items: end; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; min-width: 0; }
+.sd-toolbar > * { min-width: 0; }
+.sd-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.sd-waiting { display: flex; align-items: center; gap: 9px; padding-block: 15px; color: var(--ink-3); }
+.sd-ledger { --sd-pad: clamp(12px, 2vw, 23px); min-width: 0; }
+.sd-ledger-head, .sd-ledger-row {
+  display: grid; grid-template-columns: var(--sd-columns, repeat(3, minmax(0, 1fr)));
+  align-items: center; gap: 10px clamp(10px, 1.7vw, 21px); padding-inline: var(--sd-pad);
+}
+.sd-ledger-head {
+  min-height: 42px; padding-block: 7px; background: var(--muted-surface); color: var(--ink-3);
+  font-size: var(--fs-12); border-radius: calc(var(--r-lg) - 1px) calc(var(--r-lg) - 1px) 0 0;
+}
+.sd-ledger-row { padding-block: 13px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.sd-cell { display: grid; justify-items: start; gap: 3px; min-width: 0; }
+.sd-cell.sd-actions { display: flex; justify-content: flex-end; }
+.sd-pager { padding-block: var(--sp-2); }
+.sd-name { font-weight: var(--fw-bold); font-size: var(--fs-16); line-height: var(--lh-snug); }
+.sd-note, .sd-cell-label { color: var(--ink-3); font-size: var(--fs-12); line-height: var(--lh-snug); }
+.sd-cell-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.sd-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sd-signal {
+  flex: none; display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; justify-items: center; gap: 2px;
+  width: 45px; min-height: 44px; padding: 3px; border-radius: var(--r-sm); text-align: center; overflow-wrap: anywhere;
+  color: var(--acc); background: var(--acc-soft); font-size: var(--fs-10);
+}
+.sd-input {
+  width: 100%; min-width: 0; min-height: 44px; padding: 7px 11px;
+  border: 1px solid var(--control-line); border-radius: var(--r-sm);
+  color: var(--ink-1); background: var(--surface); font-size: var(--fs-13);
+}
+.sd-input:focus-visible { outline: 0; border-color: var(--acc); box-shadow: var(--sh-focus); }
+.sd-input:disabled { opacity: .6; }
+.sd-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); }
+.sd-wide-field { grid-column: 1 / -1; }
+.sd-dialog-copy { overflow-wrap: anywhere; }
+.sd-flag {
+  width: max-content; max-width: 100%; display: inline-flex; gap: 6px; align-items: center;
+  font: var(--fw-semibold) var(--fs-11)/1.4 var(--font-mono); letter-spacing: .08em;
+  color: var(--acc); background: var(--acc-soft); padding: 5px 9px; border-radius: var(--r-xs); overflow-wrap: anywhere;
+}
+@container (max-width: 690px) {
+  .sd-ledger-head { display: none; }
+  .sd-ledger-row { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .sd-ledger-row:first-child { border-top: 0; }
+  .sd-ledger-row .sd-primary-cell, .sd-ledger-row .sd-actions { grid-column: 1 / -1; }
+  .sd-ledger-row .sd-actions { justify-content: flex-start; }
+  .sd-ledger-row .sd-actions:not(:first-child) { border-top: 1px solid var(--line); padding-top: 8px; }
+  .sd-cell-label { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+}
+@media (max-width: 470px) {
+  .sd-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .sd-toolbar { align-items: start; }
+}
+@media (pointer: coarse) { .sd-input { font-size: max(16px, var(--fs-13)); } }

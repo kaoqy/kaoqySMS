@@ -15,8 +15,8 @@
 
     <dl class="overview">
       <div><dt>公开号码</dt><dd class="mono">{{ loaded ? numbers.length : '—' }}</dd></div>
-      <div><dt>累计短信</dt><dd class="mono">{{ loaded ? totalSms : '—' }}</dd></div>
-      <div><dt>目录更新</dt><dd class="mono at" :title="updatedAt ? fullTime(updatedAt) : undefined">{{ updatedAt ? clockTime(updatedAt) : '—' }}</dd></div>
+      <div><dt>公开短信</dt><dd class="mono">{{ loaded ? totalSms : '—' }}</dd></div>
+      <div><dt>目录更新</dt><dd class="mono at" :title="updatedAt ? fullTime(updatedAt) : undefined">{{ dateTime(updatedAt) }}</dd></div>
     </dl>
 
     <section id="number-ledger" ref="ledger" tabindex="-1" aria-labelledby="ledger-title">
@@ -27,7 +27,7 @@
         </div>
         <div class="searchbar">
           <AppInput v-model="query" type="search" icon="search" placeholder="搜索号码、标签或国家" aria-label="搜索号码" />
-          <RefreshButton :wait-seconds="seconds" :loading="inFlight" label="刷新目录" @refresh="load(true)" />
+          <RefreshButton :wait-seconds="seconds" :loading="inFlight" label="刷新目录" @refresh="load()" />
         </div>
       </header>
 
@@ -49,7 +49,7 @@
             <div class="identity">
               <span class="country" :title="n.country_code || '未知地区'"><Icon name="signal" :size="15" /><span class="mono">{{ n.country_code || '—' }}</span></span>
               <div class="identity-copy">
-                <RouterLink class="phone mono" :to="{ name: 'number', params: { slug: n.slug } }">{{ n.phone_display }}</RouterLink>
+                <RouterLink class="phone mono" :to="{ name: 'number', params: { slug: n.slug } }">{{ formatPhone(n.phone_number, n.phone_display) }}</RouterLink>
                 <p>{{ n.label || '未添加标签' }}</p>
               </div>
             </div>
@@ -57,7 +57,7 @@
               <span class="mobile-field">有效期</span>
               <DaysLeft :days-left="n.days_left" :expire-at="n.expire_at" :remaining-seconds="n.remaining_seconds"
                 :expired="n.expired" :expiring-soon="n.expiring_soon" :flag="false" />
-              <time v-if="n.expire_at" :datetime="n.expire_at" :title="fullTime(n.expire_at, 'upstream')">{{ shortTime(n.expire_at, 'upstream') }} 到期</time>
+              <time v-if="n.expire_at" :datetime="n.expire_at" :title="fullTime(n.expire_at, 'upstream')">{{ dateTime(n.expire_at, 'upstream') }} 到期</time>
             </div>
             <div class="message-cell">
               <span class="mobile-field">短信</span>
@@ -66,9 +66,9 @@
               <span v-else class="record-note">暂无短信</span>
             </div>
             <div class="line-actions">
-              <CopyButton :text="n.phone_display" label="复制号码" />
+              <CopyButton :text="n.phone_number" label="复制号码" />
               <RouterLink class="btn btn-outline btn-sm read-link" :to="{ name: 'number', params: { slug: n.slug } }"
-                :aria-label="`查看 ${n.phone_display} 的短信`">
+                :aria-label="`查看 ${formatPhone(n.phone_number, n.phone_display)} 的短信`">
                 查看短信 <Icon name="arrowRight" :size="14" />
               </RouterLink>
             </div>
@@ -91,7 +91,8 @@ import RefreshButton from '@/components/RefreshButton.vue'
 import SignalArtwork from '@/components/SignalArtwork.vue'
 import { apiGet, ApiError } from '@/api/client'
 import type { PublicNumber, PublicNumbersResponse } from '@/api/types'
-import { clockTime, fullTime, relativeTime, shortTime } from '@/utils/time'
+import { formatPhone } from '@/utils/format'
+import { dateTime, fullTime, relativeTime } from '@/utils/time'
 import { useRefreshGate } from '@/utils/useRefreshGate'
 
 const numbers = ref<PublicNumber[]>([])
@@ -106,15 +107,15 @@ const totalSms = computed(() => numbers.value.reduce((sum, n) => sum + n.sms_cou
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
   if (!q) return numbers.value
-  const digits = q.replace(/[+()\s-]/g, '')
-  return numbers.value.filter(n => [n.phone_display, n.label ?? '', n.country_code].some(s => s.toLowerCase().includes(q)) ||
-    (/^\d+$/.test(digits) && n.phone_number.includes(digits)))
+  const digits = q.replace(/[+()（）.\s-]/g, '')
+  return numbers.value.filter(n => [formatPhone(n.phone_number, n.phone_display), n.label ?? '', n.country_code].some(s => s.toLowerCase().includes(q)) ||
+    (/^\d+$/.test(digits) && n.phone_number.replace(/\D/g, '').includes(digits)))
 })
 function clearQuery() {
   query.value = ''
   ledger.value?.querySelector('input')?.focus()
 }
-async function load(manual = false) {
+async function load() {
   if (!begin()) return
   attempted.value = true
   error.value = ''
@@ -123,7 +124,7 @@ async function load(manual = false) {
     numbers.value = data.items
     updatedAt.value = data.updated_at
     loaded.value = true
-    if (manual) defer(2)
+    defer(Math.max(10, data.next_refresh_after || 10))
   } catch (err) {
     if (err instanceof ApiError && (err.status === 429 || err.code === 'RATE_LIMITED')) defer(err.retryAfter ?? 60, true)
     else error.value = err instanceof ApiError ? err.message : '暂时无法读取目录，请刷新重试。'
@@ -137,8 +138,8 @@ onMounted(() => { void load() })
 .directory-page { display: grid; gap: clamp(20px, 3vw, 36px); }
 .masthead {
   position: relative; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: center;
-  min-height: 245px; border-radius: var(--r-lg); overflow: hidden; background: var(--desk); color: var(--desk-ink);
-  padding: clamp(20px, 3vw, 35px) clamp(20px, 4.5vw, 54px); gap: 22px; --focus-color: var(--desk-signal);
+  min-height: 218px; border-radius: var(--r-lg); overflow: hidden; background: var(--desk); color: var(--desk-ink);
+  padding: clamp(19px, 2.2vw, 27px) clamp(20px, 4.5vw, 54px); gap: 22px; --focus-color: var(--desk-signal);
 }
 .mast-copy { min-width: 0; }
 .mast-kicker { display: flex; align-items: center; gap: 9px; color: var(--desk-signal); letter-spacing: .16em; font-size: var(--fs-11); font-weight: 600; }
@@ -148,15 +149,15 @@ h1 { font-size: clamp(2.1rem, 5vw, 4.15rem); margin: 14px 0 12px; }
 .mast-copy > p:not(.mast-kicker) { color: var(--desk-dim); max-width: 31em; }
 .mast-action { margin-top: 22px; display: inline-flex; min-height: 44px; align-items: center; gap: 14px; padding: 5px 13px; color: var(--desk-signal); border: 1px solid var(--desk-line); border-radius: var(--r-sm); font-weight: 650; }
 .mast-action:hover { background: var(--desk-soft); }
-.mast-figure { width: min(100%, 328px); justify-self: end; }
+.mast-figure { width: min(100%, 265px); justify-self: end; }
 .mast-figure figcaption { display: flex; justify-content: end; gap: 8px; margin: -4px 6% 0; color: var(--desk-dim); font-size: var(--fs-10); letter-spacing: .11em; }
 .mast-figure figcaption span { color: var(--desk-orange); }
-.overview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-block: 1px solid var(--line); }
+.overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.25fr); border-block: 1px solid var(--line); }
 .overview > div { display: grid; gap: 5px; align-content: start; min-width: 0; padding: 12px clamp(8px, 2vw, 23px); }
 .overview > div + div { border-left: 1px solid var(--line); }
 .overview dt { color: var(--ink-3); font-size: var(--fs-12); }
 .overview dd { font-size: clamp(1.3rem, 2.7vw, 2rem); line-height: 1.15; font-weight: 600; overflow-wrap: anywhere; }
-.overview .at { font-size: clamp(.82rem, 2.7vw, 1.55rem); margin-top: 3px; }
+.overview .at { font-size: clamp(.76rem, 1.7vw, 1.22rem); margin-top: 3px; }
 .ledger-head { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 12px 20px; margin-bottom: 12px; }
 .ledger-head h2 { margin-top: 3px; }
 .result-count { color: var(--edition); font-size: var(--fs-13); margin-left: 5px; }

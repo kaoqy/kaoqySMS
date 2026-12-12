@@ -7,13 +7,14 @@ import secrets
 import string
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from ..expiry import shanghai_now, storage_time
-from ..models import Account, AccountStatus
+from ..models import Account, AccountStatus, Proxy
 from ..security import decrypt, encrypt
 from ..vendor.kitesim import ocr
 from .kitesim import ApiError, KitesimHTTP, KitesimService
+from .proxy_config import ProxyConfigError, http_proxy
 
 log = logging.getLogger("kaoqysms.account")
 
@@ -40,8 +41,21 @@ def gen_password(length: int = 11) -> str:
 
 
 def get_client(account: Account, token: str | None = None) -> KitesimService:
+    """Resolve the account's route once for a KiteSim operation (never fall back)."""
     tok = token if token is not None else decrypt(account.token_enc)
-    return KitesimService(http=KitesimHTTP(token=tok or None))
+    proxy = None
+    if account.proxy_id is not None:
+        db = object_session(account)
+        if db is None:
+            raise ApiError("PROXY_UNAVAILABLE", "无法读取账号绑定的代理")
+        row = db.get(Proxy, account.proxy_id, populate_existing=True)
+        if row is None:
+            raise ApiError("PROXY_UNAVAILABLE", "账号绑定的代理已不存在，请改绑或解绑")
+        try:
+            proxy = http_proxy(row)
+        except ProxyConfigError as exc:
+            raise ApiError("PROXY_UNAVAILABLE", str(exc)) from None
+    return KitesimService(http=KitesimHTTP(token=tok or None, proxy=proxy))
 
 
 def login_account(db: Session, account: Account, password: str | None = None,
@@ -51,7 +65,7 @@ def login_account(db: Session, account: Account, password: str | None = None,
     if not pwd:
         raise ApiError("NO_PASSWORD", "账号没有可用密码")
 
-    kite = service or KitesimService()
+    kite = service or get_client(account, token="")
     last_err = None
     for _ in range(6):
         code, key = ocr.solve_captcha(kite)

@@ -1,0 +1,6 @@
+.site-auth-form { width: min(100%, 410px); min-width: 0; display: grid; gap: var(--sp-4); }
+.site-auth-form header { margin-bottom: var(--sp-2); }
+.site-auth-form h1 { margin: 6px 0 8px; font-size: clamp(2.1rem, 5vw, 3.2rem); }
+.site-auth-links { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 10px; }
+.site-auth-links .btn:first-child { padding-inline-start: 0; }
+.site-auth-links .btn:last-child { color: var(--acc); }

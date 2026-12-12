@@ -1,7 +1,7 @@
 # kaoqySMS API
 
 Base：`/api`。响应统一 `{ok:true,data:...}` / `{ok:false,error:{code,message}}`。
-管理端用 Cookie `kaoqysms_session`（HttpOnly, SameSite=Lax），写操作要求 `X-Requested-With: fetch`。
+管理端使用 `kaoqysms_session`，站点用户使用 `site_session`（均为 HttpOnly、SameSite=Lax）。站点写接口与新管理接口拒绝跨站请求。
 
 ## 初始化向导（免登录，仅在没有管理员时可用）
 
@@ -36,7 +36,7 @@ POST /api/public/setup
 | GET | `/api/public/numbers/{slug}` | 号码详情（与列表条目同结构） |
 | GET | `/api/public/numbers/{slug}/sms?limit=50` | 短信（默认 **6 次/分/IP**，计入缓存命中；5 秒服务端缓存） |
 
-只返回已公开且有效的号码。达到已知截止时间或取消公开后，详情及短信接口返回 404；未知到期时间不等于过期。公开号码相关响应使用 `Cache-Control: no-store`，不影响服务端内部缓存。被限流时响应为 HTTP `429 RATE_LIMITED`，`Retry-After` 头给出等待秒数。
+只返回已公开、未分配且有效的号码；**所有页面请求只读本地数据库，绝不当场抓取短信**。达到已知截止时间或取消公开后，详情及短信接口返回 404；未知到期时间不等于过期。公开号码相关响应使用 `Cache-Control: no-store`，不影响服务端内部缓存。被限流时响应为 HTTP `429 RATE_LIMITED`，`Retry-After` 头给出等待秒数。
 
 `/api/public/numbers` 响应：
 
@@ -45,7 +45,7 @@ POST /api/public/setup
  "phone_number":"16134907519","phone_display":"+1 6134907519","label":"CA-01",
  "sms_count":12,"last_sms_at":"2026-12-12T01:31:02+00:00","expire_at":"2026-12-12T17:32:00+08:00",
  "days_left":0,"remaining_seconds":28800,"expired":false,"expiring_soon":true}],
- "updated_at":"2026-12-12T09:32:00+08:00"}}
+ "updated_at":"2026-12-12T09:32:00+08:00","next_refresh_after":10}}
 ```
 
 `/api/public/numbers/{slug}/sms` 响应（不含账号/订单信息）：
@@ -56,10 +56,10 @@ POST /api/public/setup
   "expired":false,"expiring_soon":true},
  "items":[{"id":8231,"sender":"+14165550100","content":"Your code is 48213",
            "code":"48213","send_time":"2026-12-12 09:31:02"}],
- "cached":false,"fetched_at":"2026-12-12T01:32:00+00:00","next_refresh_after":10}}
+ "total":12,"cached":false,"fetched_at":"2026-12-12T01:32:00+00:00","next_refresh_after":10}}
 ```
 
-`next_refresh_after` 是等待秒数，由最小缓存间隔、公网配额、当前剩余额度及已知上游冷却共同决定。上游暂时不可用时仍可能返回本地已保存的短信；`fetched_at` 不代表短信刚由上游送达。
+`total` 是全部已存条数；`items` 受 `limit` 限制。`next_refresh_after` 至少 10 秒，结合 IP 剩余配额计算，与上游冷却无关。`fetched_at` 是本地读取时刻（缓存命中时保留快照时刻），不代表上游送达。
 
 ## 认证
 
@@ -151,8 +151,8 @@ POST /api/public/setup
 | GET | `/api/admin/numbers/{id}` | 详情（含订单 + 短信预览） |
 | PATCH | `/api/admin/numbers/{id}` | `{is_public?,label?}` |
 | DELETE | `/api/admin/numbers/{id}` | 释放（仅 expired/released） |
-| GET | `/api/admin/numbers/{id}/sms?live=1&limit=` | 短信（`live=1` 强制打上游） |
-| POST | `/api/admin/numbers/{id}/sms/poll` | 手动抓一次 |
+| GET | `/api/admin/numbers/{id}/sms?limit=` | 已入库短信，不访问上游 |
+| POST | `/api/admin/numbers/{id}/sms/poll` | 标记为高频号码，返回 `{queued:true}` |
 | GET | `/api/admin/numbers/{id}/stats` | 统计 |
 | GET | `/api/admin/numbers/{id}/renew-options` | **续费套餐** → `{phone_number,country_code,packages:[…]}` |
 | POST | `/api/admin/numbers/{id}/renew` | **生成续费支付链接** `{package_id,pay_method_id?}` → 同下单响应 |
@@ -190,7 +190,7 @@ POST /api/public/setup
 | POST | `/api/admin/settings/tg/test` | 发测试消息 |
 | GET | `/api/admin/stats` | 账号/号码/短信/订单/支付成功率 |
 | GET | `/api/admin/jobs` | 调度任务与下次执行时间 |
-| POST | `/api/admin/jobs/{id}/run` | 手动触发 |
+| POST | `/api/admin/jobs/{id}/run` | 手动触发订单、保活或到期任务；短信扫描和日报自动运行 |
 | GET | `/api/admin/audit-logs?page=&size=` | 审计日志 |
 
 可写设置键：`tg_*`、`mail_provider`、`mail_base`、`mail_admin_password`、`mail_admin_header`、
@@ -198,6 +198,38 @@ POST /api/public/setup
 `order_poll_timeout`、`keepalive_*`、`public_rate_limit`、`register_default_country`、
 `register_concurrency`、`kitesim_pay_method_id`、`kitesim_trial_package_id`、
 `kitesim_fallback_package_id`、`kitesim_min_interval_ms`、`kitesim_max_concurrency`。
+
+## 站点用户与预付号码兑换
+
+以下表中带 `/api/site` 的接口均读写站点会话；除注册、登录、退出外均要求登录。分页使用 `page`、`size` 并返回 `{items,total,page,size}`。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/site/register` | `{username,password,email?}`，不自动登录，冲突 409 |
+| POST | `/api/site/login` | `{username,password}`，只下发 `site_session`，失败尝试受限 |
+| GET / POST | `/api/site/me` / `/api/site/logout` | 当前账号 / 清除站点会话 |
+| POST | `/api/site/change-password` | `{old_password,new_password}`，刷新本站 Cookie、使其他站点会话失效 |
+| GET | `/api/site/available-numbers?country=&page=&size=` | 仅未分配、未公开且仍生效的号码；返回 `id`（不透明 slug）、`phone_masked`、`country_code`、`package_id`、`expire_at` 与分页、`countries`；隐藏末四位、无完整号码 |
+| POST | `/api/site/redeem` | `{code,number_id}`（兑换清单 `id`），一次事务分配预付号码；成功返回 `number_id,phone_display,expire_at,sms_count,order_no,already_redeemed`，不下上游订单 |
+| GET | `/api/site/my/numbers` | 仅该用户的号码，返回完整号码、状态、有效期和归属期短信数 |
+| GET / POST | `/api/site/my/numbers/{id}/sms` / `/api/site/my/numbers/{id}/refresh` | 仅归属期短信；同一格式 `{number,items,total,fetched_at,next_refresh_after}`，只读库 |
+| GET | `/api/site/my/redemptions` | 兑换流水；结果中的号码和码均已脱敏 |
+| GET / DELETE | `/api/site/me/telegram` | 读取 / 解除绑定；`{bot_ready,bot_username,tg_chat_id,verified}`，不含 Token |
+| POST | `/api/site/me/telegram/bind` | `{chat_id}`（正整数私聊 ID 字符串）；共用 Bot 发 8 位码，返回 `{expires_in:600}` |
+| POST | `/api/site/me/telegram/verify` | `{code}`（8 位字符串），验证后更新绑定；同一私聊不可绑到多个用户 |
+| POST | `/api/site/me/telegram/test` | 给已验证绑定发送不含短信正文的测试消息 |
+
+| 方法 | 路径 | 管理端说明 |
+|---|---|---|
+| POST / GET | `/api/admin/redeem/redeem-codes` | 批量创建 `{count,package_id?,duration_days?,max_uses?,expires_at?,note?}`，仅创建时返回明文 `codes`；列表支持 `status` 和分页，只回 `code_masked` |
+| PATCH / DELETE | `/api/admin/redeem/redeem-codes/{id}` | 修改 `{disabled?,max_uses?,expires_at?}` 或禁用；`expires_at:null` 清除到期限制 |
+| GET | `/api/admin/site-orders?q=&page=&size=` | 站点兑换流水，按用户名 / 脱敏码片段搜索；不含上游支付订单 |
+| GET / POST | `/api/admin/proxies` | SOCKS5 清单 / 创建（`name,host,port,username?,password?,status?,note?`），响应仅含 `has_auth`，不返回凭据 |
+| PATCH / DELETE | `/api/admin/proxies/{id}` | 更新 / 删除，已绑定的代理必须先解绑 |
+| POST | `/api/admin/proxies/{id}/test` | 连接固定的已配置 KiteSim HTTPS 来源，不发账号凭据、不跟随跳转 |
+| GET / PATCH | `/api/admin/accounts/{id}/proxy` | 查询 / 修改绑定，`{proxy_id:null}` 表示解绑 |
+
+兑换码期限字段 `duration_days` 仅供运营记录，不覆盖号码上游期限；`expires_at` 不带时区时按上海时间。Telegram 设置字段为 `tg_enabled`、`tg_bot_token`、`tg_bot_username`、`tg_chat_id`、`tg_daily_report` 与 `tg_sms_number_ids`。号码白名单默认为空，无论名单如何配置都不发送公开号码短信。
 
 ## 错误码
 

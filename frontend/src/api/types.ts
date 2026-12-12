@@ -39,11 +39,13 @@ export interface PublicSms {
 export interface PublicNumbersResponse {
   items: PublicNumber[]
   updated_at: string
+  next_refresh_after?: number
 }
 
 export interface PublicSmsResponse {
   number: Pick<PublicNumber, 'slug' | 'phone_display'> & Partial<Pick<PublicNumber, 'expire_at' | 'days_left' | 'remaining_seconds' | 'expired' | 'expiring_soon'>>
   items: PublicSms[]
+  total: number
   cached: boolean
   fetched_at: string
   next_refresh_after: number
@@ -65,6 +67,7 @@ export interface Account {
   id: number
   email: string
   kitesim_user_id: number | null
+  proxy_id: number | null
   status: AccountStatus | string
   register_state: RegisterState | string
   balance: number | null
@@ -221,6 +224,7 @@ export type NumberStatus = 'unpaid' | 'active' | 'expired' | 'released'
 
 export interface AdminNumber {
   id: number
+  owner_user_id?: number | null
   account_id: number
   country_code: string
   phone_number: string

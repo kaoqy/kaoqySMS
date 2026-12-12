@@ -5,7 +5,7 @@ import json
 import os
 import re
 import time
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 BASE = "http://127.0.0.1:8000"
@@ -42,8 +42,17 @@ def main() -> None:
     script = re.search(r'src="(/assets/[^"<>]+\.js)"', html)
     if not script or not get(script.group(1)):
         raise RuntimeError("The compiled frontend was not served")
-    if b'id="app"' not in get("/admin/login"):
-        raise RuntimeError("SPA history route does not serve the frontend")
+    for path in ("/admin/login", "/login", "/register", "/shop", "/me"):
+        if b'id="app"' not in get(path):
+            raise RuntimeError(f"SPA history route does not serve the frontend: {path}")
+    for path in ("/api/site/me", "/api/site/me/telegram", "/api/admin/proxies", "/api/admin/site-orders"):
+        try:
+            get(path)
+        except HTTPError as exc:
+            if exc.code != 401 or json.load(exc).get("error", {}).get("code") != "AUTH_REQUIRED":
+                raise
+        else:
+            raise RuntimeError(f"Private API not protected: {path}")
     print(f"Healthy kaoqySMS v{info['version']}; setup and built frontend are available.")
 
 

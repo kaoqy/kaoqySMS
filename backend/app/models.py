@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -82,6 +83,62 @@ class Admin(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class User(Base):
+    __tablename__ = "site_users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True, unique=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(16), default="active", server_default="active")
+    auth_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class TelegramBinding(Base):
+    __tablename__ = "telegram_bindings"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("site_users.id", ondelete="CASCADE"), primary_key=True)
+    chat_id: Mapped[str] = mapped_column(String(64), unique=True)
+    bot_id: Mapped[str] = mapped_column(String(16))
+    verified_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class TelegramChallenge(Base):
+    __tablename__ = "telegram_challenges"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("site_users.id", ondelete="CASCADE"), primary_key=True)
+    chat_id: Mapped[str] = mapped_column(String(64))
+    bot_id: Mapped[str] = mapped_column(String(16))
+    code_digest: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    attempts_left: Mapped[int] = mapped_column(Integer, default=5, server_default="5")
+
+
+class TelegramReport(Base):
+    __tablename__ = "telegram_reports"
+
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    attempted_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Proxy(Base):
+    __tablename__ = "proxies"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(96))
+    scheme: Mapped[str] = mapped_column(String(16), default="socks5", server_default="socks5")
+    host: Mapped[str] = mapped_column(String(255))
+    port: Mapped[int] = mapped_column(Integer)
+    username: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    password_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="active", server_default="active")
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Mailbox(Base):
     __tablename__ = "mailboxes"
 
@@ -114,6 +171,8 @@ class Account(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
+    proxy_id: Mapped[int | None] = mapped_column(ForeignKey("proxies.id"), nullable=True, index=True)
+
     numbers: Mapped[list[Number]] = relationship(back_populates="account")
 
 
@@ -139,6 +198,9 @@ class Number(Base):
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    owner_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("site_users.id"), nullable=True, index=True)
 
     account: Mapped[Account] = relationship(back_populates="numbers")
     sms: Mapped[list[Sms]] = relationship(back_populates="number", cascade="all, delete-orphan")
@@ -198,7 +260,43 @@ class Sms(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     pushed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    owner_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("site_users.id"), nullable=True, index=True)
+    owner_pushed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    was_public: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
     number: Mapped[Number] = relationship(back_populates="sms")
+
+
+class RedeemCode(Base):
+    __tablename__ = "redeem_codes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # code 存高熵短码的 SHA-256，显示只用 code_masked。运营者也无法取回明文。
+    code: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    code_masked: Mapped[str] = mapped_column(String(32), default="")
+    package_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    duration_days: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
+    credit: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    used_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    max_uses: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    disabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by_admin_id: Mapped[int | None] = mapped_column(ForeignKey("admin_users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class UserRedemption(Base):
+    __tablename__ = "user_redemptions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("site_users.id"), index=True)
+    code_id: Mapped[int] = mapped_column(ForeignKey("redeem_codes.id"), index=True)
+    number_id: Mapped[int | None] = mapped_column(ForeignKey("numbers.id"), nullable=True, unique=True)
+    order_no: Mapped[str] = mapped_column(String(32), unique=True, default=lambda: "SD-" + uuid.uuid4().hex[:24])
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Setting(Base):

@@ -7,13 +7,13 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
-from ..db import get_db
+from ..db import begin_serial_write, get_db
 from ..deps import audit, current_admin
 from ..errors import fail
 from ..expiry import shanghai_now, storage_time
 from ..models import Account, Admin, Number, NumberStatus, Order, Sms
 from ..schemas import NumberPatch, RenewIn
-from ..services import account_ops
+from ..services import account_ops, notify
 from ..services import order as order_service
 from ..services import sms as sms_service
 from ..services.kitesim import ApiError
@@ -27,6 +27,7 @@ def _serialize(n: Number, now: datetime | None = None) -> dict:
     status = n.effective_status(now)
     return {
         "id": n.id, "account_id": n.account_id, "country_code": n.country_code,
+        "owner_user_id": n.owner_user_id,
         "phone_number": n.phone_number, "phone_display": n.phone_display,
         "label": n.label, "status": status, "is_public": n.is_public,
         "public_slug": n.public_slug, "order_no": n.order_no, "order_id": n.order_id,
@@ -85,17 +86,29 @@ def get_number(number_id: int, db: Session = Depends(get_db),
 @router.patch("/numbers/{number_id}")
 def patch_number(number_id: int, body: NumberPatch, db: Session = Depends(get_db),
                  admin: Admin = Depends(current_admin)):
-    n = db.get(Number, number_id)
+    actor = f"admin:{admin.username}"
+    db.rollback()
+    with notify.sms_delivery_guard:
+        return _patch_number(number_id, body, db, actor)
+
+
+def _patch_number(number_id: int, body: NumberPatch, db: Session, actor: str):
+    begin_serial_write(db)
+    n = db.query(Number).filter(Number.id == number_id).with_for_update().first()
     if not n:
         fail(404, "NOT_FOUND", "号码不存在")
     if body.is_public is not None:
+        if body.is_public and n.owner_user_id is not None:
+            fail(409, "CONFLICT", "已兑换的号码不能公开")
         if body.is_public and n.effective_status(shanghai_now()) != NumberStatus.active.value:
             fail(409, "CONFLICT", "只有生效中的号码才能公开")
+        if body.is_public and not n.is_public:
+            db.query(Sms).filter(Sms.number_id == n.id, Sms.was_public.is_(False)).update(
+                {Sms.was_public: True}, synchronize_session=False)
         n.is_public = body.is_public
     if body.label is not None:
         n.label = body.label
-    db.commit()
-    audit(db, actor=f"admin:{admin.username}", action="number_patch",
+    audit(db, actor=actor, action="number_patch",
           target_type="number", target_id=number_id, payload=body.model_dump())
     return {"ok": True, "data": _serialize(n)}
 
@@ -117,14 +130,12 @@ def delete_number(number_id: int, db: Session = Depends(get_db),
 
 
 @router.get("/numbers/{number_id}/sms")
-def number_sms(number_id: int, live: int = 1, limit: int = Query(100, ge=1, le=300),
+def number_sms(number_id: int, limit: int = Query(100, ge=1, le=300),
                db: Session = Depends(get_db), _: Admin = Depends(current_admin)):
     n = db.get(Number, number_id)
     if not n:
         fail(404, "NOT_FOUND", "号码不存在")
     sms_service.mark_access(n.id)
-    if live:
-        sms_service.fetch_and_store(db, n, notify_new=True)
     rows = (db.query(Sms).filter(Sms.number_id == n.id)
             .order_by(Sms.id.desc()).limit(limit).all())
     return {"ok": True, "data": {
@@ -142,11 +153,13 @@ def poll_sms(number_id: int, request: Request, db: Session = Depends(get_db),
     n = db.get(Number, number_id)
     if not n:
         fail(404, "NOT_FOUND", "号码不存在")
-    added = sms_service.fetch_and_store(db, n, notify_new=True)
+    if n.effective_status(shanghai_now()) != NumberStatus.active.value:
+        fail(409, "CONFLICT", "只有生效中的号码可加入后台轮询")
+    sms_service.mark_access(n.id)
     audit(db, actor=f"admin:{admin.username}", action="sms_poll",
-          target_type="number", target_id=number_id, payload={"added": added},
+          target_type="number", target_id=number_id, payload={"queued": True},
           ip=request.client.host if request.client else None)
-    return {"ok": True, "data": {"added": added}}
+    return {"ok": True, "data": {"added": 0, "queued": True}}
 
 
 @router.get("/numbers/{number_id}/renew-options")

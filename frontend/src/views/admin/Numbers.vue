@@ -50,11 +50,11 @@
           <li v-for="n in numbers" :key="n.id" class="number-row" :class="{ expiring: n.expiring_soon }">
             <div class="number-identity">
               <div class="identity-line">
-                <strong class="number-value mono">{{ n.phone_display }}</strong>
+                <strong class="number-value mono">{{ formatPhone(n.phone_number, n.phone_display) }}</strong>
                 <StatusTag :status="n.status" />
               </div>
               <p class="faint secondary">
-                <span class="mono">{{ n.country_code }}</span> · 账号 <span class="mono">#{{ n.account_id }}</span><template v-if="n.label"> · {{ n.label }}</template>
+                <span class="mono">{{ n.country_code }}</span> · 号码 ID <span class="mono">#{{ n.id }}</span> · 账号 <span class="mono">#{{ n.account_id }}</span><template v-if="n.label"> · {{ n.label }}</template>
               </p>
             </div>
             <div class="number-expiry">
@@ -70,18 +70,19 @@
             </div>
             <div class="number-public">
               <span class="cell-label">前台公开</span>
-              <NumberVisibility :model-value="n.is_public" :phone="n.phone_display" :available="n.status === 'active'" :disabled="loading || toggling !== null" @update:model-value="(value) => toggle(n, value)" />
+              <span v-if="n.owner_user_id != null" class="faint secondary">已兑换 · 私有</span>
+              <NumberVisibility :model-value="n.is_public" :phone="formatPhone(n.phone_number, n.phone_display)" :available="n.status === 'active' && n.owner_user_id == null" :disabled="loading || toggling !== null" @update:model-value="(value) => toggle(n, value)" />
             </div>
             <p v-if="n.last_error" class="row-error">
               <Icon name="alert" :size="15" /> <span>最近错误：{{ n.last_error }}</span>
             </p>
             <div class="number-actions">
-              <RouterLink :to="`/admin/numbers/${n.id}`" class="btn btn-outline btn-sm" :aria-label="`查看 ${n.phone_display} 的短信`">看短信</RouterLink>
-              <AppButton size="sm" variant="ghost" :disabled="!n.renewable" :title="n.renewable ? '延长有效期' : '此号码暂不可续费'" :aria-label="`续费 ${n.phone_display}`" @click="openRenew(n)">
+              <RouterLink :to="`/admin/numbers/${n.id}`" class="btn btn-outline btn-sm" :aria-label="`查看 ${formatPhone(n.phone_number, n.phone_display)} 的短信`">看短信</RouterLink>
+              <AppButton size="sm" variant="ghost" :disabled="!n.renewable" :title="n.renewable ? '延长有效期' : '此号码暂不可续费'" :aria-label="`续费 ${formatPhone(n.phone_number, n.phone_display)}`" @click="openRenew(n)">
                 <template #icon><Icon name="sync" :size="14" /></template>
                 续费
               </AppButton>
-              <CopyButton :text="n.phone_display" label="复制号码" />
+              <CopyButton :text="n.phone_number" label="复制号码" />
               <a v-if="n.is_public && n.status === 'active' && n.public_slug" class="btn btn-ghost btn-sm" :href="`/n/${n.public_slug}`" target="_blank" rel="noopener noreferrer">
                 前台 <Icon name="external" :size="13" />
               </a>
@@ -117,6 +118,7 @@ import RenewDialog from '@/components/RenewDialog.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { apiGet, apiPatch, ApiError } from '@/api/client'
 import type { AdminNumber, Paged } from '@/api/types'
+import { formatPhone } from '@/utils/format'
 import { NUMBER_STATUS_FILTERS } from '@/utils/labels'
 import { fullTime, relativeTime, shortTime } from '@/utils/time'
 

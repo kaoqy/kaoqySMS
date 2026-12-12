@@ -1,7 +1,6 @@
-"""免登录公开接口（IP 限流 + 5 秒服务端缓存）。"""
+"""免登录公开接口：只读已入库短信，按 IP 限流。"""
 from __future__ import annotations
 
-import logging
 from datetime import datetime, timezone
 from typing import NoReturn
 
@@ -15,15 +14,13 @@ from ..models import Number, NumberStatus, Sms
 from ..security import rate_limiter
 from ..services import settings_store
 from ..services import sms as sms_service
-from ..services.kitesim import upstream_cooldown_remaining
 from ..traffic import RefreshCache
 
 router = APIRouter()
-log = logging.getLogger("kaoqysms.public")
 _WINDOW_SECONDS = 60
 _MAX_SMS = 200
 _CACHE_SECONDS = 5
-_cache: RefreshCache[tuple[int, str], tuple[list[dict], str]] = RefreshCache(_CACHE_SECONDS)
+_cache: RefreshCache[tuple[int, str], tuple[list[dict], int, str]] = RefreshCache(_CACHE_SECONDS)
 _NO_STORE = {"Cache-Control": "no-store"}
 
 
@@ -41,7 +38,7 @@ def _rate_check(request: Request, bucket: str, limit: int, message: str) -> int:
 
 def _find(db: Session, slug: str) -> tuple[Number, datetime]:
     number = (db.query(Number).populate_existing()
-              .filter(Number.public_slug == slug, Number.is_public.is_(True),
+              .filter(Number.public_slug == slug, Number.is_public.is_(True), Number.owner_user_id.is_(None),
                       Number.status == NumberStatus.active.value)
               .first())
     now = shanghai_now()
@@ -73,12 +70,14 @@ def list_numbers(request: Request, response: Response, db: Session = Depends(get
     _rate_check(request, "public_list", 60, "请求过于频繁")
     response.headers["Cache-Control"] = "no-store"
     rows = (db.query(Number)
-            .filter(Number.is_public.is_(True), Number.status == NumberStatus.active.value)
+            .filter(Number.is_public.is_(True), Number.owner_user_id.is_(None),
+                    Number.status == NumberStatus.active.value)
             .order_by(Number.last_sms_at.desc().nullslast(), Number.id.desc())
             .all())
     now = shanghai_now()
     items = [_serialize(n, now) for n in rows if n.effective_status(now) == NumberStatus.active.value]
-    return {"ok": True, "data": {"items": items, "updated_at": now.isoformat()}}
+    return {"ok": True, "data": {"items": items, "updated_at": now.isoformat(),
+                                  "next_refresh_after": 10}}
 
 
 @router.get("/numbers/{slug}")
@@ -88,18 +87,12 @@ def number_detail(slug: str, response: Response, db: Session = Depends(get_db)):
     return {"ok": True, "data": _serialize(n, now)}
 
 
-def _load_sms(db: Session, number: Number) -> tuple[list[dict], str]:
-    try:
-        sms_service.fetch_and_store(db, number, notify_new=True)
-    except Exception as exc:
-        # 失败仍回已入库的短信；写入失败时先清掉 Session 的失败事务。
-        db.rollback()
-        log.warning("公开短信刷新失败 number=%s (%s)", number.id, type(exc).__name__)
-    rows = (db.query(Sms).filter(Sms.number_id == number.id)
-            .order_by(Sms.id.desc()).limit(_MAX_SMS).all())
+def read_sms(db: Session, number_id: int, limit: int) -> tuple[list[dict], int, str]:
+    query = db.query(Sms).filter(Sms.number_id == number_id)
+    rows = query.order_by(Sms.id.desc()).limit(limit).all()
     return ([{"id": s.id, "sender": s.sender, "content": s.content,
               "code": s.code, "send_time": s.send_time} for s in rows],
-            datetime.now(timezone.utc).isoformat())
+            max(len(rows), query.count()), datetime.now(timezone.utc).isoformat())
 
 
 @router.get("/numbers/{slug}/sms")
@@ -108,12 +101,11 @@ def number_sms(slug: str, request: Request, response: Response,
     quota = settings_store.get_int("public_rate_limit", 6)
     quota_wait = _rate_check(request, "public", quota, f"刷新太快了，每分钟最多 {quota} 次")
     number, _ = _find(db, slug)
-    sms_service.mark_access(number.id)
-
     number_id = number.id
-    (items, fetched_at), cached = _cache.get((number_id, slug), lambda: _load_sms(db, number))
-    # 慢请求或并发等待期间可能过期、被取消公开或被替换；结束旧读事务，
-    # 从最新行复核权限并计算有效期（缓存只留短信数据/抓取时刻）。
+    sms_service.mark_access(number_id)
+    (items, total, fetched_at), cached = _cache.get(
+        (number_id, slug), lambda: read_sms(db, number_id, _MAX_SMS))
+    # 并发读取或等待缓存期间也可能取消公开／过期；从最新行复核权限。
     db.rollback()
     number, now = _find(db, slug)
     if number.id != number_id:
@@ -122,9 +114,6 @@ def number_sms(slug: str, request: Request, response: Response,
     return {"ok": True, "data": {
         "number": {"slug": number.public_slug, "phone_display": number.phone_display,
                    **number.validity(now)},
-        "items": items[:limit],
-        "cached": cached,
-        "fetched_at": fetched_at,
-        "next_refresh_after": max(_CACHE_SECONDS, (_WINDOW_SECONDS + quota - 1) // quota,
-                                  quota_wait, upstream_cooldown_remaining()),
+        "items": items[:limit], "total": total, "cached": cached, "fetched_at": fetched_at,
+        "next_refresh_after": max(10, (_WINDOW_SECONDS + quota - 1) // quota, quota_wait),
     }}

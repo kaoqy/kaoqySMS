@@ -3,7 +3,7 @@
     <div class="ticket-id">
       <div class="ticket-id-copy">
         <p class="eyebrow">PAYMENT TICKET</p>
-        <p class="ticket-phone mono">{{ order.phone_display || order.phone_number }}</p>
+        <p class="ticket-phone mono">{{ formatPhone(order.phone_number, order.phone_display) }}</p>
         <p class="faint">订单号 <span class="mono">{{ order.order_no }}</span></p>
       </div>
       <StatusTag :status="order.status" />
@@ -40,7 +40,7 @@ import Countdown from '@/components/Countdown.vue'
 import Icon from '@/components/Icon.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import type { OrderCreated } from '@/api/types'
-import { formatAmount } from '@/utils/format'
+import { formatAmount, formatPhone } from '@/utils/format'
 import { fullTime, shortTime } from '@/utils/time'
 import { paymentHref } from './paymentHref'
 

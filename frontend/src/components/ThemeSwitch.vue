@@ -2,7 +2,7 @@
   <button
     v-if="variant === 'toggle'"
     type="button" class="btn btn-outline btn-icon theme-toggle"
-    :aria-label="isDark ? '切换到明亮模式' : '切换到深色模式'"
+    aria-label="深色模式" :aria-pressed="isDark"
     :title="isDark ? '切换到明亮模式' : '切换到深色模式'"
     @click="toggleMode"
   >

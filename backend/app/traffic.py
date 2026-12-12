@@ -50,6 +50,10 @@ class RateLimiter:
             wait = window - (now - hits[len(hits) - limit])
             return RateDecision(allowed, max(1, ceil(wait)))
 
+    def clear(self, key: str) -> None:
+        with self._lock:
+            self._hits.pop(key, None)
+
     def allow(self, key: str, limit: int, window: float = 60.0) -> bool:
         return self.consume(key, limit, window).allowed
 

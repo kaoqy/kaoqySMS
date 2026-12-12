@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import urllib.parse
 from typing import Any, NoReturn
 
@@ -41,19 +42,68 @@ class ApiError(Exception):
 
 
 _throttle = UpstreamThrottle(settings_store.kitesim_throttle_limits)
+# HTTP Core's SOCKS handshake trace includes the raw username/password tuple at DEBUG.
+logging.getLogger("httpcore.socks").addFilter(lambda _record: False)
 
 
 def upstream_cooldown_remaining() -> int:
     return _throttle.retry_after()
 
 
+def _make_client(*, proxy: httpx.Proxy | str | None, timeout: float) -> httpx.Client:
+    # No env proxy/NO_PROXY override and no redirect to a different destination.
+    return httpx.Client(proxy=proxy, timeout=timeout, trust_env=False, follow_redirects=False)
+
+
+def _send(method: str, url: str, *, proxy: httpx.Proxy | str | None, timeout: float,
+          body: Any = None, headers: dict[str, str] | None = None) -> httpx.Response:
+    try:
+        with _make_client(proxy=proxy, timeout=timeout) as client:
+            return client.request(method, url, json=body, headers=headers)
+    except Exception as exc:
+        # SOCKS setup can also raise third-party protocol/import errors outside HTTPError.
+        # Never surface transport exception text or tracebacks on the proxied path.
+        if proxy is not None:
+            if isinstance(exc, ImportError):
+                raise ApiError("PROXY_UNAVAILABLE", "服务未安装 SOCKS5 支持") from None
+            raise ApiError("PROXY_CONNECTION_FAILED", "SOCKS5 连接失败，请检查代理地址、端口和凭据") from None
+        if isinstance(exc, (httpx.HTTPError, httpx.InvalidURL)):
+            raise ApiError("NETWORK", "无法连接上游服务") from None
+        raise
+
+
+def probe_proxy(proxy: httpx.Proxy) -> None:
+    """Check the configured HTTPS origin only; no account headers, body or redirects."""
+    try:
+        origin = urllib.parse.urlsplit(settings.kitesim_origin)
+        if (origin.scheme != "https" or not origin.hostname or "@" in origin.netloc
+                or origin.path not in ("", "/") or origin.query or origin.fragment):
+            raise ValueError
+        url = urllib.parse.urlunsplit(("https", origin.netloc, "/", "", ""))
+    except ValueError:
+        raise ApiError("PROXY_TEST_TARGET", "KiteSim 测试地址必须是已配置的 HTTPS 来源") from None
+
+    try:
+        with _throttle.slot():
+            response = _send("HEAD", url, proxy=proxy, timeout=8.0)
+            if response.status_code == 429:
+                retry_after = _throttle.cool_down(retry_after_delay(response.headers.get("Retry-After")))
+                raise ApiError(429, "上游请求过于频繁", retry_after=retry_after)
+            if not 200 <= response.status_code < 400:
+                raise ApiError("PROXY_TEST_FAILED", "已连接但 KiteSim 未返回成功响应")
+    except UpstreamCooldown as exc:
+        raise ApiError(429, str(exc), retry_after=exc.retry_after) from None
+
+
 class KitesimHTTP:
     def __init__(self, token: str | None = None, base: str | None = None,
-                 origin: str | None = None, timeout: float = 15.0):
+                 origin: str | None = None, timeout: float = 15.0,
+                 proxy: httpx.Proxy | str | None = None):
         self.token = token
         self.base = (base or settings.kitesim_base).rstrip("/")
         self.origin = origin or settings.kitesim_origin
         self.timeout = timeout
+        self._proxy = proxy
         self.last_raw: str = ""
 
     def _headers(self, token: str | None = None) -> dict[str, str]:
@@ -73,8 +123,8 @@ class KitesimHTTP:
         url = path if path.startswith("http") else self.base + path
         try:
             with _throttle.slot():
-                resp = httpx.request(method, url, json=body, headers=self._headers(token),
-                                     timeout=self.timeout)
+                resp = _send(method, url, proxy=self._proxy, timeout=self.timeout,
+                             body=body, headers=self._headers(token))
                 if resp.status_code == 429:
                     self._rate_limited(resp)
                 self.last_raw = resp.text
@@ -86,9 +136,7 @@ class KitesimHTTP:
                     self._rate_limited(resp)
                 return resp.status_code, data
         except UpstreamCooldown as exc:
-            raise ApiError(429, str(exc), retry_after=exc.retry_after) from exc
-        except httpx.HTTPError as exc:
-            raise ApiError("NETWORK", f"网络错误: {exc}") from exc
+            raise ApiError(429, str(exc), retry_after=exc.retry_after) from None
 
     def _rate_limited(self, resp: httpx.Response) -> NoReturn:
         # 先设置冷却，再释放在途槽位，避免排队请求抢先发出。

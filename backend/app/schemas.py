@@ -33,6 +33,48 @@ class PasswordIn(BaseModel):
     new_password: str = Field(min_length=8, max_length=128)
 
 
+class SiteLoginIn(BaseModel):
+    username: str = Field(min_length=3, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
+    password: str = Field(min_length=8, max_length=128)
+
+
+class SiteRegisterIn(SiteLoginIn):
+    email: str | None = Field(default=None, max_length=255)
+
+
+class SitePasswordIn(BaseModel):
+    old_password: str = Field(min_length=8, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class RedeemIn(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    number_id: str | int
+
+
+class RedeemCreateIn(BaseModel):
+    count: int = Field(default=1, ge=1, le=50)
+    package_id: str | None = Field(default=None, max_length=64)
+    duration_days: int = Field(default=30, ge=1, le=3650)
+    max_uses: int = Field(default=1, ge=1, le=1000)
+    expires_at: str | None = Field(default=None, max_length=48)
+    note: str | None = Field(default=None, max_length=500)
+
+
+class RedeemPatchIn(BaseModel):
+    disabled: bool | None = None
+    max_uses: int | None = Field(default=None, ge=1, le=1000)
+    expires_at: str | None = Field(default=None, max_length=48)
+
+
+class TelegramBindIn(BaseModel):
+    chat_id: str = Field(pattern=r"^[1-9][0-9]{0,15}$")
+
+
+class TelegramVerifyIn(BaseModel):
+    code: str = Field(pattern=r"^[0-9]{8}$", repr=False)
+
+
 class RegisterIn(BaseModel):
     count: int = Field(default=1, ge=1, le=5)
     password: str | None = Field(default=None, max_length=64)

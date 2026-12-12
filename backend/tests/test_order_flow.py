@@ -59,7 +59,6 @@ def _patch_kite(monkeypatch, fake):
     monkeypatch.setattr(order_service.account_ops, "get_client", lambda acc: fake)
     monkeypatch.setattr(order_service.sms_service, "fetch_and_store",
                         lambda *a, **kw: 0)
-    monkeypatch.setattr(order_service.notify, "push_order_paid", lambda *a, **kw: True)
 
 
 def test_paid_path(monkeypatch, order_row):

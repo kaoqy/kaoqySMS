@@ -10,14 +10,14 @@
       <header class="inbox-header">
         <div class="inbox-identity">
           <p class="eyebrow accent">SMS INBOX <span aria-hidden="true">/</span> {{ detail?.country_code || '收件箱' }}</p>
-          <h1 :class="detail ? 'mono' : 'display-type'">{{ detail?.phone_display || '号码收件箱' }}</h1>
+          <h1 :class="detail ? 'mono' : 'display-type'">{{ detail ? formatPhone(detail.phone_number, detail.phone_display) : '号码收件箱' }}</h1>
           <div v-if="detail" class="inbox-label">
             <p v-if="detail.label">{{ detail.label }}</p>
             <DaysLeft :days-left="detail.days_left" :expire-at="detail.expire_at" :remaining-seconds="detail.remaining_seconds"
               :expired="detail.expired" :expiring-soon="detail.expiring_soon" />
           </div>
         </div>
-        <CopyButton v-if="detail" :text="detail.phone_display" label="复制号码" variant="outline" />
+        <CopyButton v-if="detail" :text="detail.phone_number" label="复制号码" variant="outline" />
       </header>
 
       <p v-if="detailError" class="notice bad" role="alert"><Icon name="alert" :size="16" />{{ detailError }}
@@ -30,14 +30,15 @@
           <header class="toolbar">
             <div>
               <p class="eyebrow">MESSAGES</p>
-              <h2 id="inbox-title" class="section-title">收到的短信 <span v-if="fetchTime" class="item-count mono">{{ items.length }}</span></h2>
+              <h2 id="inbox-title" class="section-title">收到的短信 <span v-if="fetchTime" class="item-count mono">{{ total }}</span></h2>
+              <p v-if="items.length < total" class="auto-note range-note">最近 {{ items.length }} 条</p>
             </div>
             <div class="toolbar-actions">
               <label class="auto-choice"><input v-model="auto" type="checkbox" aria-describedby="refresh-note" /><span>自动刷新</span></label>
               <RefreshButton :wait-seconds="seconds" :loading="inFlight" label="刷新短信" @refresh="loadSms" />
             </div>
           </header>
-          <p id="refresh-note" class="auto-note">{{ auto ? `通常每 ${pollEvery} 秒刷新，页面隐藏时暂停。` : '可手动刷新，或开启自动刷新。' }}</p>
+          <p id="refresh-note" class="auto-note">短信由后台统一轮询，页面只读取已收到的短信。<span v-if="auto">通常每 {{ pollEvery }} 秒读取一次，页面隐藏时暂停。</span></p>
           <p v-if="limited" role="status" class="notice warn">
             <Icon name="clock" :size="16" />触发刷新频率限制。{{ auto ? '倒计时结束后会自动重试。' : '倒计时结束后可手动重试。' }}
           </p>
@@ -60,7 +61,7 @@
             </div>
             <div>
               <dt>最近读取</dt>
-              <dd class="fact-time"><time v-if="fetchTime" class="mono" :datetime="fetchTime">{{ clockTime(fetchTime) }}</time>
+              <dd class="fact-time"><time v-if="fetchTime" class="mono" :datetime="fetchTime">{{ dateTime(fetchTime) }}</time>
                 <span v-else>尚未读取</span><span v-if="cached" class="chip">缓存</span></dd>
             </div>
           </dl>
@@ -81,13 +82,15 @@ import RefreshButton from '@/components/RefreshButton.vue'
 import SmsList from '@/components/SmsList.vue'
 import { apiGet, ApiError } from '@/api/client'
 import type { PublicNumber, PublicSms, PublicSmsResponse } from '@/api/types'
-import { clockTime, fullTime } from '@/utils/time'
+import { formatPhone } from '@/utils/format'
+import { dateTime, fullTime } from '@/utils/time'
 import { useRefreshGate } from '@/utils/useRefreshGate'
 
 const slug = encodeURIComponent(String(useRoute().params.slug ?? ''))
 const path = `/public/numbers/${slug}`
 const detail = ref<PublicNumber | null>(null)
 const items = ref<PublicSms[]>([])
+const total = ref(0)
 const metadataLoading = ref(false)
 const waitingInitial = ref(true)
 const auto = ref(false)
@@ -107,6 +110,7 @@ function markUnavailable() {
   auto.value = false
   detail.value = null
   items.value = []
+  total.value = 0
   fetchTime.value = null
 }
 async function loadDetail() {
@@ -130,10 +134,7 @@ async function loadSms() {
   try {
     const data = await apiGet<PublicSmsResponse>(`${path}/sms`, { limit: 50 })
     const delay = data.next_refresh_after
-    // Old servers recommend a 5s cache duration rather than their 6/min quota.
-    const advised = Number.isFinite(delay) && delay > 0 ? Math.ceil(delay) : 10
-    // ≥5s even if the API allows a higher request quota. Legacy responses use 10s.
-    const next = delay === 5 && detail.value?.remaining_seconds === undefined ? 10 : Math.max(5, advised)
+    const next = Number.isFinite(delay) ? Math.max(10, Math.ceil(delay)) : 10
     defer(next)
     if (!live) return
     pollEvery.value = next
@@ -142,6 +143,7 @@ async function loadSms() {
       detail.value = { ...detail.value, expire_at, days_left: days_left ?? null, remaining_seconds, expired, expiring_soon }
     }
     items.value = data.items
+    total.value = data.total ?? data.items.length
     cached.value = data.cached
     fetchTime.value = data.fetched_at
   } catch (err) {
@@ -190,6 +192,8 @@ onUnmounted(() => {
 .toolbar, .toolbar-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 14px; }
 .toolbar h2, .inbox-facts h2 { margin-top: 4px; }
 .auto-note { margin-top: -6px; }
+.auto-note span { display: block; }
+.range-note { margin-top: 2px; }
 .item-count { margin-left: 4px; color: var(--edition); font-size: var(--fs-13); }
 .inbox-facts { padding: clamp(14px, 2vw, 22px); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); min-width: 0; }
 .facts { margin-block: 14px 7px; }

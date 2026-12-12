@@ -93,7 +93,7 @@
               <select v-model="selected" class="account-select mono" aria-label="选择号码" :disabled="ordering" @change="setDefaultPackage">
                 <option value="">请选择号码</option>
                 <option v-for="c in candidates" :key="c.phone_number" :value="c.phone_number">
-                  {{ c.phone_display }} · {{ packagePrice(c.buy_price) }}<template v-if="!hasPackage(c)"> · 无可用套餐</template>
+                  {{ formatPhone(c.phone_number, c.phone_display) }} · {{ packagePrice(c.buy_price) }}<template v-if="!hasPackage(c)"> · 无可用套餐</template>
                 </option>
               </select>
             </div>
@@ -118,7 +118,7 @@
         <dl class="summary-lines">
           <div><dt>账号</dt><dd class="mono">{{ accountLabel }}</dd></div>
           <div><dt>国家</dt><dd class="mono">{{ requestCountry }}</dd></div>
-          <div><dt>号码</dt><dd class="mono">{{ selectedCandidate?.phone_display ?? '未选择' }}</dd></div>
+          <div><dt>号码</dt><dd class="mono">{{ selectedCandidate ? formatPhone(selectedCandidate.phone_number, selectedCandidate.phone_display) : '未选择' }}</dd></div>
           <div><dt>套餐</dt><dd>{{ selectedPkg?.label ?? '未选择' }}</dd></div>
         </dl>
         <div class="summary-total">
@@ -148,7 +148,7 @@ import PaymentTicket from '@/components/admin/PaymentTicket.vue'
 import { apiGet, apiPost, ApiError } from '@/api/client'
 import type { Account, AvailableNumbers, Candidate, OrderCheckResult, OrderCreated, Paged } from '@/api/types'
 import { statusMeta } from '@/utils/labels'
-import { formatAmount } from '@/utils/format'
+import { formatAmount, formatPhone } from '@/utils/format'
 import { shortTime } from '@/utils/time'
 
 const message = useMessage()

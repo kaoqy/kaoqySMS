@@ -1,5 +1,6 @@
 """Mock transport only: upstream 429 stops both retries and already queued work."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from threading import Event
 
 import httpx
@@ -48,7 +49,7 @@ def test_http_429_enters_global_cooldown_without_replaying_post(monkeypatch, sta
         return httpx.Response(200, json={"code": 200, "data": "ok"})
 
     with httpx.Client(transport=httpx.MockTransport(scripted)) as mock_client:
-        monkeypatch.setattr(kitesim.httpx, "request", mock_client.request)
+        monkeypatch.setattr(kitesim, "_make_client", lambda **kwargs: nullcontext(mock_client))
         write_client = kitesim.KitesimHTTP(base="https://upstream.invalid")
         read_client = kitesim.KitesimHTTP(base="https://upstream.invalid")
         with pytest.raises(kitesim.ApiError) as error:
@@ -76,14 +77,15 @@ def test_inflight_429_cancels_waiting_admission(monkeypatch):
     monkeypatch.setattr(kitesim, "_throttle", UpstreamThrottle(limits, clock=lambda: 0.0))
     requests = []
 
-    def scripted(method, url, **kwargs):
-        requests.append(url)
+    def scripted(request):
+        requests.append(str(request.url))
         started.set()
         if not release.wait(timeout=5):
             raise TimeoutError("mock not released")
         return httpx.Response(429)  # fallback cooldown, no header
 
-    monkeypatch.setattr(kitesim.httpx, "request", scripted)
+    monkeypatch.setattr(kitesim, "_make_client", lambda **kwargs: httpx.Client(
+        transport=httpx.MockTransport(scripted)))
     first = kitesim.KitesimHTTP(base="https://upstream.invalid")
     second = kitesim.KitesimHTTP(base="https://upstream.invalid")
     with ThreadPoolExecutor(max_workers=2) as pool:

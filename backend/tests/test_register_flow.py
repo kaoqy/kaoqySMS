@@ -50,10 +50,9 @@ def fake_env(monkeypatch):
     provider = FakeProvider()
     kite = FakeKite()
     monkeypatch.setattr(register_service, "get_provider", lambda: provider)
-    monkeypatch.setattr(register_service, "KitesimService", lambda *a, **kw: kite)
+    monkeypatch.setattr(register_service.account_ops, "get_client", lambda account, token=None: kite)
     monkeypatch.setattr(register_service.ocr, "solve_captcha",
                         lambda c, tries=15: ("AB12", "k"))
-    monkeypatch.setattr(register_service.notify, "push_register", lambda *a, **kw: True)
     monkeypatch.setattr(register_service.account_ops, "login_account",
                         lambda db, account, password=None, service=None: "tok123")
     return provider, kite

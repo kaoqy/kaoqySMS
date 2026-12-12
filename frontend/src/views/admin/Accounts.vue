@@ -46,6 +46,7 @@
                 <StatusTag :status="a.status" />
                 <span v-if="a.has_password" class="faint">已存密码</span>
                 <span v-if="a.has_token" class="faint">已存 Token</span>
+                <span class="faint">{{ a.proxy_id == null ? '直连' : `代理 #${a.proxy_id}` }}</span>
               </div>
               <p v-if="a.note" class="faint account-note">备注：{{ a.note }}</p>
             </div>
@@ -71,7 +72,8 @@
       </template>
     </section>
 
-    <AppModal v-model="showDetail" title="账号详情" :subtitle="detailEmail" wide>
+    <AppModal :model-value="showDetail" title="账号详情" :subtitle="detailEmail" wide
+      :close-on-backdrop="!proxySaving" @update:model-value="(open) => { if (!proxySaving) showDetail = open }">
       <DeskState v-if="detailLoading" kind="loading" icon="clock" title="正在读取账号资料…" />
       <DeskState v-else-if="detailError" kind="error" title="无法读取账号资料" :hint="detailError">
         <template #action><AppButton variant="outline" size="sm" @click="openDetail(detailId, detailEmail)">重试</AppButton></template>
@@ -90,9 +92,9 @@
           </dl>
           <p v-if="detail.last_error" class="notice bad" role="alert">{{ detail.last_error }}</p>
           <div class="account-actions">
-            <AppButton variant="primary" size="sm" :loading="busy === `sync:${detail.id}`" :disabled="!!busy" @click="sync(detail)">同步号码</AppButton>
-            <AppButton variant="outline" size="sm" :loading="busy === `relogin:${detail.id}`" :disabled="!!busy" @click="relogin(detail)">重新登录</AppButton>
-            <AppButton variant="outline" size="sm" :loading="busy === `verify:${detail.id}`" :disabled="!!busy" @click="verify(detail)">验证 Token</AppButton>
+            <AppButton variant="primary" size="sm" :loading="busy === `sync:${detail.id}`" :disabled="!!busy || proxySaving" @click="sync(detail)">同步号码</AppButton>
+            <AppButton variant="outline" size="sm" :loading="busy === `relogin:${detail.id}`" :disabled="!!busy || proxySaving" @click="relogin(detail)">重新登录</AppButton>
+            <AppButton variant="outline" size="sm" :loading="busy === `verify:${detail.id}`" :disabled="!!busy || proxySaving" @click="verify(detail)">验证 Token</AppButton>
             <AppButton variant="ghost" size="sm" @click="openPassword(detail)">
               <template #icon><Icon name="eye" :size="15" /></template>查看密码
             </AppButton>
@@ -104,7 +106,7 @@
           <h4 id="account-phone-list">已购号码 <span class="faint mono">{{ detail.numbers.length }}</span></h4>
           <ul v-if="detail.numbers.length" class="related-list" role="list">
             <li v-for="n in detail.numbers" :key="n.id">
-              <RouterLink :to="`/admin/numbers/${n.id}`" class="mono related-link" @click="showDetail = false">{{ n.phone_display }}</RouterLink>
+              <RouterLink :to="`/admin/numbers/${n.id}`" class="mono related-link" @click="showDetail = false">{{ formatPhone(n.phone_display) }}</RouterLink>
               <StatusTag :status="n.status" />
               <span v-if="n.is_public" class="faint">已公开</span>
               <span v-if="n.expire_at" class="faint mono">{{ shortTime(n.expire_at, 'upstream') }} 到期</span>
@@ -120,10 +122,40 @@
             <div class="form-field"><span>备注</span><AppInput v-model="edit.note" placeholder="可选" aria-label="账号备注" :disabled="saving" /></div>
           </div>
           <div class="account-actions">
-            <AppButton type="submit" variant="outline" size="sm" :loading="saving" :disabled="!!busy">保存修改</AppButton>
-            <AppButton variant="danger" size="sm" :loading="busy === `delete:${detail.id}`" :disabled="!!busy || saving" @click="confirmRemove(detail)">删除账号</AppButton>
+            <AppButton type="submit" variant="outline" size="sm" :loading="saving" :disabled="!!busy || proxySaving">保存修改</AppButton>
+            <AppButton variant="danger" size="sm" :loading="busy === `delete:${detail.id}`" :disabled="!!busy || saving || proxySaving" @click="confirmRemove(detail)">删除账号</AppButton>
           </div>
           <p v-if="detailSaveError" class="notice bad" role="alert">{{ detailSaveError }}</p>
+        </form>
+
+        <form class="detail-section edit-form" aria-labelledby="account-proxy-title" @submit.prevent="saveProxy">
+          <h4 id="account-proxy-title">SOCKS5 代理</h4>
+          <p v-if="proxyLoadError" class="notice bad" role="alert">{{ proxyLoadError }}</p>
+          <div v-if="proxyLoadError" class="account-actions">
+            <AppButton size="sm" variant="outline" @click="loadProxyOptions(detail.id, detailVersion)">重试读取代理</AppButton>
+          </div>
+          <p v-else-if="proxyLoading" class="faint form-hint" role="status">正在读取代理选项…</p>
+          <template v-else>
+            <div class="form-field">
+              <label for="account-proxy-select">账号连接方式</label>
+              <select id="account-proxy-select" ref="proxySelect" v-model="selectedProxy" class="proxy-select"
+                aria-describedby="account-proxy-help" :disabled="proxySaving || saving || !!busy">
+                <option value="">直连（不使用代理）</option>
+                <option v-if="unavailableProxy" :value="String(unavailableProxy.id)" disabled>{{ unavailableProxy.label }}</option>
+                <option v-for="proxy in proxyOptions" :key="proxy.id" :value="String(proxy.id)">
+                  {{ proxy.name }} · #{{ proxy.id }} · {{ proxyEndpoint(proxy) }}
+                </option>
+              </select>
+            </div>
+            <p id="account-proxy-help" class="faint form-hint">绑定后，登录、保活、选号、订单和短信均使用该代理。代理不可用时不会自动切换为直连。</p>
+            <p v-if="!proxyOptions.length" class="faint form-hint">没有可选的已启用代理。可先前往代理管理启用或添加。</p>
+            <div class="account-actions">
+              <AppButton type="submit" variant="outline" size="sm" :loading="proxySaving"
+                :disabled="saving || !!busy || !proxyChanged">保存代理绑定</AppButton>
+              <RouterLink to="/admin/proxies" class="btn btn-ghost btn-sm" @click="showDetail = false">管理代理</RouterLink>
+            </div>
+          </template>
+          <p v-if="proxyFeedback" class="notice" :class="proxyFeedback.tone" :role="proxyFeedback.tone === 'bad' ? 'alert' : 'status'">{{ proxyFeedback.text }}</p>
         </form>
       </div>
     </AppModal>
@@ -185,7 +217,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useMessage } from 'naive-ui'
 import AppButton from '@/components/AppButton.vue'
@@ -200,7 +232,9 @@ import DeskState from '@/components/admin/DeskState.vue'
 import Icon from '@/components/Icon.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { apiDelete, apiGet, apiPatch, apiPost, ApiError } from '@/api/client'
+import { type AccountProxyBinding, type AdminProxy, proxyEndpoint } from '@/api/proxyTypes'
 import type { Account, AccountDetail, AccountPassword, ManualAccountResult, Paged, SyncResult } from '@/api/types'
+import { formatPhone } from '@/utils/format'
 import { ACCOUNT_STATUS_FILTERS, REGISTER_STEPS, registerLabel, registerProgress } from '@/utils/labels'
 import { shortTime } from '@/utils/time'
 
@@ -237,6 +271,22 @@ const detailEmail = ref('')
 const detail = ref<AccountDetail | null>(null)
 const edit = ref({ status: 'active', note: '' })
 const saving = ref(false)
+const proxyBinding = ref<AccountProxyBinding | null>(null)
+const proxyOptions = ref<AdminProxy[]>([])
+const selectedProxy = ref('')
+const proxyLoading = ref(true)
+const proxyLoadError = ref('')
+const proxySaving = ref(false)
+const proxySelect = ref<HTMLSelectElement | null>(null)
+const proxyFeedback = ref<{ tone: 'ok' | 'bad'; text: string } | null>(null)
+const proxyChanged = computed(() => proxyBinding.value !== null &&
+  selectedProxy.value !== String(proxyBinding.value.proxy_id ?? ''))
+const unavailableProxy = computed(() => {
+  const current = proxyBinding.value
+  if (!current || current.proxy_id === null || proxyOptions.value.some((proxy) => proxy.id === current.proxy_id)) return null
+  const label = current.proxy ? `${current.proxy.name}（已停用）` : '代理不存在'
+  return { id: current.proxy_id, label: `${label} · #${current.proxy_id}` }
+})
 const showRemove = ref(false)
 const removeTarget = ref<Account | null>(null)
 const STATUS_OPTIONS = ACCOUNT_STATUS_FILTERS.filter((option) => option.value !== '')
@@ -301,15 +351,80 @@ async function openDetail(id: number | null, email: string) {
   detailSaveError.value = ''
   detailActionResult.value = ''
   detail.value = null
+  proxyBinding.value = null
+  proxyOptions.value = []
+  selectedProxy.value = ''
+  proxyLoading.value = true
+  proxyLoadError.value = ''
+  proxyFeedback.value = null
   try {
     const data = await apiGet<AccountDetail>(`/admin/accounts/${id}`)
-    if (version !== detailVersion) return
+    if (version !== detailVersion || !showDetail.value) return
     detail.value = data
     edit.value = { status: data.status, note: data.note ?? '' }
+    void loadProxyOptions(id, version)
   } catch (err) {
     if (version === detailVersion) detailError.value = err instanceof ApiError ? err.message : '加载账号详情失败'
   } finally {
     if (version === detailVersion) detailLoading.value = false
+  }
+}
+
+async function loadProxyOptions(id: number, version: number) {
+  const isCurrent = () => showDetail.value && detailVersion === version && detail.value?.id === id
+  proxyLoading.value = true
+  proxyLoadError.value = ''
+  try {
+    const size = 200
+    const params = { size, status: 'active' }
+    const [binding, first] = await Promise.all([
+      apiGet<AccountProxyBinding>(`/admin/accounts/${id}/proxy`),
+      apiGet<Paged<AdminProxy>>('/admin/proxies', { ...params, page: 1 }),
+    ])
+    if (!isCurrent()) return
+    const options = new Map(first.items.map((proxy) => [proxy.id, proxy]))
+    for (let page = 2; page <= Math.ceil(first.total / first.size); page++) {
+      const next = await apiGet<Paged<AdminProxy>>('/admin/proxies', { ...params, page })
+      if (!isCurrent()) return
+      for (const proxy of next.items) options.set(proxy.id, proxy)
+    }
+    if (binding.proxy?.status === 'active') options.set(binding.proxy.id, binding.proxy)
+    proxyOptions.value = [...options.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id)
+    proxyBinding.value = binding
+    selectedProxy.value = String(binding.proxy_id ?? '')
+  } catch (err) {
+    if (isCurrent()) proxyLoadError.value = err instanceof ApiError ? err.message : '加载代理失败'
+  } finally {
+    if (isCurrent()) proxyLoading.value = false
+  }
+}
+
+async function saveProxy() {
+  const account = detail.value
+  if (!account || !proxyChanged.value || proxyLoading.value || proxySaving.value || saving.value || busy.value) return
+  const version = detailVersion
+  const isCurrent = () => showDetail.value && detailVersion === version && detail.value?.id === account.id
+  proxySaving.value = true
+  proxyFeedback.value = null
+  try {
+    const binding = await apiPatch<AccountProxyBinding>(`/admin/accounts/${account.id}/proxy`, {
+      proxy_id: selectedProxy.value === '' ? null : Number(selectedProxy.value),
+    })
+    if (isCurrent() && detail.value) {
+      proxyBinding.value = binding
+      selectedProxy.value = String(binding.proxy_id ?? '')
+      detail.value = { ...detail.value, proxy_id: binding.proxy_id }
+      proxyFeedback.value = { tone: 'ok', text: binding.proxy_id === null ? '已解绑代理，账号将直接连接。' : '已保存代理绑定。' }
+    } else message.success('已保存代理绑定')
+    await load()
+  } catch (err) {
+    const text = err instanceof ApiError ? err.message : '保存代理绑定失败'
+    if (isCurrent()) proxyFeedback.value = { tone: 'bad', text }
+    else message.error(text)
+  } finally {
+    proxySaving.value = false
+    await nextTick()
+    if (isCurrent() && document.activeElement === document.body) proxySelect.value?.focus({ preventScroll: true })
   }
 }
 
@@ -329,7 +444,7 @@ async function refreshDetail(id: number) {
 
 async function saveEdit() {
   const d = detail.value
-  if (!d || saving.value || busy.value) return
+  if (!d || saving.value || proxySaving.value || busy.value) return
   const version = detailVersion
   saving.value = true
   detailSaveError.value = ''
@@ -451,7 +566,7 @@ function announceAccountAction(id: number, text: string, tone: NonNullable<Accou
 }
 
 async function runAccountAction(action: string, a: Account, run: () => Promise<AccountActionResult>, fallback: string) {
-  if (busy.value || saving.value) return
+  if (busy.value || saving.value || proxySaving.value) return
   busy.value = `${action}:${a.id}`
   detailActionResult.value = ''
   try {
@@ -558,7 +673,12 @@ onUnmounted(() => { if (timer !== undefined) window.clearInterval(timer) })
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 12px; }
 .manual-grid { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
 .form-field { display: grid; gap: 4px; min-width: 0; }
-.form-field > span { color: var(--ink-2); font-weight: 600; font-size: var(--fs-13, 13px); }
+.form-field > :is(span, label) { color: var(--ink-2); font-weight: 600; font-size: var(--fs-13, 13px); }
+.proxy-select {
+  width: 100%; min-width: 0; min-height: 44px; padding: 0 11px;
+  border: 1px solid var(--control-line); border-radius: var(--r-sm);
+  background: var(--surface); color: var(--ink-1); font-size: var(--fs-13, 13px);
+}
 .form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
 .form-switch { align-items: flex-start; }
 .form-switch > div { flex: 1 1 14ch; }

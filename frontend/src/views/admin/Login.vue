@@ -35,7 +35,7 @@ import { useAuthStore } from '@/stores/auth'
 const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
-const username = ref('admin')
+const username = ref('')
 const password = ref('')
 const loading = ref(false)
 const error = ref('')

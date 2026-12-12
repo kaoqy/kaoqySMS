@@ -41,7 +41,7 @@
           <li v-for="o in rows" :key="o.id" class="order-row">
             <div class="order-identity">
               <button type="button" class="order-link mono" aria-haspopup="dialog" :aria-label="`查看订单 ${o.order_no} 详情`" @click="openDetail(o.order_no)">
-                {{ o.phone_number || '号码未知' }} <Icon name="chevronRight" :size="14" />
+                {{ formatPhone(o.phone_number || '') || '号码未知' }} <Icon name="chevronRight" :size="14" />
               </button>
               <p class="mono faint order-no">{{ o.order_no }}</p>
             </div>
@@ -76,7 +76,7 @@
         <header class="detail-title">
           <div>
             <p class="eyebrow">ORDER RECORD</p>
-            <h2 class="mono">{{ detail.phone_number }}</h2>
+            <h2 class="mono">{{ formatPhone(detail.phone_number) }}</h2>
             <p class="faint">创建于 {{ fullTime(detail.created_at) }}</p>
           </div>
           <StatusTag :status="detail.status" />
@@ -103,7 +103,7 @@
         <section v-if="detail.number" class="detail-section" aria-label="关联号码">
           <h3>关联号码</h3>
           <dl class="detail-fields">
-            <div><dt>号码</dt><dd><RouterLink :to="`/admin/numbers/${detail.number.id}`" class="mono text-link" @click="showDetail = false">{{ detail.number.phone_display }}</RouterLink></dd></div>
+            <div><dt>号码</dt><dd><RouterLink :to="`/admin/numbers/${detail.number.id}`" class="mono text-link" @click="showDetail = false">{{ formatPhone(detail.number.phone_display) }}</RouterLink></dd></div>
             <div><dt>号码状态</dt><dd><StatusTag :status="detail.number.status" /></dd></div>
             <div><dt>前台公开</dt><dd>{{ detail.number.is_public ? '是' : '否' }}</dd></div>
           </dl>
@@ -134,7 +134,7 @@ import StatusTag from '@/components/StatusTag.vue'
 import { apiGet, apiPost, ApiError } from '@/api/client'
 import type { OrderCheckResult, OrderDetail, OrderRow, Paged, PayUrlResult } from '@/api/types'
 import { ORDER_STATUS_FILTERS, statusMeta } from '@/utils/labels'
-import { formatAmount } from '@/utils/format'
+import { formatAmount, formatPhone } from '@/utils/format'
 import { fullTime, shortTime } from '@/utils/time'
 
 const message = useMessage()

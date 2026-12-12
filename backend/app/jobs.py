@@ -3,27 +3,45 @@ from __future__ import annotations
 
 import logging
 import os
+from datetime import timedelta
+from threading import Lock
 
 from apscheduler.schedulers.background import BackgroundScheduler
-from apscheduler.triggers.interval import IntervalTrigger
 
+from .config import settings
 from .db import session_scope
-from .services import keepalive, settings_store
+from .expiry import SHANGHAI, shanghai_now
+from .schedule import sms_interval_seconds
+from .services import keepalive, notify, settings_store
 from .services import order as order_service
 from .services import sms as sms_service
 
 log = logging.getLogger("kaoqysms.jobs")
 _scheduler: BackgroundScheduler | None = None
+_lifecycle_lock = Lock()
 
 
-def _sms_job() -> None:
+def _queue_sms(sched: BackgroundScheduler) -> None:
+    now = shanghai_now()
+    delay = sms_interval_seconds(now)
+    sched.add_job(_sms_job, 'date', run_date=now + timedelta(seconds=delay),
+                  args=[sched], id="sms_poller", replace_existing=True, misfire_grace_time=None)
+    log.debug("下一轮短信扫描：%s 秒后", delay)
+
+
+def _sms_job(sched: BackgroundScheduler) -> None:
     try:
         with session_scope() as db:
             added = sms_service.poll_hot(db)
+            log.debug("短信轮询结束，新增 %s 条", added)
             if added:
                 log.info("短信轮询新增 %s 条", added)
     except Exception as exc:
         log.exception("sms_poller 异常: %s", exc)
+    finally:
+        with _lifecycle_lock:
+            if _scheduler is sched and sched.running:
+                _queue_sms(sched)
 
 
 def _order_job() -> None:
@@ -60,16 +78,21 @@ def _expire_job() -> None:
         log.exception("expire 异常: %s", exc)
 
 
+def _telegram_report_job() -> None:
+    try:
+        with session_scope() as db:
+            if notify.daily_report(db):
+                log.info("Telegram 日报已发送")
+    except Exception as exc:
+        log.error("telegram_daily_report 异常 (%s)", type(exc).__name__)
+
+
 def stop_scheduler() -> None:
     global _scheduler
-    if _scheduler is not None:
-        try:
-            if _scheduler.running:
-                _scheduler.shutdown(wait=False)
-        except Exception:
-            pass
-        finally:
-            _scheduler = None
+    with _lifecycle_lock:
+        sched, _scheduler = _scheduler, None
+    if sched is not None and sched.running:
+        sched.shutdown(wait=False)
 
 
 def start_scheduler() -> BackgroundScheduler | None:
@@ -77,43 +100,38 @@ def start_scheduler() -> BackgroundScheduler | None:
     if os.environ.get("KAOQYSMS_DISABLE_SCHEDULER") == "1":
         log.info("scheduler disabled by env")
         return None
-    if _scheduler is not None and getattr(_scheduler, "running", False):
-        return _scheduler
-    _scheduler = None
-    sched = BackgroundScheduler(timezone="UTC", job_defaults={
-        "max_instances": 1, "coalesce": True, "misfire_grace_time": 60})
-    sched.add_job(_sms_job, IntervalTrigger(
-        seconds=max(5, settings_store.get_int("sms_poll_interval", 5))),
-        id="sms_poller", replace_existing=True)
-    sched.add_job(_order_job, IntervalTrigger(
-        seconds=max(10, settings_store.get_int("order_poll_interval", 10))),
-        id="order_watcher", replace_existing=True)
-    sched.add_job(_keepalive_job, IntervalTrigger(minutes=5),
-                  id="keepalive_dispatch", replace_existing=True)
-    sched.add_job(_expire_job, IntervalTrigger(minutes=30),
-                  id="expire_sweep", replace_existing=True)
-    try:
+    with _lifecycle_lock:
+        if _scheduler is not None and _scheduler.running:
+            return _scheduler
+        sched = BackgroundScheduler(timezone=settings.tz, job_defaults={
+            "max_instances": 1, "coalesce": True, "misfire_grace_time": 60})
+        _queue_sms(sched)
+        sched.add_job(_order_job, 'interval',
+                      seconds=max(10, settings_store.get_int("order_poll_interval", 10)),
+                      id="order_watcher", replace_existing=True)
+        sched.add_job(_keepalive_job, 'interval', minutes=5, id="keepalive_dispatch")
+        sched.add_job(_expire_job, 'interval', minutes=30, id="expire_sweep")
+        sched.add_job(_telegram_report_job, 'cron', hour=9, minute=0, timezone=SHANGHAI,
+                      id="telegram_daily_report", misfire_grace_time=1800)
         sched.start()
-    except Exception as exc:            # 测试/重复启动时不要炸
-        log.warning("scheduler start failed: %s", exc)
-        return None
-    _scheduler = sched
-    log.info("scheduler started with %s jobs", len(sched.get_jobs()))
+        _scheduler = sched
+    log.info("scheduler started with %s jobs (%s)", len(sched.get_jobs()), settings.tz)
     return sched
 
 
 def list_jobs() -> list[dict]:
-    if not _scheduler:
+    sched = _scheduler
+    if not sched:
         return []
     out = []
-    for job in _scheduler.get_jobs():
+    for job in sched.get_jobs():
         out.append({"id": job.id,
                     "next_run": job.next_run_time.isoformat() if job.next_run_time else None})
     return out
 
 
 def run_job(job_id: str) -> bool:
-    mapping = {"sms_poller": _sms_job, "order_watcher": _order_job,
+    mapping = {"order_watcher": _order_job,
                "keepalive_dispatch": _keepalive_job, "expire_sweep": _expire_job}
     fn = mapping.get(job_id)
     if not fn:

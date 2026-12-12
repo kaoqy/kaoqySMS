@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from .. import jobs
 from ..db import get_db
-from ..deps import audit, current_admin
+from ..deps import audit, current_admin, no_store, site_write_guard
 from ..errors import fail
 from ..expiry import shanghai_now, storage_time
 from ..models import Account, Admin, AuditLog, Number, NumberStatus, Order, OrderStatus, Sms
@@ -17,29 +17,56 @@ from ..services import notify, settings_store
 router = APIRouter()
 
 
-@router.get("/settings")
+@router.get("/settings", dependencies=[Depends(no_store)])
 def get_settings(_: Admin = Depends(current_admin)):
     return {"ok": True, "data": settings_store.all_values(mask=True)}
 
 
-@router.put("/settings")
+@router.put("/settings", dependencies=[Depends(no_store), Depends(site_write_guard)])
 def put_settings(body: SettingsIn, request: Request, db: Session = Depends(get_db),
                  admin: Admin = Depends(current_admin)):
     unknown = [k for k in body.values if k not in settings_store.DEFAULTS]
     if unknown:
         fail(422, "VALIDATION", f"不支持的配置项: {', '.join(unknown)}")
-    data = settings_store.set_many(body.values)
-    audit(db, actor=f"admin:{admin.username}", action="settings_update",
+    values = body.values.copy()
+    for key in ("tg_enabled", "tg_daily_report"):
+        if key in values and not isinstance(values[key], bool):
+            fail(422, "VALIDATION", f"{key} 必须是布尔值")
+    for key, valid in (("tg_chat_id", notify.valid_admin_chat), ("tg_bot_username", notify.valid_username),
+                       ("tg_bot_token", notify.valid_token)):
+        if key in values:
+            value = values[key]
+            # A masked token from GET is a no-op, not a replacement secret.
+            if key == "tg_bot_token" and isinstance(value, str) and "*" in value:
+                values.pop(key)
+                continue
+            if not isinstance(value, str) or (value.strip() and not valid(value.strip())):
+                fail(422, "VALIDATION", f"{key} 格式不正确")
+            values[key] = value.strip()
+    if "tg_sms_number_ids" in values:
+        ids = values["tg_sms_number_ids"]
+        if (not isinstance(ids, list) or len(ids) > 200
+                or any(type(n) is not int or not 0 < n < 2**53 for n in ids)):
+            fail(422, "VALIDATION", "请输入最多 200 个有效的号码 ID")
+        values["tg_sms_number_ids"] = sorted(set(ids))
+    actor = f"admin:{admin.username}"
+    db.rollback()
+    if any(key.startswith("tg_") for key in values):
+        with notify.sms_delivery_guard:
+            data = settings_store.set_many(values)
+    else:
+        data = settings_store.set_many(values)
+    audit(db, actor=actor, action="settings_update",
           payload={"keys": list(body.values)},
           ip=request.client.host if request.client else None)
     return {"ok": True, "data": data}
 
 
-@router.post("/settings/tg/test")
+@router.post("/settings/tg/test", dependencies=[Depends(no_store), Depends(site_write_guard)])
 def tg_test(_: Admin = Depends(current_admin)):
     ok = notify.send_test()
     if not ok:
-        fail(502, "UPSTREAM_ERROR", "发送失败：请检查 tg_enabled / bot token / chat_id")
+        fail(502, "UPSTREAM_ERROR", "发送失败：请确认已启用共用 Bot，并检查管理员 Chat ID 与发送权限")
     return {"ok": True, "data": {"sent": True}}
 
 
@@ -56,7 +83,7 @@ def stats(db: Session = Depends(get_db), _: Admin = Depends(current_admin)):
         "accounts_active": db.query(Account).filter(Account.status == "active").count(),
         "numbers": db.query(Number).count(),
         "numbers_active": active_numbers.count(),
-        "numbers_public": active_numbers.filter(Number.is_public.is_(True)).count(),
+        "numbers_public": active_numbers.filter(Number.is_public.is_(True), Number.owner_user_id.is_(None)).count(),
         "sms": db.query(Sms).count(),
         "orders": orders_total,
         "orders_paid": paid,

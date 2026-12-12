@@ -88,12 +88,16 @@ const menu = [
   { to: '/admin/accounts', label: '账号池', icon: 'users', section: 'ACCOUNTS', index: '03' },
   { to: '/admin/orders/new', label: '选号下单', icon: 'plus', section: 'ACQUIRE', index: '04' },
   { to: '/admin/orders', label: '订单', icon: 'receipt', section: 'ORDERS', index: '05' },
-  { to: '/admin/settings', label: '设置', icon: 'sliders', section: 'SETTINGS', index: '06' },
-  { to: '/admin/logs', label: '日志', icon: 'timeline', section: 'AUDIT', index: '07' },
+  { to: '/admin/redeem-codes', label: '兑换码', icon: 'ticket', section: 'VOUCHERS', index: '06' },
+  { to: '/admin/site-orders', label: '用户兑换订单', icon: 'gift', section: 'REDEMPTIONS', index: '07' },
+  { to: '/admin/proxies', label: 'SOCKS 代理', icon: 'globe', section: 'PROXIES', index: '08' },
+  { to: '/admin/settings', label: '设置', icon: 'sliders', section: 'SETTINGS', index: '09' },
+  { to: '/admin/logs', label: '日志', icon: 'timeline', section: 'AUDIT', index: '10' },
 ] as const satisfies readonly { to: string; label: string; icon: IconName; section: string; index: string }[]
 const groups = [
   { label: '工作台', items: menu.slice(0, 5) },
-  { label: '系统', items: menu.slice(5) },
+  { label: '站点用户', items: menu.slice(5, 7) },
+  { label: '系统', items: menu.slice(7) },
 ]
 const route = useRoute()
 const router = useRouter()

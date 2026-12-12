@@ -1,4 +1,14 @@
-# kaoqySMS — 项目开发提示词（Prompt Spec）v0.1.0
+# kaoqySMS — 项目规范（v0.1.4 增补）
+
+> 下列增补是 v0.1.4 的当前规范；后文为历史 v0.1.0 基线，冲突时以增补、[API](docs/API.md)和[部署指南](docs/DEPLOY.md)为准。不得把发放自有号码理解成绕过上游规则、代收或转售。
+
+## v0.1.4 数据模型 / 接口 / 页面增补
+
+- **数据模型**：`site_users` 独立账号和会话版本；`redeem_codes` 存短码摘要、脱敏文本、套装限制和次数；`user_redemptions` 记录兑换流水；`numbers.owner_user_id` 与 `sms.owner_user_id` 归属隔离，`sms.owner_pushed_at` 单独记录用户推送，`sms.was_public` 屏蔽曾公开的内容；`proxies` 保存经验证的代理地址和加密密码，`accounts.proxy_id` 绑定。`telegram_bindings` 保存共享 Bot 的验证私聊，`telegram_challenges` 保存短期验证码摘要，`telegram_reports` 按日期去重。旧表通过启动时的加法迁移兼容，并保留裸时间。
+- **站点接口**：`/api/site/{register,login,logout,me,change-password,available-numbers,redeem}`、`/api/site/my/{numbers,redemptions}`、所属号码 `/sms` 与 `/refresh`、`/api/site/me/telegram` 及 `/bind`、`/verify`、`/test`。普通站点 Cookie 不可当作管理会话。号码只分配运营者预付的未公开有效资源，兑换不下单，只有完整授予后才可读取完整号码。旧短信不分配。
+- **管理接口**：`/api/admin/redeem/redeem-codes` 批量生成 / 编辑 / 禁用，`/api/admin/site-orders` 站点流水（与支付订单分开），`/api/admin/proxies` 和账号 `/proxy` 管理。代理失效禁止回退直连。
+- **页面**：`/login`、`/register`、`/shop`、`/me`，以及 `/admin/redeem-codes`、`/admin/site-orders`、`/admin/proxies`，未知页面为 NotFound。
+- **调度与推送**：页面 GET、刷新操作只读本地短信（只标记高频）；后台在上海白天每轮 10–30 秒、00:00–05:00 每轮 30–60 秒，叠加号码抖动。一个共享 Telegram Bot：仅验证后的私聊接收归属期新短信，公开号码不推送；管理员可配置私有号码白名单或上海 09:00 汇总日报。
 
 > **这份文件本身就是要交给编码 Agent 的提示词。**
 > 直接整份贴给 Agent，或放进仓库根目录作为 `PROMPT.md` / `docs/SPEC.md`，
@@ -464,13 +474,13 @@ created ──▶ pending ──▶ paid
     ],
     "cached": true,
     "fetched_at": "2026-12-12T09:32:00+08:00",
-    "next_refresh_after": 5
+    "total": 1,
+    "next_refresh_after": 10
   }
 }
 ```
 
-> 冷缓存（>5s 未刷）时后端**同步去上游拉一次**再返回，保证点「刷新」必是新的；
-> 5s 内重复请求直接吃缓存并返回 `cached: true`。上游报错返回 `UPSTREAM_ERROR` 且带上次缓存内容（`stale: true`）。
+> v0.1.4 起冷缓存也只查本地数据库；`total` 为已入库总数。5 秒窗口内共享读结果，返回 `cached: true`。
 
 ### 7.2 认证
 
@@ -600,8 +610,8 @@ created ──▶ pending ──▶ paid
 | GET | `/api/admin/numbers/{id}` | 号码详情 + 订单 + 短信预览 |
 | PATCH | `/api/admin/numbers/{id}` | `{is_public, label}` 公开开关 |
 | DELETE | `/api/admin/numbers/{id}` | 释放（仅 `expired/released`） |
-| GET | `/api/admin/numbers/{id}/sms?live=1&since_id=` | 短信（`live=1` 强制打上游） |
-| POST | `/api/admin/numbers/{id}/sms/poll` | 手动触发一次抓取（后台按钮） |
+| GET | `/api/admin/numbers/{id}/sms?limit=` | 本地已入库短信 |
+| POST | `/api/admin/numbers/{id}/sms/poll` | 标记高频，交给后台轮询 |
 | GET | `/api/admin/numbers/{id}/stats` | 短信条数、最后一条、最近 7 天趋势（简单聚合） |
 
 ### 7.6 设置 / 系统
@@ -734,8 +744,8 @@ POST /api/admin/orders/{order_no}/check 时的步骤：
    b. 更新 orders：status=paid, paid_at, channel_amount/currency, out_trade_no, upstream_result_code;
    c. 更新或创建 numbers 行：status=active, order_id(主键), expire_at=上游 expireTime, is_public=false,
       生成 public_slug;
-   d. 立即触发一次短信抓取（幂等，可能为空）;
-   e. 审计日志 + TG 推送（tg_on_order_paid）;
+   d. 标记号码高频访问，下轮后台扫描后入库;
+   e. 写审计日志；付款计数纳入可选日报;
    f. 返回 {status:"paid", number:{...}}。
 ```
 
@@ -932,7 +942,7 @@ def register_one(account_row, *, password, invite="") -> None:
 ```
 热号（最近 15 分钟内被前端访问过 / 或 is_public 且被打开过）：每 sms_poll_interval（默认 5s）抓一次
 温号（今天有新短信但 15 分钟没被访问）：每 sms_poll_idle_interval（默认 60s）
-冷号（无访问、超过 24h 无新短信）：停抓，等被访问时再临时抓（"按需拉取"）
+空闲号：按长间隔独立错峰；上方固定周期仅为旧版说明
 ```
 
 - 每次抓取：`seePhoneNubmerSms(orderId, phoneNumber)`，按 `(number_id, remote_id)` 幂等入库；
