@@ -6,7 +6,7 @@ venv/
 *.egg-info/
 
 # runtime data
-data/
+/data/
 .kitesim/
 .localtest/
 .setup-test/
