@@ -18,7 +18,7 @@ jobs:
       - name: ruff
         run: ruff check backend
       - name: pytest
-        run: pytest backend/tests -q
+        run: python -m pytest backend/tests -q
 
   frontend:
     runs-on: ubuntu-latest

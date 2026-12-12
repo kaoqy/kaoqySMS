@@ -1,5 +1,12 @@
 import os
+import sys
 import tempfile
+from pathlib import Path
+
+# 让 `pytest backend/tests`（console script 不会把 CWD 加进 sys.path）也能 import backend
+_ROOT = Path(__file__).resolve().parents[2]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
 
 # 必须在导入 app 之前设置环境，config 在 import 时读取 env
 _TMP = tempfile.mkdtemp(prefix="kaoqysms-test-")

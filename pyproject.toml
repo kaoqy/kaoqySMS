@@ -16,6 +16,7 @@ ignore = ["E501", "B008"]
 
 [tool.pytest.ini_options]
 testpaths = ["backend/tests"]
+pythonpath = ["."]
 addopts = "-q"
 markers = [
     "live: tests that hit the real upstream (skipped by default)",

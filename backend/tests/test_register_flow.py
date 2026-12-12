@@ -1,6 +1,8 @@
 """一键注册编排：mock 邮箱 provider 与上游客户端。"""
 from __future__ import annotations
 
+import secrets
+
 import pytest
 
 from backend.app.db import session_scope
@@ -14,8 +16,9 @@ class FakeProvider:
     name = "fake"
 
     def create(self, name=None, domain=None):
-        return mailbox_service.CreatedMailbox(address="ks@test.local", jwt="a.b.c",
-                                              provider="fake")
+        # 每次给不同地址，避免后台线程与主用例撞唯一索引
+        addr = "ks" + secrets.token_hex(4) + "@test.local"
+        return mailbox_service.CreatedMailbox(address=addr, jwt="a.b.c", provider="fake")
 
     def wait_code(self, jwt, timeout=180):
         return "123456"
@@ -63,7 +66,7 @@ def test_register_one_success(fake_env):
         db.add(account)
         db.flush()
         register_service.register_one(db, account, "Passw0rd!1")
-        assert account.email == "ks@test.local"
+        assert account.email.endswith("@test.local")
         assert account.register_state == "logged_in"
         assert kite.signup_calls == 2      # 第一次 9004，第二次成功
 
