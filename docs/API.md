@@ -69,6 +69,8 @@ POST /api/public/setup
 |---|---|---|
 | GET | `/api/admin/accounts?page=&size=&status=&q=` | 列表（含 register_state 进度） |
 | POST | `/api/admin/accounts/register` | `{count,password?,invite?,country?}` → `{task_id,account_ids}` |
+| POST | `/api/admin/accounts` | **手动添加账号** `{email,password,note?,country?,try_login?}` → `{account,login:{ok,message}}` |
+| GET | `/api/admin/accounts/{id}/password` | **查看账号密码**（明文，写审计日志） |
 | GET | `/api/admin/accounts/{id}` | 详情（含名下号码） |
 | POST | `/api/admin/accounts/{id}/relogin` | 手动重新登录（OCR） |
 | POST | `/api/admin/accounts/{id}/verify` | 探活 token |
@@ -76,6 +78,20 @@ POST /api/public/setup
 | DELETE | `/api/admin/accounts/{id}?force=1` | 删除 |
 | GET | `/api/admin/accounts/{id}/available-numbers?country=CA&limit=30` | 拉一批待选号码 |
 | GET | `/api/admin/number-packages?country=CA&phone=` | 号码套餐 |
+
+账号对象里带 `has_password` / `has_token` 两个布尔位（列表不返回明文密码）：
+
+```json
+{"ok":true,"data":{"account":{"id":4,"email":"a@b.com","status":"need_relogin",
+  "register_state":"none","has_password":true,"has_token":false,"balance":null,
+  "last_error":null,"note":"手动加的"},"login":{"ok":false,"message":"已添加，但登录失败：..."}}}
+```
+
+`GET /api/admin/accounts/{id}/password` 响应：
+
+```json
+{"ok":true,"data":{"email":"a@b.com","password":"Ks!9fA2mQz7#"}}
+```
 
 `available-numbers` 响应：
 

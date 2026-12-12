@@ -8,11 +8,17 @@ const router = createRouter({
       path: '/',
       component: () => import('@/layouts/PublicLayout.vue'),
       children: [
-        { path: '', name: 'home', component: () => import('@/views/public/Home.vue') },
+        {
+          path: '',
+          name: 'home',
+          component: () => import('@/views/public/Home.vue'),
+          meta: { title: '号码墙' },
+        },
         {
           path: 'n/:slug',
           name: 'number',
           component: () => import('@/views/public/NumberDetail.vue'),
+          meta: { title: '号码详情' },
         },
       ],
     },
@@ -20,29 +26,91 @@ const router = createRouter({
       path: '/setup',
       name: 'setup',
       component: () => import('@/views/Setup.vue'),
+      meta: { title: '初始化向导' },
     },
     {
       path: '/admin/login',
       name: 'login',
       component: () => import('@/views/admin/Login.vue'),
+      meta: { title: '管理员登录' },
     },
     {
       path: '/admin',
       component: () => import('@/layouts/AdminLayout.vue'),
       meta: { admin: true },
       children: [
-        { path: '', name: 'dashboard', component: () => import('@/views/admin/Dashboard.vue') },
-        { path: 'accounts', name: 'accounts', component: () => import('@/views/admin/Accounts.vue') },
-        { path: 'orders/new', name: 'orderNew', component: () => import('@/views/admin/OrderNew.vue') },
-        { path: 'orders', name: 'orders', component: () => import('@/views/admin/Orders.vue') },
-        { path: 'numbers', name: 'numbers', component: () => import('@/views/admin/Numbers.vue') },
+        {
+          path: '',
+          name: 'dashboard',
+          component: () => import('@/views/admin/Dashboard.vue'),
+          meta: {
+            title: '概览',
+            subtitle: '账号池、号码与支付的整体运行状态',
+          },
+        },
+        {
+          path: 'accounts',
+          name: 'accounts',
+          component: () => import('@/views/admin/Accounts.vue'),
+          meta: {
+            title: '账号池',
+            subtitle: '自动注册、手动添加与登录状态维护',
+          },
+        },
+        {
+          path: 'orders/new',
+          name: 'orderNew',
+          component: () => import('@/views/admin/OrderNew.vue'),
+          meta: {
+            title: '选号下单',
+            subtitle: '挑选号码与套餐，生成支付宝支付链接',
+          },
+        },
+        {
+          path: 'orders',
+          name: 'orders',
+          component: () => import('@/views/admin/Orders.vue'),
+          meta: {
+            title: '订单',
+            subtitle: '支付状态跟踪与链接管理',
+          },
+        },
+        {
+          path: 'numbers',
+          name: 'numbers',
+          component: () => import('@/views/admin/Numbers.vue'),
+          meta: {
+            title: '我的号码',
+            subtitle: '已购号码、短信统计与前台公开开关',
+          },
+        },
         {
           path: 'numbers/:id',
           name: 'numberDetail',
           component: () => import('@/views/admin/NumberDetail.vue'),
+          meta: {
+            title: '号码详情',
+            subtitle: '实时短信、抓取与公开状态',
+          },
         },
-        { path: 'settings', name: 'settings', component: () => import('@/views/admin/Settings.vue') },
-        { path: 'logs', name: 'logs', component: () => import('@/views/admin/Logs.vue') },
+        {
+          path: 'settings',
+          name: 'settings',
+          component: () => import('@/views/admin/Settings.vue'),
+          meta: {
+            title: '设置',
+            subtitle: '推送、邮箱、轮询与上游参数',
+          },
+        },
+        {
+          path: 'logs',
+          name: 'logs',
+          component: () => import('@/views/admin/Logs.vue'),
+          meta: {
+            title: '日志',
+            subtitle: '后台操作审计时间线',
+          },
+        },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/' },

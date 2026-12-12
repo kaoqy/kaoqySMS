@@ -1,92 +1,186 @@
 <template>
-  <div>
-    <div class="spread toolbar">
-      <div class="row">
-        <n-select v-model:value="status" :options="statusOptions" size="small" clearable
-                  style="width: 150px" placeholder="全部状态" @update:value="load" />
-        <n-switch v-model:value="publicOnly" size="small" @update:value="load">
-          <template #checked>仅公开</template>
-          <template #unchecked>全部</template>
-        </n-switch>
+  <div class="numbers">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <div class="pills" role="group" aria-label="按状态筛选号码">
+          <button
+            v-for="f in NUMBER_STATUS_FILTERS"
+            :key="f.value"
+            type="button"
+            class="pill-btn"
+            :class="{ active: status === f.value }"
+            :aria-pressed="status === f.value"
+            @click="setStatus(f.value)"
+          >
+            {{ f.label }}
+          </button>
+        </div>
+        <label class="pub-filter">
+          <AppSwitch v-model="publicOnly" size="sm" ariaLabel="仅看公开号码" @update:model-value="load" />
+          <span>仅看公开</span>
+        </label>
       </div>
-      <n-button size="small" quaternary @click="load">刷新</n-button>
+      <div class="toolbar-right">
+        <span class="faint total">共 <strong class="mono">{{ total }}</strong> 个</span>
+        <AppButton size="sm" variant="ghost" :loading="loading" @click="load">
+          <template #icon><Icon name="refresh" :size="14" /></template>
+          刷新
+        </AppButton>
+      </div>
     </div>
 
-    <n-card size="small">
-      <n-table :bordered="false" :single-line="false" size="small">
-        <thead>
-          <tr>
-            <th>号码</th><th>账号</th><th>状态</th><th>到期</th><th>短信</th>
-            <th>公开</th><th>操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="n in numbers" :key="n.id">
-            <td class="mono">{{ n.phone_display }}</td>
-            <td class="muted small">#{{ n.account_id }}</td>
-            <td><status-tag :status="n.status" kind="number" /></td>
-            <td class="muted small">{{ shortTime(n.expire_at) }}</td>
-            <td class="small">{{ n.sms_count }} 条</td>
-            <td>
-              <n-switch :value="n.is_public" size="small" @update:value="(v: boolean) => toggle(n, v)" />
-            </td>
-            <td>
-              <div class="row wrap">
-                <n-button size="tiny" @click="$router.push(`/admin/numbers/${n.id}`)">看短信</n-button>
-                <copy-button :text="n.phone_display" label="复制" />
-                <n-button v-if="n.is_public" size="tiny" quaternary tag="a"
-                          :href="`/n/${n.public_slug}`" target="_blank">前台</n-button>
-              </div>
-            </td>
-          </tr>
-          <tr v-if="numbers.length === 0">
-            <td colspan="7" class="muted center">
-              还没有号码 —— 去「选号下单」买一个，点「已完成支付」后就会出现在这里
-            </td>
-          </tr>
-        </tbody>
-      </n-table>
-    </n-card>
+    <div v-if="error" class="notice bad" role="alert">
+      <Icon name="alert" :size="15" />
+      <span>{{ error }}</span>
+      <button type="button" class="btn btn-sm btn-outline" @click="load">重试</button>
+    </div>
+
+    <div v-if="loading && numbers.length === 0" class="grid" aria-busy="true">
+      <div v-for="i in 6" :key="i" class="card num">
+        <div class="sk" style="height: 12px; width: 70px" />
+        <div class="sk" style="height: 24px; width: 65%; margin-top: 14px" />
+        <div class="sk" style="height: 12px; width: 100%; margin-top: 12px" />
+        <div class="sk" style="height: 32px; width: 100%; margin-top: 14px" />
+      </div>
+    </div>
+
+    <EmptyState
+      v-else-if="numbers.length === 0"
+      icon="phone"
+      title="还没有号码"
+      hint="去「选号下单」买一个号码，点「已完成支付」后就会出现在这里。"
+    >
+      <template #action>
+        <RouterLink to="/admin/orders/new" class="btn btn-primary btn-sm">去选号下单</RouterLink>
+      </template>
+    </EmptyState>
+
+    <div v-else class="grid">
+      <article v-for="n in numbers" :key="n.id" class="card num fade-up">
+        <header class="num-head">
+          <div class="chips">
+            <span class="chip mono cc">{{ n.country_code }}</span>
+            <span v-if="n.label" class="chip">{{ n.label }}</span>
+          </div>
+          <StatusTag :status="n.status" />
+        </header>
+
+        <div class="phone mono">{{ n.phone_display }}</div>
+
+        <div class="meta">
+          <span>账号 #{{ n.account_id }}</span>
+          <span class="sep" aria-hidden="true">·</span>
+          <span>到期 {{ shortTime(n.expire_at) }}</span>
+        </div>
+
+        <div class="stats">
+          <span class="stat">
+            <Icon name="message" :size="13" />
+            <strong class="mono">{{ n.sms_count }}</strong> 条短信
+          </span>
+          <span class="stat">
+            <Icon name="clock" :size="13" />
+            {{ n.last_sms_at ? relativeTime(n.last_sms_at) : '暂无短信' }}
+          </span>
+        </div>
+
+        <div v-if="n.last_error" class="notice bad tiny">
+          <Icon name="alert" :size="13" />
+          <span>{{ n.last_error }}</span>
+        </div>
+
+        <footer class="num-foot">
+          <label class="pub">
+            <AppSwitch
+              :model-value="n.is_public"
+              size="sm"
+              ariaLabel="公开到前台"
+              @update:model-value="(v: boolean) => toggle(n, v)"
+            />
+            <span :class="{ on: n.is_public }">{{ n.is_public ? '公开中' : '未公开' }}</span>
+          </label>
+          <div class="num-actions">
+            <RouterLink :to="`/admin/numbers/${n.id}`" class="btn btn-outline btn-sm">
+              看短信
+            </RouterLink>
+            <CopyButton :text="n.phone_display" label="复制" />
+            <a
+              v-if="n.is_public"
+              class="btn btn-ghost btn-sm"
+              :href="`/n/${n.public_slug}`"
+              target="_blank"
+              rel="noopener"
+            >
+              前台
+            </a>
+          </div>
+        </footer>
+      </article>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { NButton, NCard, NSelect, NSwitch, NTable, useMessage } from 'naive-ui'
+import { RouterLink } from 'vue-router'
+import { useMessage } from 'naive-ui'
+import AppButton from '@/components/AppButton.vue'
+import AppSwitch from '@/components/AppSwitch.vue'
+import CopyButton from '@/components/CopyButton.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import Icon from '@/components/Icon.vue'
+import StatusTag from '@/components/StatusTag.vue'
 import { apiGet, apiPatch, ApiError } from '@/api/client'
 import type { AdminNumber, Paged } from '@/api/types'
-import CopyButton from '@/components/CopyButton.vue'
-import StatusTag from '@/components/StatusTag.vue'
-import { shortTime } from '@/utils/time'
+import { NUMBER_STATUS_FILTERS } from '@/utils/labels'
+import { relativeTime, shortTime } from '@/utils/time'
 
 const message = useMessage()
+
 const numbers = ref<AdminNumber[]>([])
-const status = ref<string | null>(null)
+const total = ref(0)
+const loading = ref(false)
+const error = ref('')
+const status = ref('')
 const publicOnly = ref(false)
-const statusOptions = ['active', 'unpaid', 'expired', 'released'].map((s) => ({
-  label: s, value: s,
-}))
+const toggling = ref<number | null>(null)
 
 async function load() {
+  if (loading.value) return
+  loading.value = true
+  error.value = ''
   try {
     const data = await apiGet<Paged<AdminNumber>>('/admin/numbers', {
-      page: 1, size: 100,
-      status: status.value ?? undefined,
+      page: 1,
+      size: 100,
+      status: status.value || undefined,
       public: publicOnly.value ? true : undefined,
     })
     numbers.value = data.items
-  } catch {
-    message.error('加载号码失败')
+    total.value = data.total
+  } catch (err) {
+    error.value = err instanceof ApiError ? err.message : '加载号码失败'
+  } finally {
+    loading.value = false
   }
 }
 
+function setStatus(v: string) {
+  status.value = v
+  void load()
+}
+
 async function toggle(n: AdminNumber, value: boolean) {
+  if (toggling.value !== null) return
+  toggling.value = n.id
   try {
-    await apiPatch(`/admin/numbers/${n.id}`, { is_public: value })
-    n.is_public = value
+    const data = await apiPatch<AdminNumber>(`/admin/numbers/${n.id}`, { is_public: value })
+    n.is_public = data.is_public
     message.success(value ? '已公开到前台' : '已取消公开')
   } catch (err) {
     message.error(err instanceof ApiError ? err.message : '操作失败')
+  } finally {
+    toggling.value = null
   }
 }
 
@@ -94,8 +188,220 @@ onMounted(load)
 </script>
 
 <style scoped>
-.toolbar { padding: 4px 0 12px; }
-.small { font-size: 12px; }
-.wrap { flex-wrap: wrap; }
-.center { text-align: center; }
+.numbers {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.total {
+  font-size: 11.5px;
+}
+
+.total strong {
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--r-full);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.pill-btn {
+  height: 26px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--t), color var(--t);
+}
+
+.pill-btn:hover {
+  color: var(--text);
+}
+
+.pill-btn.active {
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.pub-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+@media (min-width: 720px) {
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1200px) {
+  .grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.num {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  transition: border-color var(--t);
+}
+
+.num:hover {
+  border-color: var(--line-2);
+}
+
+.num-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.cc {
+  letter-spacing: 0.08em;
+  color: var(--brand);
+  border-color: rgba(99, 102, 241, 0.28);
+  background: var(--brand-soft);
+}
+
+.phone {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.15;
+  word-break: break-all;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.sep {
+  opacity: 0.5;
+}
+
+.stats {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.stat strong {
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+
+.notice.tiny {
+  padding: 7px 10px;
+  font-size: 11px;
+  gap: 6px;
+}
+
+.num-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+.pub {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--text-faint);
+  cursor: pointer;
+  user-select: none;
+}
+
+.pub .on {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.num-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
 </style>

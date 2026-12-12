@@ -10,6 +10,9 @@ venv/
 .kitesim/
 .localtest/
 .setup-test/
+.demo/
+.demo-setup/
+.shots.log
 *.db
 *.db-wal
 *.db-shm

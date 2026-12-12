@@ -40,6 +40,15 @@ class RegisterIn(BaseModel):
     country: str | None = None
 
 
+class AccountCreate(BaseModel):
+    """手动添加已有账号（不走自动注册）。"""
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=1, max_length=128)
+    note: str | None = None
+    country: str | None = None
+    try_login: bool = True
+
+
 class AccountPatch(BaseModel):
     status: str | None = None
     note: str | None = None

@@ -1,61 +1,195 @@
 <template>
-  <div>
-    <div class="spread toolbar">
-      <span class="muted">{{ total }} 条记录</span>
-      <n-button size="small" quaternary @click="load">刷新</n-button>
+  <div class="logs">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <AppInput
+          v-model="query"
+          icon="search"
+          size="sm"
+          placeholder="搜索动作 / 操作者 / IP"
+          aria-label="搜索日志"
+          class="search"
+        />
+        <span class="faint total">
+          共 <strong class="mono">{{ total }}</strong> 条
+          <template v-if="query"> · 匹配 <strong class="mono">{{ filtered.length }}</strong></template>
+        </span>
+      </div>
+      <AppButton size="sm" variant="ghost" :loading="loading" @click="load">
+        <template #icon><Icon name="refresh" :size="14" /></template>
+        刷新
+      </AppButton>
     </div>
-    <n-card size="small">
-      <n-table :bordered="false" :single-line="false" size="small">
-        <thead>
-          <tr><th>时间</th><th>操作者</th><th>动作</th><th>对象</th><th>IP</th></tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in rows" :key="row.id">
-            <td class="muted small">{{ shortTime(row.created_at) }}</td>
-            <td class="small">{{ row.actor }}</td>
-            <td class="mono small">{{ row.action }}</td>
-            <td class="muted small">
-              {{ row.target_type ?? '' }} {{ row.target_id ?? '' }}
-            </td>
-            <td class="muted small">{{ row.ip ?? '' }}</td>
-          </tr>
-          <tr v-if="rows.length === 0">
-            <td colspan="5" class="muted center">暂无日志</td>
-          </tr>
-        </tbody>
-      </n-table>
-    </n-card>
+
+    <div v-if="error" class="notice bad" role="alert">
+      <Icon name="alert" :size="15" />
+      <span>{{ error }}</span>
+      <button type="button" class="btn btn-sm btn-outline" @click="load">重试</button>
+    </div>
+
+    <div v-if="loading && rows.length === 0" class="card timeline-card" aria-busy="true">
+      <div v-for="i in 6" :key="i" class="sk-entry">
+        <div class="sk" style="height: 9px; width: 9px; border-radius: 50%" />
+        <div class="sk-entry-body">
+          <div class="sk" style="height: 11px; width: 130px" />
+          <div class="sk" style="height: 10px; width: 220px; margin-top: 8px" />
+        </div>
+      </div>
+    </div>
+
+    <EmptyState
+      v-else-if="groups.length === 0"
+      icon="timeline"
+      :title="query ? '没有匹配的日志' : '暂无日志'"
+      :hint="
+        query
+          ? `没有找到包含「${query}」的记录，换个关键词试试。`
+          : '后台的登录、注册、下单、改设置等操作都会记录在这里。'
+      "
+    >
+      <template v-if="query" #action>
+        <button type="button" class="btn btn-outline btn-sm" @click="query = ''">清除搜索</button>
+      </template>
+    </EmptyState>
+
+    <div v-else class="card timeline-card">
+      <section v-for="g in groups" :key="g.day" class="group">
+        <header class="day">
+          <span class="day-label">{{ g.label }}</span>
+          <span class="faint mono">{{ g.day }}</span>
+          <span class="day-count faint">{{ g.rows.length }} 条</span>
+        </header>
+
+        <ol class="entries">
+          <li
+            v-for="row in g.rows"
+            :key="row.id"
+            class="entry"
+            :class="`tone-${tone(row.action)}`"
+          >
+            <span class="dot" aria-hidden="true" />
+            <div class="entry-body">
+              <div class="entry-head">
+                <span class="action mono">{{ row.action }}</span>
+                <time class="faint mono">{{ clockTime(row.created_at) }}</time>
+              </div>
+              <div class="entry-meta">
+                <span class="actor">{{ row.actor }}</span>
+                <span v-if="row.target_type" class="faint">
+                  {{ row.target_type }}<template v-if="row.target_id"> {{ row.target_id }}</template>
+                </span>
+                <span v-if="row.ip" class="faint mono">{{ row.ip }}</span>
+              </div>
+              <details v-if="payloadText(row.payload)" class="payload">
+                <summary>payload</summary>
+                <pre class="mono">{{ payloadText(row.payload) }}</pre>
+              </details>
+            </div>
+          </li>
+        </ol>
+      </section>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { NButton, NCard, NTable, useMessage } from 'naive-ui'
-import { apiGet } from '@/api/client'
-import { shortTime } from '@/utils/time'
+import { computed, onMounted, ref } from 'vue'
+import AppButton from '@/components/AppButton.vue'
+import AppInput from '@/components/AppInput.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import Icon from '@/components/Icon.vue'
+import { apiGet, ApiError } from '@/api/client'
+import type { AuditLog } from '@/api/types'
+import type { Tone } from '@/utils/labels'
+import { clockTime, dayKey, dayLabel } from '@/utils/time'
 
-interface LogRow {
-  id: number
-  actor: string
-  action: string
-  target_type: string | null
-  target_id: string | null
-  ip: string | null
-  created_at: string | null
+interface Group {
+  day: string
+  label: string
+  rows: AuditLog[]
 }
 
-const message = useMessage()
-const rows = ref<LogRow[]>([])
+const rows = ref<AuditLog[]>([])
 const total = ref(0)
+const loading = ref(false)
+const error = ref('')
+const query = ref('')
+
+const filtered = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  if (!q) return rows.value
+  return rows.value.filter((r) => {
+    return (
+      r.action.toLowerCase().includes(q) ||
+      r.actor.toLowerCase().includes(q) ||
+      (r.ip ?? '').toLowerCase().includes(q) ||
+      (r.target_type ?? '').toLowerCase().includes(q) ||
+      String(r.target_id ?? '').toLowerCase().includes(q)
+    )
+  })
+})
+
+const groups = computed<Group[]>(() => {
+  const map = new Map<string, AuditLog[]>()
+  for (const row of filtered.value) {
+    const key = dayKey(row.created_at)
+    const list = map.get(key)
+    if (list) list.push(row)
+    else map.set(key, [row])
+  }
+  return Array.from(map.entries()).map(([day, list]) => ({
+    day,
+    label: dayLabel(list[0].created_at),
+    rows: list,
+  }))
+})
+
+function tone(action: string): Tone {
+  const a = action.toLowerCase()
+  if (a.includes('delete') || a.includes('remove') || a.includes('cancel') || a.includes('fail')) {
+    return 'bad'
+  }
+  if (a.includes('login') || a.includes('auth') || a.includes('logout')) return 'brand'
+  if (
+    a.includes('create') ||
+    a.includes('register') ||
+    a.includes('add') ||
+    a.includes('paid') ||
+    a.includes('publish')
+  ) {
+    return 'ok'
+  }
+  if (a.includes('update') || a.includes('patch') || a.includes('setting') || a.includes('edit')) {
+    return 'warn'
+  }
+  return 'mute'
+}
+
+function payloadText(payload: unknown): string {
+  if (payload === null || payload === undefined) return ''
+  if (typeof payload === 'string') return payload
+  try {
+    return JSON.stringify(payload, null, 2)
+  } catch {
+    return ''
+  }
+}
 
 async function load() {
+  if (loading.value) return
+  loading.value = true
+  error.value = ''
   try {
-    const data = await apiGet<{ items: LogRow[]; total: number }>('/admin/audit-logs',
-      { page: 1, size: 100 })
+    const data = await apiGet<{ items: AuditLog[]; total: number }>('/admin/audit-logs', {
+      page: 1,
+      size: 100,
+    })
     rows.value = data.items
     total.value = data.total
-  } catch {
-    message.error('加载日志失败')
+  } catch (err) {
+    error.value = err instanceof ApiError ? err.message : '加载日志失败'
+  } finally {
+    loading.value = false
   }
 }
 
@@ -63,7 +197,222 @@ onMounted(load)
 </script>
 
 <style scoped>
-.toolbar { padding: 4px 0 12px; }
-.small { font-size: 12px; }
-.center { text-align: center; }
+.logs {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.search {
+  width: 220px;
+}
+
+.total {
+  font-size: 11.5px;
+}
+
+.total strong {
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.timeline-card {
+  padding: 18px 20px 8px;
+}
+
+.sk-entry {
+  display: flex;
+  gap: 12px;
+  padding: 10px 0;
+}
+
+.sk-entry-body {
+  flex: 1;
+}
+
+/* ---------- groups ---------- */
+
+.group + .group {
+  margin-top: 6px;
+}
+
+.day {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0 10px;
+}
+
+.day-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text-dim);
+}
+
+.day-count {
+  font-size: 10.5px;
+  margin-left: auto;
+}
+
+.entries {
+  position: relative;
+}
+
+/* ---------- entry ---------- */
+
+.entry {
+  position: relative;
+  padding: 0 0 18px 22px;
+}
+
+.entry::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 15px;
+  bottom: 0;
+  width: 1px;
+  background: var(--line);
+}
+
+.entry:last-child::before {
+  display: none;
+}
+
+.dot {
+  position: absolute;
+  left: 0;
+  top: 5px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--panel-solid);
+  border: 2px solid var(--text-faint);
+}
+
+.tone-brand .dot {
+  border-color: var(--brand);
+}
+
+.tone-ok .dot {
+  border-color: var(--ok);
+}
+
+.tone-warn .dot {
+  border-color: var(--warn);
+}
+
+.tone-bad .dot {
+  border-color: var(--bad);
+}
+
+.entry-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.entry-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.action {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: 0.01em;
+  word-break: break-word;
+}
+
+.tone-bad .action {
+  color: var(--bad);
+}
+
+.tone-ok .action {
+  color: var(--ok);
+}
+
+.entry-head time {
+  font-size: 10.5px;
+}
+
+.entry-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.actor {
+  color: var(--text-dim);
+  font-weight: 600;
+}
+
+.payload {
+  margin-top: 5px;
+}
+
+.payload summary {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  cursor: pointer;
+  width: fit-content;
+  transition: color var(--t);
+}
+
+.payload summary:hover {
+  color: var(--brand);
+}
+
+.payload pre {
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--r-xs);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--text-dim);
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+@media (max-width: 560px) {
+  .search {
+    width: 100%;
+  }
+
+  .toolbar-left {
+    width: 100%;
+  }
+
+  .timeline-card {
+    padding: 14px 14px 4px;
+  }
+}
 </style>

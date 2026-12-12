@@ -9,7 +9,8 @@ from ..db import get_db
 from ..deps import audit, current_admin
 from ..errors import fail
 from ..models import Account, AccountStatus, Admin, Number, Order, OrderStatus
-from ..schemas import AccountPatch, RegisterIn
+from ..schemas import AccountCreate, AccountPatch, RegisterIn
+from ..security import decrypt, encrypt
 from ..services import account_ops, settings_store
 from ..services import register as register_service
 from ..services.kitesim import ApiError
@@ -26,6 +27,7 @@ def _serialize(a: Account) -> dict:
         "next_keepalive_at": a.next_keepalive_at.isoformat() if a.next_keepalive_at else None,
         "token_updated_at": a.token_updated_at.isoformat() if a.token_updated_at else None,
         "has_token": bool(a.token_enc),
+        "has_password": bool(a.password_enc),
         "created_at": a.created_at.isoformat() if a.created_at else None,
     }
 
@@ -56,6 +58,57 @@ def register_accounts(body: RegisterIn, request: Request, db: Session = Depends(
           ip=request.client.host if request.client else None)
     result.pop("password", None)
     return {"ok": True, "data": result}
+
+
+@router.post("/accounts")
+def create_account(body: AccountCreate, request: Request, db: Session = Depends(get_db),
+                   admin: Admin = Depends(current_admin)):
+    """手动添加账号：直接填已有邮箱 + 密码，可选立即登录拿 token。"""
+    email = (body.email or "").strip()
+    if "@" not in email:
+        fail(422, "VALIDATION", "邮箱格式不正确")
+    if db.query(Account).filter(Account.email == email).first():
+        fail(409, "CONFLICT", "该邮箱已经添加过了")
+
+    account = Account(email=email, password_enc=encrypt(body.password),
+                      status=AccountStatus.need_relogin.value,
+                      register_state="none",
+                      note=body.note or body.country or None)
+    db.add(account)
+    db.commit()
+
+    login_result = {"ok": False, "message": "未尝试登录"}
+    if body.try_login:
+        try:
+            account_ops.login_account(db, account, password=body.password)
+            login_result = {"ok": True, "message": "登录成功，token 已保存"}
+        except (ApiError, RuntimeError) as exc:
+            account.status = AccountStatus.need_relogin.value
+            account.last_error = str(exc)
+            db.commit()
+            login_result = {"ok": False, "message": f"已添加，但登录失败：{exc}"}
+
+    audit(db, actor=f"admin:{admin.username}", action="account_create_manual",
+          target_type="account", target_id=account.id,
+          payload={"email": email, "login": login_result["ok"]},
+          ip=request.client.host if request.client else None)
+    return {"ok": True, "data": {"account": _serialize(account), "login": login_result}}
+
+
+@router.get("/accounts/{account_id}/password")
+def reveal_password(account_id: int, request: Request, db: Session = Depends(get_db),
+                    admin: Admin = Depends(current_admin)):
+    """查看账号密码（明文，仅管理员；每次调用都记审计）。"""
+    account = db.get(Account, account_id)
+    if not account:
+        fail(404, "NOT_FOUND", "账号不存在")
+    password = decrypt(account.password_enc)
+    if not password:
+        fail(404, "NOT_FOUND", "该账号没有保存密码（可能只存了 token）")
+    audit(db, actor=f"admin:{admin.username}", action="account_password_view",
+          target_type="account", target_id=account_id,
+          ip=request.client.host if request.client else None)
+    return {"ok": True, "data": {"email": account.email, "password": password}}
 
 
 @router.get("/accounts/{account_id}")

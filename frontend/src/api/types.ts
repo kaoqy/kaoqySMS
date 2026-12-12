@@ -1,3 +1,18 @@
+/** 与后端契约一一对应的类型定义（字段名不可更改） */
+
+export interface Paged<T> {
+  items: T[]
+  total: number
+  page: number
+  size: number
+}
+
+export interface SetupStatus {
+  needs_setup: boolean
+  version: string
+  app_name: string
+}
+
 export interface PublicNumber {
   slug: string
   country_code: string
@@ -18,18 +33,79 @@ export interface PublicSms {
   send_time: string | null
 }
 
+export interface PublicNumbersResponse {
+  items: PublicNumber[]
+  updated_at: string
+}
+
+export interface PublicSmsResponse {
+  number: { slug: string; phone_display: string }
+  items: PublicSms[]
+  cached: boolean
+  fetched_at: string
+  next_refresh_after: number
+}
+
+export type AccountStatus = 'active' | 'need_relogin' | 'banned' | 'disabled'
+
+export type RegisterState =
+  | 'none'
+  | 'fetching_mail'
+  | 'mail_created'
+  | 'code_sent'
+  | 'code_received'
+  | 'signed_up'
+  | 'logged_in'
+  | 'failed'
+
 export interface Account {
   id: number
   email: string
   kitesim_user_id: number | null
-  status: string
-  register_state: string
+  status: AccountStatus | string
+  register_state: RegisterState | string
   balance: number | null
   note: string | null
   last_error: string | null
   last_login_at: string | null
   next_keepalive_at: string | null
+  token_updated_at: string | null
   has_token: boolean
+  has_password: boolean
+  created_at: string | null
+}
+
+export interface AccountPassword {
+  email: string
+  password: string
+}
+
+export interface LoginOutcome {
+  ok: boolean
+  message: string
+}
+
+export interface ManualAccountResult {
+  account: Account
+  login: LoginOutcome
+}
+
+export interface VerifyResult {
+  valid: boolean
+  user?: { id: number; passport: string; balance: number }
+  message?: string
+}
+
+export interface AccountNumberRef {
+  id: number
+  phone_display: string
+  status: string
+  is_public: boolean
+  expire_at: string | null
+}
+
+export interface AccountDetail extends Account {
+  numbers: AccountNumberRef[]
 }
 
 export interface Pkg {
@@ -49,10 +125,17 @@ export interface Candidate {
   packages: Pkg[]
 }
 
-export interface OrderInfo {
+export interface AvailableNumbers {
+  batch_id: string
+  fetched_at: string
+  items: Candidate[]
+}
+
+export interface OrderCreated {
   order_no: string
   order_id: number | null
-  number_id?: number
+  number_id: number
+  phone_number: string
   phone_display: string
   paid_amount: number
   currency: string
@@ -63,6 +146,59 @@ export interface OrderInfo {
   status: string
 }
 
+export type OrderStatus = 'created' | 'pending' | 'paid' | 'expired' | 'cancelled' | 'failed'
+
+export interface OrderRow {
+  id: number
+  order_no: string
+  order_id: number | null
+  account_id: number
+  number_id: number
+  phone_number: string
+  package_id: string
+  amount: number
+  currency: string
+  channel_amount: number | null
+  channel_currency: string | null
+  pay_method_id: number
+  pay_url: string | null
+  out_trans_no: string | null
+  out_trade_no: string | null
+  status: OrderStatus | string
+  upstream_result_code: string | null
+  error_msg: string | null
+  expire_at: string | null
+  paid_at: string | null
+  created_at: string | null
+}
+
+export interface OrderDetailNumber {
+  id: number
+  phone_display: string
+  status: string
+  is_public: boolean
+  public_slug: string | null
+}
+
+export interface OrderDetail extends OrderRow {
+  number: OrderDetailNumber | null
+}
+
+export interface OrderCheckResult {
+  status: 'paid' | 'pending' | 'expired' | 'failed'
+  order_no: string
+  message?: string
+  number?: OrderDetailNumber
+}
+
+export interface PayUrlResult {
+  order_no: string
+  pay_url: string
+  out_trans_no: string
+}
+
+export type NumberStatus = 'unpaid' | 'active' | 'expired' | 'released'
+
 export interface AdminNumber {
   id: number
   account_id: number
@@ -70,7 +206,7 @@ export interface AdminNumber {
   phone_number: string
   phone_display: string
   label: string | null
-  status: string
+  status: NumberStatus | string
   is_public: boolean
   public_slug: string
   order_no: string | null
@@ -78,6 +214,7 @@ export interface AdminNumber {
   sms_count: number
   expire_at: string | null
   last_sms_at: string | null
+  last_polled_at: string | null
   last_error: string | null
 }
 
@@ -86,7 +223,27 @@ export interface AdminSms extends PublicSms {
   fetched_at: string | null
 }
 
-export interface Paged<T> { items: T[]; total: number; page: number; size: number }
+export interface AdminNumberDetail extends AdminNumber {
+  order: {
+    order_no: string
+    status: string
+    channel_amount: number | null
+    channel_currency: string | null
+    paid_at: string | null
+  } | null
+  sms_preview: PublicSms[]
+}
+
+export interface AdminSmsResponse {
+  number: AdminNumber
+  items: AdminSms[]
+  fetched_at: string
+}
+
+export interface NumberStats {
+  sms_count: number
+  last_sms_at: string | null
+}
 
 export interface Stats {
   accounts: number
@@ -98,4 +255,25 @@ export interface Stats {
   orders: number
   orders_paid: number
   pay_success_rate: number
+}
+
+export interface JobRow {
+  id: string
+  next_run: string | null
+}
+
+export interface AuditLog {
+  id: number
+  actor: string
+  action: string
+  target_type: string | null
+  target_id: string | null
+  payload: unknown
+  ip: string | null
+  created_at: string | null
+}
+
+export interface AdminMe {
+  username: string
+  last_login_at: string | null
 }
