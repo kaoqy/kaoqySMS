@@ -1,41 +1,20 @@
 <template>
-  <span class="mono" :class="{ danger: left <= 60 }">{{ label }}</span>
+  <span class="mono payment-count" :class="{ danger: left !== null && left <= 60 }">{{ label }}</span>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed } from 'vue'
 import { mmss } from '@/utils/time'
+import { secondsBeforeExpiry } from '@/utils/expiry'
+import { useClock } from '@/utils/useClock'
 
 const props = defineProps<{ to: string | null }>()
-const now = ref(Date.now())
-let timer: number | undefined
-
-const left = computed(() => {
-  if (!props.to) return 0
-  const target = new Date(props.to).getTime()
-  if (Number.isNaN(target)) return 0
-  return Math.max(0, Math.floor((target - now.value) / 1000))
-})
-
-const label = computed(() => {
-  if (!props.to) return '--:--'
-  if (left.value <= 0) return '已过期'
-  return mmss(left.value)
-})
-
-onMounted(() => {
-  timer = window.setInterval(() => {
-    now.value = Date.now()
-  }, 1000)
-})
-
-onUnmounted(() => {
-  if (timer) window.clearInterval(timer)
-})
+const now = useClock()
+const left = computed(() => secondsBeforeExpiry(props.to, now.value))
+const label = computed(() => left.value === null ? '截止时间未知' : left.value === 0 ? '已过期' : mmss(left.value))
 </script>
 
 <style scoped>
-.danger {
-  color: var(--bad);
-}
+.payment-count { font-weight: 650; }
+.danger { color: var(--bad); }
 </style>

@@ -12,14 +12,14 @@
 from __future__ import annotations
 
 import json
-import threading
-import time
 import urllib.parse
-from typing import Any
+from typing import Any, NoReturn
 
 import httpx
 
 from ..config import settings
+from ..upstream_throttle import UpstreamCooldown, UpstreamThrottle, retry_after_delay
+from . import settings_store
 
 UA_PHONE = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
             "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
@@ -31,35 +31,20 @@ BIZ_ESIM_ORDER = 2
 class ApiError(Exception):
     """上游业务错误（code != 200）或 HTTP 错误。"""
 
-    def __init__(self, code: int | str, message: str, data: Any = None):
+    def __init__(self, code: int | str, message: str, data: Any = None, *,
+                 retry_after: int | None = None):
         super().__init__(f"[{code}] {message}")
         self.code = code
         self.message = message
         self.data = data
+        self.retry_after = retry_after
 
 
-class _Throttle:
-    def __init__(self, min_interval_ms: int, max_concurrency: int):
-        self.min_interval = max(0, min_interval_ms) / 1000.0
-        self.sem = threading.Semaphore(max(1, max_concurrency))
-        self.lock = threading.Lock()
-        self.last = 0.0
-
-    def __enter__(self):
-        self.sem.acquire()
-        with self.lock:
-            wait = self.min_interval - (time.monotonic() - self.last)
-            if wait > 0:
-                time.sleep(wait)
-            self.last = time.monotonic()
-        return self
-
-    def __exit__(self, *exc):
-        self.sem.release()
-        return False
+_throttle = UpstreamThrottle(settings_store.kitesim_throttle_limits)
 
 
-_throttle = _Throttle(settings.kitesim_min_interval_ms, settings.kitesim_max_concurrency)
+def upstream_cooldown_remaining() -> int:
+    return _throttle.retry_after()
 
 
 class KitesimHTTP:
@@ -86,17 +71,30 @@ class KitesimHTTP:
     def request(self, method: str, path: str, body: Any = None,
                 token: str | None = None) -> tuple[int, Any]:
         url = path if path.startswith("http") else self.base + path
-        with _throttle:
-            try:
+        try:
+            with _throttle.slot():
                 resp = httpx.request(method, url, json=body, headers=self._headers(token),
                                      timeout=self.timeout)
-            except httpx.HTTPError as exc:
-                raise ApiError("NETWORK", f"网络错误: {exc}") from exc
+                if resp.status_code == 429:
+                    self._rate_limited(resp)
+                self.last_raw = resp.text
+                try:
+                    data = resp.json()
+                except ValueError:
+                    data = self.last_raw
+                if isinstance(data, dict) and str(data.get("code")) == "429":
+                    self._rate_limited(resp)
+                return resp.status_code, data
+        except UpstreamCooldown as exc:
+            raise ApiError(429, str(exc), retry_after=exc.retry_after) from exc
+        except httpx.HTTPError as exc:
+            raise ApiError("NETWORK", f"网络错误: {exc}") from exc
+
+    def _rate_limited(self, resp: httpx.Response) -> NoReturn:
+        # 先设置冷却，再释放在途槽位，避免排队请求抢先发出。
+        retry_after = _throttle.cool_down(retry_after_delay(resp.headers.get("Retry-After")))
         self.last_raw = resp.text
-        try:
-            return resp.status_code, resp.json()
-        except Exception:
-            return resp.status_code, resp.text
+        raise ApiError(429, "上游请求过于频繁", retry_after=retry_after)
 
     def call(self, path: str, method: str = "GET", body: Any = None,
              token: str | None = None) -> Any:

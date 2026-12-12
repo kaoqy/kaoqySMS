@@ -1,203 +1,115 @@
 <template>
-  <div class="settings">
-    <div v-if="loading" class="stack" aria-busy="true">
-      <div v-for="i in 3" :key="i" class="card" style="padding: 18px">
-        <div class="sk" style="height: 14px; width: 140px" />
-        <div class="sk" style="height: 38px; margin-top: 16px" />
-        <div class="sk" style="height: 38px; margin-top: 10px" />
-      </div>
+  <div class="settings-desk">
+    <div v-if="loading || loadError" class="settings-sheet">
+      <DeskState v-if="loading" kind="loading" icon="clock" title="正在读取系统配置…" />
+      <DeskState v-else kind="error" title="无法读取系统配置" :hint="loadError">
+        <template #action><AppButton variant="outline" size="sm" @click="load">重试</AppButton></template>
+      </DeskState>
     </div>
 
     <template v-else>
-      <SettingsSection icon="send" title="Telegram 推送" desc="短信、支付、注册与错误通知">
-        <template #actions>
-          <AppButton size="sm" variant="outline" :loading="testing" @click="testTg">
-            <template #icon><Icon name="send" :size="13" /></template>
-            发送测试
-          </AppButton>
-        </template>
+      <nav class="settings-index" aria-label="设置分组">
+        <a href="#settings-telegram">Telegram 推送</a>
+        <a href="#settings-mail">邮箱服务</a>
+        <a href="#settings-schedule">轮询与保活</a>
+        <a href="#settings-upstream">上游参数</a>
+        <a href="#settings-password">管理员密码</a>
+      </nav>
 
-        <div class="row-field">
-          <span class="lbl">启用推送</span>
-          <AppSwitch v-model="f.tg_enabled" ariaLabel="启用 Telegram 推送" />
-        </div>
-        <div class="row-field">
-          <span class="lbl">Bot Token</span>
-          <AppInput
-            v-model="f.tg_bot_token"
-            mono
-            :placeholder="secretsSet.tg_bot_token ? '已设置，留空表示不修改' : '123456:ABC...'"
-            aria-label="Telegram Bot Token"
-          />
-        </div>
-        <div class="row-field">
-          <span class="lbl">Chat ID</span>
-          <AppInput
-            v-model="f.tg_chat_id"
-            mono
-            placeholder="-1001234567890"
-            aria-label="Telegram Chat ID"
-          />
-        </div>
-        <div class="switch-grid">
-          <label class="switch-item">
-            <AppSwitch v-model="f.tg_on_sms" size="sm" ariaLabel="推送短信" />
-            <span>推送短信</span>
-          </label>
-          <label class="switch-item">
-            <AppSwitch v-model="f.tg_on_order_paid" size="sm" ariaLabel="推送支付成功" />
-            <span>推送支付成功</span>
-          </label>
-          <label class="switch-item">
-            <AppSwitch v-model="f.tg_on_register" size="sm" ariaLabel="推送注册成功" />
-            <span>推送注册成功</span>
-          </label>
-          <label class="switch-item">
-            <AppSwitch v-model="f.tg_on_error" size="sm" ariaLabel="推送错误" />
-            <span>推送错误</span>
-          </label>
-        </div>
-      </SettingsSection>
+      <form class="settings-sheet config-form" aria-label="系统配置" @submit.prevent="save">
+        <fieldset class="config-fields" :disabled="saving">
+          <DeskSettingsSection section-id="settings-telegram" index="01 / NOTIFICATIONS" title="Telegram 推送" description="管理推送开关、接收位置和事件类型。">
+            <div class="switch-field"><span>启用 Telegram 推送</span><AppSwitch v-model="f.tg_enabled" ariaLabel="启用 Telegram 推送" /></div>
+            <div class="form-grid">
+              <div class="settings-field">
+                <span>Bot Token</span>
+                <AppInput v-model="f.tg_bot_token" type="password" mono :placeholder="secretsSet.tg_bot_token ? '已设置，留空不变' : '输入 Bot Token'" ariaLabel="Telegram Bot Token" />
+              </div>
+              <div class="settings-field">
+                <span>Chat ID</span>
+                <AppInput v-model="f.tg_chat_id" mono placeholder="-1001234567890" ariaLabel="Telegram Chat ID" />
+              </div>
+            </div>
+            <fieldset class="nested-fields">
+              <legend>推送事件</legend>
+              <div class="switch-grid">
+                <div class="switch-field"><span>短信</span><AppSwitch v-model="f.tg_on_sms" size="sm" ariaLabel="推送短信" /></div>
+                <div class="switch-field"><span>支付成功</span><AppSwitch v-model="f.tg_on_order_paid" size="sm" ariaLabel="推送支付成功" /></div>
+                <div class="switch-field"><span>注册成功</span><AppSwitch v-model="f.tg_on_register" size="sm" ariaLabel="推送注册成功" /></div>
+                <div class="switch-field"><span>错误</span><AppSwitch v-model="f.tg_on_error" size="sm" ariaLabel="推送错误" /></div>
+              </div>
+            </fieldset>
+            <div class="inline-actions">
+              <AppButton size="sm" variant="outline" :loading="testing" @click="testTg">
+                <template #icon><Icon name="send" :size="15" /></template>发送测试
+              </AppButton>
+              <p class="faint hint">测试使用已保存的配置，并会向配置的会话发送一条消息。</p>
+            </div>
+            <p v-if="testResult" class="notice" :class="testTone" :role="testTone === 'bad' ? 'alert' : 'status'">{{ testResult }}</p>
+          </DeskSettingsSection>
 
-      <SettingsSection icon="mail" title="temp-mail" desc="一键注册时自动建邮箱、收验证码">
-        <div class="row-field">
-          <span class="lbl">Provider</span>
-          <AppSelect
-            v-model="f.mail_provider"
-            :options="providerOptions"
-            aria-label="邮箱服务提供方"
-          />
-        </div>
-        <div class="row-field">
-          <span class="lbl">接口地址</span>
-          <AppInput v-model="f.mail_base" mono aria-label="temp-mail 接口地址" />
-        </div>
-        <div class="row-field">
-          <span class="lbl">管理员密码</span>
-          <AppInput
-            v-model="f.mail_admin_password"
-            type="password"
-            :placeholder="secretsSet.mail_admin_password ? '已设置，留空表示不修改' : 'ADMIN_PASSWORD'"
-            aria-label="temp-mail 管理员密码"
-          />
-        </div>
-        <div class="row-field">
-          <span class="lbl">邮箱域名</span>
-          <AppInput v-model="f.mail_domain" mono aria-label="邮箱域名" />
-        </div>
-        <div class="notice info">
-          <Icon name="info" :size="15" />
-          <span>
-            公开建箱接口需要 Turnstile，本平台使用 /admin/new_address + 管理员密码建箱。若返回里没有 jwt，请用 scripts/probe_temp_mail.py 确认真实字段，必要时切到 static_pool。
-          </span>
-        </div>
-      </SettingsSection>
+          <DeskSettingsSection section-id="settings-mail" index="02 / MAIL SERVICE" title="邮箱服务" description="配置现有账号注册任务所使用的邮箱服务。">
+            <div class="form-grid">
+              <div class="settings-field"><span>服务提供方</span><AppSelect v-model="f.mail_provider" :options="providerOptions" ariaLabel="邮箱服务提供方" /></div>
+              <div class="settings-field"><span>邮箱域名</span><AppInput v-model="f.mail_domain" mono ariaLabel="邮箱域名" /></div>
+              <div class="settings-field form-wide"><span>接口地址</span><AppInput v-model="f.mail_base" mono ariaLabel="temp-mail 接口地址" /></div>
+              <div class="settings-field form-wide"><span>管理员密码</span><AppInput v-model="f.mail_admin_password" type="password" :placeholder="secretsSet.mail_admin_password ? '已设置，留空不变' : '输入管理员密码'" ariaLabel="temp-mail 管理员密码" /></div>
+            </div>
+            <p class="faint hint">已保存的凭据不会在这里回显，留空会保留原值。</p>
+          </DeskSettingsSection>
 
-      <SettingsSection icon="clock" title="轮询 / 保活" desc="短信抓取、订单查询与每日保活窗口">
-        <div class="row-field">
-          <span class="lbl">短信轮询（秒）</span>
-          <AppNumber v-model="f.sms_poll_interval" :min="5" :max="300" aria-label="短信轮询间隔" />
-        </div>
-        <div class="row-field">
-          <span class="lbl">订单轮询（秒）</span>
-          <AppNumber v-model="f.order_poll_interval" :min="10" :max="600" aria-label="订单轮询间隔" />
-        </div>
-        <div class="row-field">
-          <span class="lbl">前台限流（次/分）</span>
-          <AppNumber v-model="f.public_rate_limit" :min="1" :max="60" aria-label="前台限流" />
-        </div>
-        <div class="row-field">
-          <span class="lbl">启用每日保活</span>
-          <AppSwitch v-model="f.keepalive_enabled" ariaLabel="启用每日保活" />
-        </div>
-        <div class="row-field">
-          <span class="lbl">保活窗口</span>
-          <div class="range">
-            <AppInput v-model="f.keepalive_window_start" mono size="sm" aria-label="保活开始时间" />
-            <span class="faint">→</span>
-            <AppInput v-model="f.keepalive_window_end" mono size="sm" aria-label="保活结束时间" />
-          </div>
-        </div>
-      </SettingsSection>
+          <DeskSettingsSection section-id="settings-schedule" index="03 / SCHEDULER" title="轮询与保活" description="设置后台查询间隔、每日保活和前台访问限流。">
+            <div class="form-grid">
+              <div class="settings-field"><span>短信轮询</span><AppNumber v-model="f.sms_poll_interval" :min="5" :max="300" suffix="秒" ariaLabel="短信轮询间隔（秒）" /></div>
+              <div class="settings-field"><span>订单轮询</span><AppNumber v-model="f.order_poll_interval" :min="10" :max="600" suffix="秒" ariaLabel="订单轮询间隔（秒）" /></div>
+              <div class="settings-field"><span>前台限流</span><AppNumber v-model="f.public_rate_limit" :min="1" :max="60" suffix="次/分" ariaLabel="前台限流（次/分）" /></div>
+            </div>
+            <div class="switch-field"><span>启用每日保活</span><AppSwitch v-model="f.keepalive_enabled" ariaLabel="启用每日保活" /></div>
+            <fieldset class="nested-fields">
+              <legend>保活窗口 · UTC</legend>
+              <div class="form-grid">
+                <div class="settings-field"><span>开始时间</span><AppInput v-model="f.keepalive_window_start" mono placeholder="02:00" ariaLabel="保活开始时间（UTC）" /></div>
+                <div class="settings-field"><span>结束时间</span><AppInput v-model="f.keepalive_window_end" mono placeholder="06:00" ariaLabel="保活结束时间（UTC）" /></div>
+              </div>
+              <p class="faint hint">按 24 小时制填写，例如 02:00 至 06:00。</p>
+            </fieldset>
+          </DeskSettingsSection>
 
-      <SettingsSection icon="server" title="上游参数" desc="Kitesim 套餐、支付方式与请求节奏">
-        <div class="row-field">
-          <span class="lbl">$1 试用套餐 ID</span>
-          <AppInput
-            v-model="f.kitesim_trial_package_id"
-            mono
-            placeholder="1958014808238002177"
-            aria-label="试用套餐 ID"
-          />
-        </div>
-        <div class="row-field">
-          <span class="lbl">备用套餐 ID</span>
-          <AppInput
-            v-model="f.kitesim_fallback_package_id"
-            mono
-            placeholder="1958014854161436673"
-            aria-label="备用套餐 ID"
-          />
-        </div>
-        <div class="row-field">
-          <span class="lbl">默认支付方式</span>
-          <AppSelect
-            v-model="f.kitesim_pay_method_id"
-            :options="payMethodOptions"
-            aria-label="默认支付方式"
-          />
-        </div>
-        <div class="row-field">
-          <span class="lbl">最小请求间隔</span>
-          <AppNumber
-            v-model="f.kitesim_min_interval_ms"
-            :min="0"
-            :max="5000"
-            suffix="ms"
-            aria-label="最小请求间隔"
-          />
-        </div>
-        <div class="row-field">
-          <span class="lbl">最大并发</span>
-          <AppNumber v-model="f.kitesim_max_concurrency" :min="1" :max="8" aria-label="最大并发" />
-        </div>
-      </SettingsSection>
-
-      <SettingsSection icon="lock" title="修改管理员密码" desc="修改后需要重新登录">
-        <div class="row-field">
-          <span class="lbl">原密码</span>
-          <AppInput v-model="pwd.old" type="password" aria-label="原密码" />
-        </div>
-        <div class="row-field">
-          <span class="lbl">新密码</span>
-          <AppInput v-model="pwd.next" type="password" aria-label="新密码" />
-        </div>
-        <div class="row-field">
-          <span class="lbl" />
-          <div>
-            <AppButton variant="outline" :loading="changingPwd" @click="changePassword">
-              修改密码
+          <DeskSettingsSection section-id="settings-upstream" index="04 / UPSTREAM" title="上游参数" description="现有的套餐、默认支付方式与请求限制。">
+            <div class="form-grid">
+              <div class="settings-field"><span>$1 试用套餐 ID</span><AppInput v-model="f.kitesim_trial_package_id" mono placeholder="1958014808238002177" ariaLabel="试用套餐 ID" /></div>
+              <div class="settings-field"><span>备用套餐 ID</span><AppInput v-model="f.kitesim_fallback_package_id" mono placeholder="1958014854161436673" ariaLabel="备用套餐 ID" /></div>
+              <div class="settings-field form-wide"><span>默认支付方式</span><AppSelect v-model="f.kitesim_pay_method_id" :options="payMethodOptions" ariaLabel="默认支付方式" /></div>
+              <div class="settings-field"><span>最小请求间隔</span><AppNumber v-model="f.kitesim_min_interval_ms" :min="0" :max="5000" suffix="ms" ariaLabel="最小请求间隔（毫秒）" /></div>
+              <div class="settings-field"><span>最大并发</span><AppNumber v-model="f.kitesim_max_concurrency" :min="1" :max="8" ariaLabel="最大并发" /></div>
+            </div>
+          </DeskSettingsSection>
+        </fieldset>
+        <footer class="save-bar">
+          <p v-if="saveError" class="notice bad save-error" role="alert">{{ saveError }}</p>
+          <p class="save-state" :class="dirty ? 'dirty' : 'faint'" role="status">{{ saving ? '正在保存…' : dirty ? '有未保存的设置' : '没有待保存的修改' }}</p>
+          <div class="inline-actions">
+            <AppButton variant="ghost" :disabled="!dirty || saving" @click="reset">撤销修改</AppButton>
+            <AppButton type="submit" variant="primary" :loading="saving" :disabled="!dirty || testing">
+              <template #icon><Icon name="check" :size="15" /></template>保存设置
             </AppButton>
           </div>
-        </div>
-      </SettingsSection>
-
-      <div class="save-bar">
-        <div class="save-state">
-          <span v-if="dirty" class="dot-dirty" aria-hidden="true" />
-          <span :class="dirty ? 'warn-text' : 'faint'">
-            {{ dirty ? '有未保存的修改' : '配置已同步' }}
-          </span>
-        </div>
-        <div class="save-actions">
-          <AppButton variant="ghost" :disabled="!dirty || saving" @click="reset">撤销修改</AppButton>
-          <AppButton variant="primary" :loading="saving" :disabled="!dirty" @click="save">
-            <template #icon><Icon name="check" :size="15" /></template>
-            保存设置
-          </AppButton>
-        </div>
-      </div>
+        </footer>
+      </form>
     </template>
+
+    <div class="settings-sheet">
+      <DeskSettingsSection section-id="settings-password" index="05 / SECURITY" title="管理员密码" description="单独提交密码修改，不会保存上方未提交的设置。">
+        <form class="password-form" @submit.prevent="changePassword">
+          <div class="form-grid">
+            <div class="settings-field"><span>原密码</span><AppInput v-model="pwd.old" type="password" autocomplete="current-password" ariaLabel="原密码" :disabled="changingPwd" /></div>
+            <div class="settings-field"><span>新密码</span><AppInput v-model="pwd.next" type="password" autocomplete="new-password" ariaLabel="新密码" :disabled="changingPwd" /></div>
+          </div>
+          <div class="inline-actions"><AppButton type="submit" variant="outline" :loading="changingPwd">修改密码</AppButton></div>
+          <p v-if="passwordResult" class="notice" :class="passwordTone" :role="passwordTone === 'bad' ? 'alert' : 'status'">{{ passwordResult }}</p>
+        </form>
+      </DeskSettingsSection>
+    </div>
   </div>
 </template>
 
@@ -210,7 +122,8 @@ import AppNumber from '@/components/AppNumber.vue'
 import AppSelect from '@/components/AppSelect.vue'
 import AppSwitch from '@/components/AppSwitch.vue'
 import Icon from '@/components/Icon.vue'
-import SettingsSection from '@/components/SettingsSection.vue'
+import DeskSettingsSection from '@/components/admin/DeskSettingsSection.vue'
+import DeskState from '@/components/admin/DeskState.vue'
 import { apiGet, apiPost, apiPut, ApiError } from '@/api/client'
 
 interface SettingsForm {
@@ -268,9 +181,15 @@ function emptySettings(): SettingsForm {
 const message = useMessage()
 
 const loading = ref(true)
+const loadError = ref('')
 const saving = ref(false)
+const saveError = ref('')
 const testing = ref(false)
+const testResult = ref('')
+const testTone = ref<'ok' | 'bad'>('ok')
 const changingPwd = ref(false)
+const passwordResult = ref('')
+const passwordTone = ref<'ok' | 'bad'>('ok')
 const f = ref<SettingsForm>(emptySettings())
 const baseline = ref<SettingsForm>(emptySettings())
 const snapshot = ref('')
@@ -340,18 +259,18 @@ function buildValues(): Record<string, unknown> {
   return v
 }
 
-const dirty = computed(() => snapshot.value !== '' && JSON.stringify(buildValues()) !== snapshot.value)
+const hasUnusableSecret = computed(() => [f.value.tg_bot_token, f.value.mail_admin_password].some((value) => value.includes('*')))
+const dirty = computed(() => snapshot.value !== '' && (hasUnusableSecret.value || JSON.stringify(buildValues()) !== snapshot.value))
 
 async function load() {
   loading.value = true
+  loadError.value = ''
   try {
     const data = await apiGet<Record<string, unknown>>('/admin/settings')
     const next = emptySettings()
 
     next.tg_enabled = bool(data, 'tg_enabled', false)
-    const token = str(data, 'tg_bot_token', '')
-    next.tg_bot_token = token.includes('*') ? '' : token
-    secretsSet.value.tg_bot_token = token !== ''
+    secretsSet.value.tg_bot_token = str(data, 'tg_bot_token', '') !== ''
     next.tg_chat_id = str(data, 'tg_chat_id', '')
     next.tg_on_sms = bool(data, 'tg_on_sms', true)
     next.tg_on_order_paid = bool(data, 'tg_on_order_paid', true)
@@ -360,9 +279,7 @@ async function load() {
 
     next.mail_provider = str(data, 'mail_provider', 'cf_admin_api')
     next.mail_base = str(data, 'mail_base', '')
-    const mailPwd = str(data, 'mail_admin_password', '')
-    next.mail_admin_password = mailPwd.includes('*') ? '' : mailPwd
-    secretsSet.value.mail_admin_password = mailPwd !== ''
+    secretsSet.value.mail_admin_password = str(data, 'mail_admin_password', '') !== ''
     next.mail_domain = str(data, 'mail_domain', '')
 
     next.sms_poll_interval = num(data, 'sms_poll_interval', 5)
@@ -382,7 +299,7 @@ async function load() {
     baseline.value = { ...next }
     snapshot.value = JSON.stringify(buildValues())
   } catch (err) {
-    message.error(err instanceof ApiError ? err.message : '加载设置失败')
+    loadError.value = err instanceof ApiError ? err.message : '加载设置失败'
   } finally {
     loading.value = false
   }
@@ -390,50 +307,70 @@ async function load() {
 
 function reset() {
   f.value = { ...baseline.value }
+  saveError.value = ''
 }
 
 async function save() {
-  if (saving.value || !dirty.value) return
+  if (loading.value || loadError.value || saving.value || testing.value || !dirty.value) return
+  if (hasUnusableSecret.value) {
+    saveError.value = '凭据不能包含星号。若不需修改，请留空。'
+    return
+  }
   saving.value = true
+  saveError.value = ''
   try {
-    await apiPut('/admin/settings', { values: buildValues() })
-    message.success('已保存')
-    await load()
+    const values = buildValues()
+    await apiPut('/admin/settings', { values })
+    if (values.tg_bot_token) secretsSet.value.tg_bot_token = true
+    if (values.mail_admin_password) secretsSet.value.mail_admin_password = true
+    f.value = { ...f.value, tg_bot_token: '', mail_admin_password: '' }
+    baseline.value = { ...f.value }
+    snapshot.value = JSON.stringify(buildValues())
+    testResult.value = ''
+    message.success('设置已保存')
   } catch (err) {
-    message.error(err instanceof ApiError ? err.message : '保存失败')
+    saveError.value = err instanceof ApiError ? err.message : '保存设置失败'
   } finally {
     saving.value = false
   }
 }
 
 async function testTg() {
-  if (testing.value) return
+  if (testing.value || saving.value || loadError.value) return
   testing.value = true
+  testResult.value = ''
   try {
     await apiPost('/admin/settings/tg/test')
-    message.success('已发送，请查看 Telegram')
+    testTone.value = 'ok'
+    testResult.value = '测试消息已发送，请查看已配置的 Telegram 会话。'
   } catch (err) {
-    message.error(err instanceof ApiError ? err.message : '发送失败')
+    testTone.value = 'bad'
+    testResult.value = err instanceof ApiError ? err.message : '发送测试消息失败'
   } finally {
     testing.value = false
   }
 }
 
 async function changePassword() {
+  if (changingPwd.value) return
   if (!pwd.value.old || !pwd.value.next) {
-    message.warning('请填写原密码和新密码')
+    passwordTone.value = 'bad'
+    passwordResult.value = '请填写原密码和新密码。'
     return
   }
   changingPwd.value = true
+  passwordResult.value = ''
   try {
     await apiPost('/admin/password', {
       old_password: pwd.value.old,
       new_password: pwd.value.next,
     })
-    message.success('密码已修改')
     pwd.value = { old: '', next: '' }
+    passwordTone.value = 'ok'
+    passwordResult.value = '密码已修改，下次登录时请使用新密码。'
   } catch (err) {
-    message.error(err instanceof ApiError ? err.message : '修改失败')
+    passwordTone.value = 'bad'
+    passwordResult.value = err instanceof ApiError ? err.message : '修改密码失败'
   } finally {
     changingPwd.value = false
   }
@@ -443,133 +380,38 @@ onMounted(load)
 </script>
 
 <style scoped>
-.settings {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
-}
-
-.stack {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
-}
-
-.row-field {
-  display: grid;
-  grid-template-columns: 168px minmax(0, 1fr);
-  gap: var(--sp-3);
-  align-items: center;
-}
-
-.lbl {
-  font-size: var(--fs-12);
-  color: var(--ink-2);
-}
-
-.switch-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: var(--sp-2);
-  padding-top: 2px;
-}
-
-.switch-item {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  padding: 9px 11px;
-  border-radius: var(--r-sm);
-  background: var(--glass-bg-2);
-  border: 1px solid var(--line);
-  font-size: var(--fs-12);
-  color: var(--ink-2);
-  cursor: pointer;
-  user-select: none;
-  transition: border-color var(--t);
-}
-
-.switch-item:hover {
-  border-color: var(--acc-line);
-}
-
-.range {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
-.range > * {
-  flex: 1;
-}
-
-/* sticky save bar */
-
+.settings-desk { display: grid; gap: 18px; min-width: 0; container-type: inline-size; }
+.settings-sheet { border: 1px solid var(--line); border-radius: var(--r-lg, 12px); background: var(--surface); min-width: 0; }
+.settings-index { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; border-block: 1px solid var(--line); }
+.settings-index a { display: inline-flex; align-items: center; min-height: 40px; color: var(--acc); font-size: var(--fs-13, 13px); font-weight: 600; }
+.settings-index a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.config-fields, .nested-fields { min-inline-size: 0; padding: 0; margin: 0; border: 0; }
+.config-fields > section + section { border-top: 1px solid var(--line); }
+.nested-fields legend { font-weight: 600; padding: 0; margin-bottom: 7px; }
+.form-grid, .switch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px 14px; }
+.form-wide { grid-column: 1 / -1; }
+.settings-field { display: grid; gap: 5px; min-width: 0; }
+.settings-field > span { font-weight: 600; color: var(--ink-2); font-size: var(--fs-13, 13px); }
+.switch-field { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px 8px; border-bottom: 1px solid var(--line); min-height: 38px; padding-block: 5px; }
+.switch-grid .switch-field { min-height: 33px; font-size: var(--fs-13, 13px); }
+.hint { font-size: var(--fs-13, 13px); overflow-wrap: anywhere; }
+.nested-fields .hint { margin-top: 6px; }
+.password-form { display: grid; gap: 12px; }
+.inline-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 10px; }
+.inline-actions .hint { flex: 1 1 24ch; }
 .save-bar {
-  position: sticky;
-  bottom: 12px;
-  z-index: var(--z-sticky);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  padding: 11px 15px;
-  border-radius: var(--r-md);
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  box-shadow: var(--sh-2);
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 8px 14px; padding: 12px clamp(14px, 3vw, 26px); border-top: 1px solid var(--line);
 }
-
-.save-state {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  font-size: var(--fs-12);
+.save-state { font-size: var(--fs-13, 13px); }
+.save-state.dirty { color: var(--warn); font-weight: 600; }
+.save-error { flex: 1 0 100%; }
+.notice { overflow-wrap: anywhere; }
+@container (max-width: 380px) {
+  .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .save-bar .inline-actions { flex: 1 0 100%; }
 }
-
-.dot-dirty {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--warn);
-  flex: none;
-  box-shadow: 0 0 8px -1px var(--warn);
-}
-
-.warn-text {
-  color: var(--warn);
-  font-weight: var(--fw-semibold);
-}
-
-.save-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
-@media (max-width: 640px) {
-  .row-field {
-    grid-template-columns: 1fr;
-    gap: 6px;
-  }
-
-  .row-field > .lbl {
-    font-size: var(--fs-11);
-    font-weight: var(--fw-semibold);
-  }
-
-  .save-bar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
-  }
-
-  .save-actions {
-    justify-content: space-between;
-  }
-
-  .save-actions .btn {
-    flex: 1;
-  }
+@media (pointer: coarse) {
+  .settings-desk .btn, .settings-index a { min-height: 44px; }
 }
 </style>

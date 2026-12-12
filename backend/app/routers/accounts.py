@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..deps import audit, current_admin
 from ..errors import fail
+from ..expiry import shanghai_now
 from ..models import Account, AccountStatus, Admin, Number, Order, OrderStatus
 from ..schemas import AccountCreate, AccountPatch, RegisterIn
 from ..security import decrypt, encrypt
@@ -127,10 +128,10 @@ def get_account(account_id: int, db: Session = Depends(get_db),
         fail(404, "NOT_FOUND", "账号不存在")
     data = _serialize(account)
     numbers = db.query(Number).filter(Number.account_id == account_id).all()
-    data["numbers"] = [{"id": n.id, "phone_display": n.phone_display, "status": n.status,
-                        "is_public": n.is_public,
-                        "expire_at": n.expire_at.isoformat() if n.expire_at else None}
-                       for n in numbers]
+    now = shanghai_now()
+    data["numbers"] = [{"id": n.id, "phone_display": n.phone_display,
+                        "status": n.effective_status(now), "is_public": n.is_public,
+                        **n.validity(now)} for n in numbers]
     return {"ok": True, "data": data}
 
 

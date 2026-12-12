@@ -1,468 +1,199 @@
 <template>
-  <div class="home">
-    <section class="hero">
-      <span class="eyebrow">
-        <span class="pulse-dot" aria-hidden="true" />
-        在线接码 · 免登录
-      </span>
-      <h1>公开号码墙</h1>
-      <p class="lede">
-        挑一个号码，实时查看收到的短信验证码。号码由管理员公开，验证码可直接点击复制。
-      </p>
-
-      <div class="hero-stats">
-        <div class="stat">
-          <strong class="mono">{{ numbers.length }}</strong>
-          <span>可用号码</span>
-        </div>
-        <div class="divider-v" aria-hidden="true" />
-        <div class="stat">
-          <strong class="mono">{{ totalSms }}</strong>
-          <span>累计短信</span>
-        </div>
-        <div class="divider-v" aria-hidden="true" />
-        <div class="stat">
-          <strong class="mono small">{{ updatedLabel }}</strong>
-          <span>最近更新</span>
-        </div>
+  <div class="directory-page">
+    <section class="masthead" aria-labelledby="directory-title">
+      <div class="mast-copy">
+        <p class="mast-kicker mono"><span aria-hidden="true" /> SIGNAL DESK <span class="slash" aria-hidden="true">/</span> 01</p>
+        <h1 id="directory-title" class="display-type">公开号码目录</h1>
+        <p>查看管理员已公开的号码、服务有效期和收到的短信。</p>
+        <a href="#number-ledger" class="mast-action" @click.prevent="ledger?.focus()">浏览号码 <Icon name="arrowRight" :size="18" /></a>
       </div>
+      <figure class="mast-figure" aria-hidden="true">
+        <SignalArtwork />
+        <figcaption class="mono">FIG. 01 <span>·</span> INBOUND SIGNAL</figcaption>
+      </figure>
     </section>
 
-    <div class="toolbar">
-      <span class="count">
-        共 <strong class="mono">{{ filtered.length }}</strong> 个号码
-      </span>
-      <div class="toolbar-right">
-        <AppInput
-          v-model="query"
-          icon="search"
-          size="sm"
-          placeholder="搜索号码 / 标签 / 国家"
-          aria-label="搜索号码"
-          class="search"
-        />
-        <RefreshButton :cooldown-seconds="5" :loading="loading" @refresh="load" />
-      </div>
-    </div>
+    <dl class="overview">
+      <div><dt>公开号码</dt><dd class="mono">{{ loaded ? numbers.length : '—' }}</dd></div>
+      <div><dt>累计短信</dt><dd class="mono">{{ loaded ? totalSms : '—' }}</dd></div>
+      <div><dt>目录更新</dt><dd class="mono at" :title="updatedAt ? fullTime(updatedAt) : undefined">{{ updatedAt ? clockTime(updatedAt) : '—' }}</dd></div>
+    </dl>
 
-    <div v-if="error" class="notice bad" role="alert">
-      <Icon name="alert" :size="15" />
-      <span>{{ error }}</span>
-      <button type="button" class="btn btn-sm btn-outline retry" @click="load">重试</button>
-    </div>
-
-    <div v-if="loading && numbers.length === 0" class="grid" aria-busy="true" aria-label="加载中">
-      <div v-for="i in 6" :key="i" class="card num-card">
-        <div class="sk" style="height: 12px; width: 80px" />
-        <div class="sk" style="height: 26px; width: 68%; margin-top: 16px" />
-        <div class="sk" style="height: 12px; width: 100%; margin-top: 14px" />
-        <div class="sk" style="height: 44px; width: 100%; margin-top: 16px" />
-      </div>
-    </div>
-
-    <EmptyState
-      v-else-if="numbers.length === 0"
-      icon="inbox"
-      title="还没有公开号码"
-      hint="管理员在后台把号码设为「公开」后，就会出现在这里。可以先喝口水等等。"
-    >
-      <template #action>
-        <a class="btn btn-outline btn-sm" href="/admin/login">进入管理后台</a>
-      </template>
-    </EmptyState>
-
-    <EmptyState
-      v-else-if="filtered.length === 0"
-      icon="search"
-      title="没有匹配的号码"
-      :hint="`没有找到包含「${query}」的号码，换个关键词试试。`"
-    >
-      <template #action>
-        <button type="button" class="btn btn-outline btn-sm" @click="query = ''">清除搜索</button>
-      </template>
-    </EmptyState>
-
-    <div v-else class="grid">
-      <article
-        v-for="n in filtered"
-        :key="n.slug"
-        class="card num-card card-hover fade-up"
-        @click="open(n.slug)"
-      >
-        <header class="card-head">
-          <div class="chips">
-            <span class="chip mono cc">{{ n.country_code }}</span>
-            <span v-if="n.label" class="chip">{{ n.label }}</span>
-          </div>
-          <span v-if="isFresh(n.last_sms_at)" class="fresh">
-            <span class="pulse-dot" aria-hidden="true" />
-            活跃
-          </span>
-        </header>
-
-        <div class="phone mono">{{ n.phone_display }}</div>
-
-        <div class="metrics">
-          <span class="metric">
-            <Icon name="message" :size="13" />
-            <strong class="mono">{{ n.sms_count }}</strong>
-            条短信
-          </span>
-          <span class="metric">
-            <Icon name="clock" :size="13" />
-            {{ n.last_sms_at ? relativeTime(n.last_sms_at) : '暂无短信' }}
-          </span>
+    <section id="number-ledger" ref="ledger" tabindex="-1" aria-labelledby="ledger-title">
+      <header class="ledger-head">
+        <div>
+          <p class="eyebrow accent">NUMBER INDEX</p>
+          <h2 id="ledger-title" class="section-title">号码清单 <span v-if="loaded" class="mono result-count">{{ filtered.length }}</span></h2>
         </div>
-
-        <div class="days">
-          <DaysLeft :days-left="n.days_left" :expire-at="n.expire_at" :flag="false" />
-          <span class="faint days-when">
-            {{ n.expire_at ? `${shortTime(n.expire_at)} 到期` : '未设置到期时间' }}
-          </span>
+        <div class="searchbar">
+          <AppInput v-model="query" type="search" icon="search" placeholder="搜索号码、标签或国家" aria-label="搜索号码" />
+          <RefreshButton :wait-seconds="seconds" :loading="inFlight" label="刷新目录" @refresh="load(true)" />
         </div>
+      </header>
 
-        <footer class="card-foot">
-          <CopyButton :text="n.phone_display" label="复制号码" />
-          <RouterLink :to="`/n/${n.slug}`" class="go">
-            查看短信
-            <Icon name="arrowRight" :size="14" />
-          </RouterLink>
-        </footer>
-      </article>
-    </div>
+      <p v-if="error" class="notice bad" role="alert"><Icon name="alert" :size="17" />{{ error }}</p>
+      <p v-if="limited" class="notice warn" role="status"><Icon name="clock" :size="17" />请求过于频繁。等待刷新按钮恢复后再试。</p>
+      <div v-if="!loaded && !error && !attempted" class="waiting" role="status"><span class="spin" aria-hidden="true" />等待刷新额度…</div>
+      <div v-else-if="!loaded && inFlight" class="waiting" role="status"><span class="spin" aria-hidden="true" />正在读取号码目录…</div>
+      <EmptyState v-else-if="loaded && numbers.length === 0" icon="inbox" title="暂无公开号码"
+        hint="管理员主动公开仍在有效期内的号码后，它们才会出现在这里。">
+        <template #action><RouterLink class="btn btn-outline btn-sm" to="/admin">进入管理后台</RouterLink></template>
+      </EmptyState>
+      <EmptyState v-else-if="loaded && filtered.length === 0" icon="search" title="未找到匹配的号码" hint="试试部分号码、标签或国家代码。">
+        <template #action><button class="btn btn-outline btn-sm" type="button" @click="clearQuery">清除搜索</button></template>
+      </EmptyState>
+      <div v-else-if="filtered.length" class="ledger">
+        <div class="columns" aria-hidden="true"><span>号码 / 标签</span><span>剩余有效期</span><span>短信</span><span>操作</span></div>
+        <ul class="lines" role="list">
+          <li v-for="n in filtered" :key="n.slug" class="number-line">
+            <div class="identity">
+              <span class="country" :title="n.country_code || '未知地区'"><Icon name="signal" :size="15" /><span class="mono">{{ n.country_code || '—' }}</span></span>
+              <div class="identity-copy">
+                <RouterLink class="phone mono" :to="{ name: 'number', params: { slug: n.slug } }">{{ n.phone_display }}</RouterLink>
+                <p>{{ n.label || '未添加标签' }}</p>
+              </div>
+            </div>
+            <div class="expiry">
+              <span class="mobile-field">有效期</span>
+              <DaysLeft :days-left="n.days_left" :expire-at="n.expire_at" :remaining-seconds="n.remaining_seconds"
+                :expired="n.expired" :expiring-soon="n.expiring_soon" :flag="false" />
+              <time v-if="n.expire_at" :datetime="n.expire_at" :title="fullTime(n.expire_at, 'upstream')">{{ shortTime(n.expire_at, 'upstream') }} 到期</time>
+            </div>
+            <div class="message-cell">
+              <span class="mobile-field">短信</span>
+              <p><strong class="mono">{{ n.sms_count }}</strong> 条</p>
+              <time v-if="n.last_sms_at" :datetime="n.last_sms_at" :title="fullTime(n.last_sms_at)">{{ relativeTime(n.last_sms_at) }}</time>
+              <span v-else class="record-note">暂无短信</span>
+            </div>
+            <div class="line-actions">
+              <CopyButton :text="n.phone_display" label="复制号码" />
+              <RouterLink class="btn btn-outline btn-sm read-link" :to="{ name: 'number', params: { slug: n.slug } }"
+                :aria-label="`查看 ${n.phone_display} 的短信`">
+                查看短信 <Icon name="arrowRight" :size="14" />
+              </RouterLink>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </section>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import AppInput from '@/components/AppInput.vue'
 import CopyButton from '@/components/CopyButton.vue'
 import DaysLeft from '@/components/DaysLeft.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import Icon from '@/components/Icon.vue'
 import RefreshButton from '@/components/RefreshButton.vue'
+import SignalArtwork from '@/components/SignalArtwork.vue'
 import { apiGet, ApiError } from '@/api/client'
 import type { PublicNumber, PublicNumbersResponse } from '@/api/types'
-import { relativeTime, shortTime } from '@/utils/time'
-
-const router = useRouter()
+import { clockTime, fullTime, relativeTime, shortTime } from '@/utils/time'
+import { useRefreshGate } from '@/utils/useRefreshGate'
 
 const numbers = ref<PublicNumber[]>([])
 const updatedAt = ref<string | null>(null)
-const loading = ref(false)
+const loaded = ref(false)
+const attempted = ref(false)
 const error = ref('')
 const query = ref('')
-
+const ledger = ref<HTMLElement | null>(null)
+const { inFlight, limited, seconds, begin, defer, end } = useRefreshGate('directory')
+const totalSms = computed(() => numbers.value.reduce((sum, n) => sum + n.sms_count, 0))
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
   if (!q) return numbers.value
-  return numbers.value.filter((n) => {
-    return (
-      n.phone_display.toLowerCase().includes(q) ||
-      n.phone_number.toLowerCase().includes(q) ||
-      (n.label ?? '').toLowerCase().includes(q) ||
-      n.country_code.toLowerCase().includes(q)
-    )
-  })
+  const digits = q.replace(/[+()\s-]/g, '')
+  return numbers.value.filter(n => [n.phone_display, n.label ?? '', n.country_code].some(s => s.toLowerCase().includes(q)) ||
+    (/^\d+$/.test(digits) && n.phone_number.includes(digits)))
 })
-
-const totalSms = computed(() => numbers.value.reduce((sum, n) => sum + n.sms_count, 0))
-const updatedLabel = computed(() => (updatedAt.value ? relativeTime(updatedAt.value) : '--'))
-
-function isFresh(iso: string | null): boolean {
-  if (!iso) return false
-  const t = new Date(iso).getTime()
-  return !Number.isNaN(t) && Date.now() - t < 10 * 60 * 1000
+function clearQuery() {
+  query.value = ''
+  ledger.value?.querySelector('input')?.focus()
 }
-
-function open(slug: string) {
-  void router.push(`/n/${slug}`)
-}
-
-async function load() {
-  if (loading.value) return
-  loading.value = true
+async function load(manual = false) {
+  if (!begin()) return
+  attempted.value = true
   error.value = ''
   try {
     const data = await apiGet<PublicNumbersResponse>('/public/numbers')
     numbers.value = data.items
     updatedAt.value = data.updated_at
+    loaded.value = true
+    if (manual) defer(2)
   } catch (err) {
-    error.value = err instanceof ApiError ? `加载失败：${err.message}` : '加载失败，请稍后重试'
-  } finally {
-    loading.value = false
-  }
+    if (err instanceof ApiError && (err.status === 429 || err.code === 'RATE_LIMITED')) defer(err.retryAfter ?? 60, true)
+    else error.value = err instanceof ApiError ? err.message : '暂时无法读取目录，请刷新重试。'
+  } finally { end() }
 }
-
-onMounted(load)
+watch([seconds, inFlight], ([wait, loading]) => { if (!attempted.value && !wait && !loading) void load() })
+onMounted(() => { void load() })
 </script>
 
 <style scoped>
-.home {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-5);
+.directory-page { display: grid; gap: clamp(20px, 3vw, 36px); }
+.masthead {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: center;
+  min-height: 245px; border-radius: var(--r-lg); overflow: hidden; background: var(--desk); color: var(--desk-ink);
+  padding: clamp(20px, 3vw, 35px) clamp(20px, 4.5vw, 54px); gap: 22px; --focus-color: var(--desk-signal);
 }
-
-/* ---------- hero ---------- */
-
-.hero {
-  padding: clamp(4px, 2vw, 16px) 0 2px;
-  max-width: 680px;
+.mast-copy { min-width: 0; }
+.mast-kicker { display: flex; align-items: center; gap: 9px; color: var(--desk-signal); letter-spacing: .16em; font-size: var(--fs-11); font-weight: 600; }
+.mast-kicker > span:first-child { width: 7px; height: 7px; background: var(--desk-orange); }
+.slash { color: var(--desk-dim); }
+h1 { font-size: clamp(2.1rem, 5vw, 4.15rem); margin: 14px 0 12px; }
+.mast-copy > p:not(.mast-kicker) { color: var(--desk-dim); max-width: 31em; }
+.mast-action { margin-top: 22px; display: inline-flex; min-height: 44px; align-items: center; gap: 14px; padding: 5px 13px; color: var(--desk-signal); border: 1px solid var(--desk-line); border-radius: var(--r-sm); font-weight: 650; }
+.mast-action:hover { background: var(--desk-soft); }
+.mast-figure { width: min(100%, 328px); justify-self: end; }
+.mast-figure figcaption { display: flex; justify-content: end; gap: 8px; margin: -4px 6% 0; color: var(--desk-dim); font-size: var(--fs-10); letter-spacing: .11em; }
+.mast-figure figcaption span { color: var(--desk-orange); }
+.overview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-block: 1px solid var(--line); }
+.overview > div { display: grid; gap: 5px; align-content: start; min-width: 0; padding: 12px clamp(8px, 2vw, 23px); }
+.overview > div + div { border-left: 1px solid var(--line); }
+.overview dt { color: var(--ink-3); font-size: var(--fs-12); }
+.overview dd { font-size: clamp(1.3rem, 2.7vw, 2rem); line-height: 1.15; font-weight: 600; overflow-wrap: anywhere; }
+.overview .at { font-size: clamp(.82rem, 2.7vw, 1.55rem); margin-top: 3px; }
+.ledger-head { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 12px 20px; margin-bottom: 12px; }
+.ledger-head h2 { margin-top: 3px; }
+.result-count { color: var(--edition); font-size: var(--fs-13); margin-left: 5px; }
+.searchbar { display: flex; align-items: stretch; gap: 8px; min-width: 0; }
+.searchbar :deep(.inp) { min-width: 0; width: min(35vw, 270px); background: var(--surface); }
+.notice + .ledger, .notice + .waiting, .notice + .notice { margin-top: 12px; }
+.waiting { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding: 23px 0; color: var(--ink-3); }
+.ledger { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); }
+.columns, .number-line { display: grid; grid-template-columns: minmax(205px, 1.43fr) minmax(135px, 1fr) minmax(70px, .55fr) auto; align-items: center; gap: clamp(8px, 2vw, 22px); padding-inline: clamp(13px, 2vw, 23px); }
+.columns { min-height: 42px; color: var(--ink-3); font-size: var(--fs-12); background: var(--muted-surface); border-radius: 11px 11px 0 0; }
+.columns span:last-child { min-width: 177px; }
+.number-line { border-top: 1px solid var(--line); padding-block: 15px; }
+.identity { display: flex; gap: 11px; align-items: center; min-width: 0; }
+.country { flex: none; width: 43px; min-height: 44px; padding: 5px 2px; display: grid; align-content: center; justify-items: center; gap: 2px; background: var(--acc-soft); border-radius: var(--r-sm); color: var(--acc); font-size: var(--fs-10); }
+.identity-copy { min-width: 0; }
+.phone { display: inline-block; color: var(--ink-1); font-size: clamp(.95rem, 1.7vw, 1.22rem); font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+.phone:hover { color: var(--acc); text-decoration: underline; text-underline-offset: .2em; }
+.identity-copy p, time, .record-note { color: var(--ink-3); font-size: var(--fs-12); overflow-wrap: anywhere; }
+.expiry, .message-cell { display: grid; gap: 3px; align-content: center; min-width: 0; }
+.line-actions { display: flex; align-items: center; gap: 4px; justify-content: end; }
+.line-actions .btn { white-space: nowrap; }
+.read-link { color: var(--acc); }
+.mobile-field { display: none; }
+@media (max-width: 800px) {
+  .columns { display: none; }
+  .number-line { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 10px; }
+  .number-line:first-child { border-top: 0; }
+  .identity, .line-actions { grid-column: 1 / -1; }
+  .line-actions { justify-content: space-between; border-top: 1px solid var(--line); padding-top: 8px; }
+  .mobile-field { display: inline-block; color: var(--ink-3); font-size: var(--fs-11); }
+  .identity .phone { min-height: 31px; display: inline-flex; align-items: center; }
 }
-
-.eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  font-size: var(--fs-11);
-  font-weight: var(--fw-semibold);
-  letter-spacing: var(--ls-caps);
-  color: var(--ink-2);
-  text-transform: uppercase;
-}
-
-.hero h1 {
-  margin-top: 12px;
-  font-size: clamp(30px, 5vw, 44px);
-  font-weight: var(--fw-bold);
-  letter-spacing: -0.035em;
-  line-height: 1.04;
-  /* 渐变 #1：标题本身就是极光 */
-  background: var(--grad-text);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-.lede {
-  margin-top: 12px;
-  font-size: var(--fs-14);
-  line-height: var(--lh-loose);
-  color: var(--ink-2);
-  max-width: 520px;
-}
-
-.hero-stats {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-5);
-  margin-top: var(--sp-6);
-}
-
-.stat {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.stat strong {
-  font-size: var(--fs-21);
-  font-weight: var(--fw-bold);
-  letter-spacing: var(--ls-tight);
-  line-height: 1.2;
-  color: var(--ink-1);
-}
-
-.stat strong.small {
-  font-size: var(--fs-14);
-  letter-spacing: 0;
-  padding-top: 3px;
-  color: var(--ink-2);
-}
-
-.stat span {
-  font-size: var(--fs-10);
-  color: var(--ink-3);
-  letter-spacing: var(--ls-wide);
-  text-transform: uppercase;
-}
-
-.divider-v {
-  width: 1px;
-  height: 26px;
-  background: var(--line);
-}
-
-/* ---------- toolbar ---------- */
-
-.toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  flex-wrap: wrap;
-  padding-top: var(--sp-4);
-  border-top: 1px solid var(--line);
-}
-
-.count {
-  font-size: var(--fs-12);
-  color: var(--ink-3);
-}
-
-.count strong {
-  color: var(--ink-1);
-  font-size: var(--fs-13);
-}
-
-.toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
-.search {
-  width: 240px;
-}
-
-.retry {
-  margin-left: auto;
-}
-
-/* ---------- grid ---------- */
-
-.grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: var(--sp-3);
-}
-
-@media (min-width: 768px) {
-  .grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (min-width: 1200px) {
-  .grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-.num-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
-  padding: var(--sp-4);
-  cursor: pointer;
-  position: relative;
-  overflow: hidden;
-}
-
-.card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-}
-
-.chips {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
-.cc {
-  letter-spacing: 0.08em;
-  color: var(--acc);
-  border-color: var(--acc-line);
-  background: var(--acc-soft);
-}
-
-.fresh {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--fs-10);
-  font-weight: var(--fw-semibold);
-  letter-spacing: var(--ls-wide);
-  color: var(--ok);
-  flex: none;
-}
-
-.phone {
-  font-size: clamp(20px, 3.2vw, 25px);
-  font-weight: var(--fw-bold);
-  letter-spacing: 0.01em;
-  line-height: 1.15;
-  word-break: break-all;
-  color: var(--ink-1);
-}
-
-.metrics {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  flex-wrap: wrap;
-  font-size: var(--fs-11);
-  color: var(--ink-3);
-}
-
-.metric {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.metric strong {
-  color: var(--ink-2);
-  font-size: var(--fs-12);
-}
-
-.days {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  flex-wrap: wrap;
-  padding-top: var(--sp-1);
-  border-top: 1px dashed var(--line);
-}
-
-.days-when {
-  font-size: var(--fs-11);
-  margin-left: auto;
-}
-
-.card-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  margin-top: auto;
-  padding-top: var(--sp-1);
-}
-
-.go {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--fs-12);
-  font-weight: var(--fw-semibold);
-  color: var(--acc);
-  transition:
-    gap var(--t),
-    color var(--t);
-}
-
-.num-card:hover .go {
-  gap: 9px;
-}
-
 @media (max-width: 560px) {
-  .search {
-    width: 100%;
-  }
-
-  .toolbar-right {
-    width: 100%;
-  }
-
-  .hero-stats {
-    gap: var(--sp-4);
-  }
+  .masthead { grid-template-columns: minmax(0, 1fr); min-height: 0; gap: 6px; }
+  .mast-figure { display: none; }
+  .mast-action { margin-top: 15px; }
+  .searchbar { width: 100%; }
+  .searchbar :deep(.inp) { flex: 1 1 0; width: auto; }
 }
 </style>

@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
+from ..expiry import shanghai_now, storage_time
 from ..models import Account, AccountStatus
 from ..security import decrypt, encrypt
 from ..vendor.kitesim import ocr
@@ -23,9 +24,8 @@ def utcnow() -> datetime:
 
 
 def local_naive() -> datetime:
-    """面向用户的时间基准：上游订单/到期时间给的是「服务器本地时间裸值」，
-    与它们比较、以及写会展示给用户的到期时间，都必须用这个。"""
-    return datetime.now()
+    """兼容已有上海裸时间字段，不依赖进程或容器时区。"""
+    return storage_time(shanghai_now())
 
 
 def gen_password(length: int = 11) -> str:

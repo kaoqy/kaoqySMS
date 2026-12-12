@@ -18,8 +18,13 @@ os.environ["ADMIN_PASSWORD"] = "test12345"
 os.environ["FERNET_KEY"] = ""
 os.environ["TG_ENABLED"] = "false"
 os.environ["KEEPALIVE_ENABLED"] = "false"
+os.environ["ALLOWED_ORIGINS"] = "http://localhost:8000"
+os.environ["PUBLIC_RATE_LIMIT"] = "6"
+os.environ["KITESIM_MIN_INTERVAL_MS"] = "300"
+os.environ["KITESIM_MAX_CONCURRENCY"] = "2"
 os.environ["KAOQYSMS_DISABLE_SCHEDULER"] = "1"
 
+import httpx  # noqa: E402
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -50,11 +55,21 @@ def admin_client(client):
 
 
 @pytest.fixture(autouse=True)
-def _reset_state():
-    from backend.app.security import rate_limiter
+def _reset_state(monkeypatch):
+    from backend.app.routers import public
+    from backend.app.traffic import RateLimiter, RefreshCache
 
     settings_store.invalidate()
-    rate_limiter._hits.clear()
+    monkeypatch.setattr(public, "rate_limiter", RateLimiter())
+    monkeypatch.setattr(public, "_cache", RefreshCache(5))
     yield
     settings_store.invalidate()
-    rate_limiter._hits.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_http(monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Tests must use a mock transport, not a network connection")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", forbidden)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", forbidden)

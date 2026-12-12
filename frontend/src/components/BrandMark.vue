@@ -1,77 +1,26 @@
 <template>
-  <RouterLink :to="to" class="brand" aria-label="kaoqySMS 首页">
-    <span class="mark" aria-hidden="true">
-      <span class="halo" />
-      <span class="core" />
-    </span>
-    <span class="txt">
-      <strong>kaoqySMS</strong>
-      <span v-if="sub" class="sub">{{ sub }}</span>
+  <RouterLink :to="to" class="brand-mark" :aria-label="to === '/' ? 'kaoqySMS 公开号码首页' : 'kaoqySMS 管理概览'">
+    <svg class="mark" width="38" height="38" viewBox="0 0 38 38" aria-hidden="true">
+      <path d="M9.5 11h19v13h-9l-5.5 4v-4H9.5z" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" />
+      <path d="M13 18h2.5l1.7-3 2.8 5.8 2-2.8H25" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
+    <span class="type">
+      <strong>kaoqy<span>SMS</span></strong>
+      <small v-if="sub">{{ sub }}</small>
     </span>
   </RouterLink>
 </template>
 
 <script setup lang="ts">
-withDefaults(defineProps<{ to?: string; sub?: string }>(), { to: '/', sub: '' })
+withDefaults(defineProps<{ to?: string; sub?: string }>(), { to: '/', sub: 'SIGNAL DESK' })
 </script>
 
 <style scoped>
-.brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  border-radius: var(--r-sm);
-}
-
-/* 品牌标记 = 极光本身：一枚发光的小行星，外圈轨道环 */
-.mark {
-  position: relative;
-  width: 30px;
-  height: 30px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--acc-soft);
-  border: 1px solid var(--acc-line);
-}
-
-.halo {
-  position: absolute;
-  inset: -1px;
-  border-radius: 50%;
-  border: 1px solid var(--acc-line);
-  opacity: 0.5;
-  transform: rotate(-24deg) scaleY(0.62);
-}
-
-.core {
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  background: var(--grad);
-  box-shadow: 0 0 12px -1px var(--acc-1);
-}
-
-.txt {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.1;
-  min-width: 0;
-}
-
-strong {
-  font-size: var(--fs-14);
-  font-weight: var(--fw-bold);
-  letter-spacing: var(--ls-tight);
-  color: var(--ink-1);
-}
-
-.sub {
-  font-size: var(--fs-10);
-  color: var(--ink-3);
-  letter-spacing: var(--ls-wide);
-  text-transform: uppercase;
-}
+.brand-mark { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; min-width: 0; flex: none; }
+.mark { border-radius: 8px; background: var(--logo-bg, var(--desk)); color: var(--logo-mark, var(--desk-signal)); }
+.type { display: grid; gap: 3px; line-height: 1; color: var(--logo-ink, var(--ink-1)); }
+strong { font-size: 1.13rem; letter-spacing: -.035em; font-weight: 770; }
+strong span { font-weight: 650; }
+small { font: 650 .58rem/1 var(--font-mono); letter-spacing: .15em; color: var(--logo-dim, var(--ink-3)); }
+@media (max-width: 350px) { .brand-mark { gap: 7px; } .mark { width: 34px; height: 34px; } }
 </style>

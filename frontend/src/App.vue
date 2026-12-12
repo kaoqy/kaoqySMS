@@ -21,8 +21,7 @@ import { naivePalette, useTheme } from './theme'
 
 const { mode, accent } = useTheme()
 
-const FONT =
-  'ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "PingFang SC", "Microsoft YaHei", sans-serif'
+const FONT = 'system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
 
 const naiveTheme = computed(() => (mode.value === 'dark' ? darkTheme : null))
 
@@ -35,22 +34,22 @@ const overrides = computed<GlobalThemeOverrides>(() => {
       primaryColorHover: p.primaryHover,
       primaryColorPressed: p.primaryPressed,
       primaryColorSuppl: p.primarySuppl,
-      borderRadius: '12px',
-      borderRadiusSmall: '9px',
+      borderRadius: '8px',
+      borderRadiusSmall: '6px',
       fontFamily: FONT,
-      textColorBase: dark ? '#e8eef7' : '#0a1220',
-      textColor2: dark ? '#9dafc4' : '#3d4b60',
-      textColor3: dark ? '#74849a' : '#56637a',
-      bodyColor: 'transparent',
-      cardColor: dark ? '#0b0e17' : '#ffffff',
-      modalColor: dark ? '#0b0e17' : '#ffffff',
-      popoverColor: dark ? '#10141f' : '#ffffff',
-      dividerColor: dark ? 'rgba(150,180,220,0.12)' : 'rgba(16,32,56,0.12)',
-      borderColor: dark ? 'rgba(150,180,220,0.16)' : 'rgba(16,32,56,0.16)',
-      errorColor: dark ? '#ff7591' : '#b3173f',
-      successColor: dark ? '#34d9a4' : '#0b7a58',
-      warningColor: dark ? '#f5b544' : '#9a5b00',
-      infoColor: dark ? '#56c8f5' : '#0b5f8a',
+      textColorBase: dark ? '#f3f2e9' : '#202923',
+      textColor2: dark ? '#d5dfd3' : '#414f45',
+      textColor3: dark ? '#b3c2b5' : '#5b675d',
+      bodyColor: dark ? '#1a221e' : '#f6f4ee',
+      cardColor: dark ? '#232f28' : '#fffefa',
+      modalColor: dark ? '#232f28' : '#fffefa',
+      popoverColor: dark ? '#2a382e' : '#fffefa',
+      dividerColor: dark ? '#3d4b41' : '#dedfd5',
+      borderColor: dark ? '#66786a' : '#afb7aa',
+      errorColor: dark ? '#ffaaa0' : '#a22f32',
+      successColor: dark ? '#a3d9ac' : '#235b41',
+      warningColor: dark ? '#ffc890' : '#884408',
+      infoColor: dark ? '#a4d1e4' : '#2a5773',
     },
   }
 })

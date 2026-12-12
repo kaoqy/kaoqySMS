@@ -34,9 +34,9 @@ function onChange(e: Event) {
 
 .sel select {
   width: 100%;
-  height: 38px;
+  min-height: 44px;
   padding: 0 34px 0 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   border-radius: var(--r-sm);
   background: var(--glass-bg-2);
   color: var(--ink-1);

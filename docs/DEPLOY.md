@@ -4,7 +4,7 @@
 
 ```bash
 docker run -d --name kaoqysms -p 8000:8000 -v $(pwd)/data:/data \
-  ghcr.io/kaoqy/kaoqysms:0.1.0
+  ghcr.io/kaoqy/kaoqysms:0.1.3
 ```
 
 打开 `http://<host>:8000` → 自动跳 `/setup`：
@@ -23,8 +23,7 @@ docker run -d --name kaoqysms -p 8000:8000 -v $(pwd)/data:/data \
 
 ```bash
 git clone https://github.com/kaoqy/kaoqySMS.git && cd kaoqySMS
-cp .env.example .env
-# 编辑 .env：SESSION_SECRET / FERNET_KEY / ADMIN_PASSWORD / MAIL_ADMIN_PASSWORD
+# 已发布镜像可用时：
 docker compose up -d
 docker compose logs -f --tail=100
 ```
@@ -39,7 +38,9 @@ sms.example.com {
 }
 ```
 
-启用 HTTPS 后，把 `.env` 里的 `COOKIE_SECURE=true` 打开（否则浏览器会因为 Secure 策略不发送 cookie）。
+v0.1.3 默认**不信任转发头**。直连无需配置；在反向代理后部署时，把 `FORWARDED_ALLOW_IPS` 设置为 Uvicorn 实际看到的可信代理对端 IP（多个地址用逗号分隔，也接受 CIDR）。仓库中的 Compose 会传入这个变量；自行维护的 Compose 需要在服务的 `environment` 里加上，`docker run` 可用 `-e`。不要设为 `*`，也不要信任普通客户端可直连的网段；尽量只让反代访问应用端口。
+
+HTTPS 反代可另外把 `COOKIE_SECURE=true` 作为容器环境变量传入，使会话 Cookie 仅经 HTTPS 发送。
 
 Nginx 关键片段：
 
@@ -73,7 +74,7 @@ docker compose pull && docker compose up -d
 
 ## 5. 多实例
 
-v0.1.0 **不支持**多实例：限流、调度器、注册串行锁都在进程内。
+v0.1.3 仍以**单进程、单实例**部署为前提：限流、缓存、调度器、注册串行锁都在进程内。
 需要横向扩展时要换 Redis（限流 + 分布式锁）并把调度器独立成单实例 worker。
 
 ## 6. 健康检查

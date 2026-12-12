@@ -70,11 +70,32 @@ def get(key: str, default: Any = None) -> Any:
     return _load().get(key, DEFAULTS.get(key, default))
 
 
-def get_int(key: str, default: int = 0) -> int:
+def _as_int(value: Any, default: int) -> int:
     try:
-        return int(get(key, default))
-    except (TypeError, ValueError):
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
         return default
+
+
+def get_int(key: str, default: int = 0) -> int:
+    return _as_int(get(key, default), default)
+
+
+def kitesim_throttle_limits() -> tuple[int, int]:
+    data = _load()  # 同一次配置快照，不必重建进程内节流器。
+
+    def configured(key: str, fallback: int, minimum: int, ui_max: int) -> int:
+        raw = data[key]
+        if isinstance(raw, (int, str)) and not isinstance(raw, bool):
+            value = _as_int(raw, fallback)
+            if minimum <= value <= max(fallback, ui_max):
+                return value
+        return fallback
+
+    # 默认仍是 env（300 ms、2）；UI 可显式调整，但错误输入不降级限制。
+    interval = configured("kitesim_min_interval_ms", max(0, env.kitesim_min_interval_ms), 0, 5000)
+    concurrency = configured("kitesim_max_concurrency", max(1, env.kitesim_max_concurrency), 1, 8)
+    return interval, concurrency
 
 
 def get_bool(key: str, default: bool = False) -> bool:

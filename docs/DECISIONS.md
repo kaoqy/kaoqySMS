@@ -34,10 +34,9 @@ v0.1.0 不引入 async ORM 与 Celery：单实例自托管场景，APScheduler +
 支付确认后才 `active`。好处是后台能直接看到「待支付」的号码与对应订单，
 过期时把号码置 `released` 释放，符合上游 20 分钟窗口的语义。
 
-## ADR-006 前台短信走服务端 5s 缓存 + 按 IP 限流
+## ADR-006 前台短信走服务端 5 秒缓存 + 按 IP 限流
 
-前端不再直连上游。服务端每次冷缓存时同步拉一次上游，5s 内复用，`public_rate_limit` 默认 6 次/分钟/IP。
-避免公开页被刷爆，也避免我们的上游账号被限流。
+前端不直连上游。公开接口使用线程安全的进程内滑动窗口；`public_rate_limit` 默认 6 次/分钟/IP，缓存命中同样计入配额。相同号码在窗口内共享一次刷新结果，按客户端的 `limit` 截取。响应提供 `next_refresh_after`，实际拒绝返回 HTTP 429 与 `Retry-After`。上游 429 后进程共享冷却，优先读本地短信，不自动重放支付等请求。
 
 ## ADR-007 设置以 DB 为准、env 为默认
 
@@ -45,14 +44,9 @@ v0.1.0 不引入 async ORM 与 Celery：单实例自托管场景，APScheduler +
 写入时若含 `*` 则视为「未修改」。好处：管理员改配置不用重启容器。
 
 
-## ADR-008 时间语义：内部 UTC，面向用户/上游用「本地裸值」
+## ADR-008 时间语义：到期时间按上海时间兼容存量，API 带偏移
 
-上游返回的 `expireTime / orderExpireTime / paymentTime` 都是**服务器本地时间的裸字符串**
-（无时区），前端直接 `new Date(str)` 会按浏览器本地时区解析。所以：
-
-* **存储**：我们自己生成的时间（`created_at` 等）用 UTC naive（`account_ops.utcnow()`）。
-* **与上游时间比较、写会展示给用户的到期时间**：必须用 `account_ops.local_naive()`（服务器本地）。
-  否则差 8 小时，会出现「刚下单就提示已过期」或「剩余天数算错」。
-* v0.1.2 起：`check_paid` 的过期判断、`numbers.days_left`、`expire_stale`、续费订单的 20 分钟窗口
-  全部改用 `local_naive()`；`paid_at/created_at` 等纯展示字段仍保留 UTC（差 8h 仅影响展示文案，
-  已在 v0.2.0 计划里统一成带时区 ISO）。
+- 无偏移的上游服务时间与既有有效期数据库裸值按 Asia/Shanghai 解释，带偏移的上游值先转换。对外 `expire_at` 统一返回带时区偏移的 ISO 8601；不依赖部署机或浏览器所在时区。
+- 区分号码服务期和订单付款截止。服务期优先取 `serviceExpireTime`，兼容已支付订单中的 `expireTime`；不把 `orderExpireTime` 写入号码有效期。
+- `remaining_seconds` / `days_left` 是向下取整的 API 快照；到期判断基于精确时刻，前端以绝对截止时间持续更新显示。未知有效期保留为 `null`。
+- 其余内部事件时间（例如 `created_at`）仍沿用 UTC 存储，不进行全库时间迁移。

@@ -1,123 +1,61 @@
 <template>
-  <div class="pub">
-    <header class="head">
-      <div class="inner head-inner">
-        <BrandMark sub="公开接码" />
-        <nav class="nav" aria-label="主导航">
-          <RouterLink to="/" class="nav-link" active-class="on">号码墙</RouterLink>
+  <div class="public-shell">
+    <a class="skip" href="#public-content" @click.prevent="content?.focus()">跳到内容</a>
+    <header class="public-top">
+      <div class="public-width top-inner">
+        <BrandMark />
+        <nav aria-label="前台导航">
+          <RouterLink to="/" class="top-link" exact-active-class="current">号码目录</RouterLink>
           <ThemeSwitch variant="toggle" />
-          <RouterLink to="/admin/login" class="btn btn-outline btn-sm enter">管理入口</RouterLink>
+          <RouterLink to="/admin" class="btn btn-outline btn-sm admin-link">
+            <Icon name="lock" :size="14" /><span>管理后台</span>
+          </RouterLink>
         </nav>
       </div>
     </header>
 
-    <main class="inner main">
-      <RouterView />
+    <main id="public-content" ref="content" tabindex="-1" class="public-width public-content">
+      <RouterView v-slot="{ Component }"><component :is="Component" :key="route.path" /></RouterView>
     </main>
 
-    <footer class="foot">
-      <div class="inner foot-inner">
-        <span>仅展示管理员公开的号码与短信</span>
-        <span class="sep" aria-hidden="true">·</span>
-        <span class="faint">短信内容来自上游，刷新即可获取最新</span>
+    <footer class="public-footer">
+      <div class="public-width foot-inner">
+        <span class="foot-mark mono">KAOQYSMS / SIGNAL DESK</span>
+        <span>仅展示管理员主动公开的号码与短信。</span>
       </div>
     </footer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { RouterView } from 'vue-router'
+import { ref } from 'vue'
+import { RouterLink, RouterView, useRoute } from 'vue-router'
 import BrandMark from '@/components/BrandMark.vue'
+import Icon from '@/components/Icon.vue'
 import ThemeSwitch from '@/components/ThemeSwitch.vue'
+
+const content = ref<HTMLElement | null>(null)
+const route = useRoute()
 </script>
 
 <style scoped>
-.pub {
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-}
-
-.inner {
-  width: 100%;
-  max-width: var(--maxw);
-  margin: 0 auto;
-  padding: 0 clamp(16px, 4vw, 32px);
-}
-
-.head {
-  position: sticky;
-  top: 0;
-  z-index: var(--z-header);
-  border-bottom: 1px solid var(--line);
-  background: var(--veil);
-  backdrop-filter: blur(var(--blur-lg)) saturate(150%);
-  -webkit-backdrop-filter: blur(var(--blur-lg)) saturate(150%);
-}
-
-.head-inner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-4);
-  height: var(--header-h);
-}
-
-.nav {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
-.nav-link {
-  padding: 6px 10px;
-  border-radius: var(--r-sm);
-  font-size: var(--fs-13);
-  color: var(--ink-2);
-  transition:
-    color var(--t),
-    background var(--t);
-}
-
-.nav-link:hover {
-  color: var(--ink-1);
-  background: var(--glass-bg-2);
-}
-
-.nav-link.on {
-  color: var(--ink-1);
-  background: var(--acc-soft);
-}
-
-.main {
-  flex: 1;
-  padding-top: clamp(20px, 3vw, 32px);
-  padding-bottom: var(--sp-8);
-}
-
-.foot {
-  border-top: 1px solid var(--line);
-}
-
-.foot-inner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-2);
-  padding-top: 18px;
-  padding-bottom: 22px;
-  font-size: var(--fs-11);
-  color: var(--ink-2);
-}
-
-.sep {
-  color: var(--ink-3);
-}
-
-@media (max-width: 560px) {
-  .enter {
-    display: none;
-  }
+.public-shell { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+.public-width { width: min(100%, var(--maxw)); margin-inline: auto; padding-inline: clamp(15px, 4vw, 42px); }
+.public-top { border-bottom: 1px solid var(--line); background: var(--surface); }
+.top-inner { display: flex; gap: 12px; justify-content: space-between; align-items: center; min-height: var(--header-h); }
+nav { display: flex; align-items: center; gap: 10px; }
+.top-link { align-content: center; min-height: 44px; padding: 0 12px; border-bottom: 2px solid transparent; color: var(--ink-2); font-size: var(--fs-13); }
+.top-link:hover, .top-link.current { color: var(--acc); }
+.top-link.current { border-bottom-color: var(--acc); font-weight: 650; }
+.public-content { flex: 1; padding-block: clamp(22px, 4.1vw, 52px) clamp(42px, 6vw, 75px); }
+.public-footer { border-top: 1px solid var(--line); }
+.foot-inner { min-height: 66px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 5px 12px; padding-block: 14px; color: var(--ink-3); font-size: var(--fs-12); }
+.foot-mark { letter-spacing: .09em; }
+@media (max-width: 570px) {
+  .top-inner { min-height: 62px; }
+  .top-link { display: none; }
+  nav { gap: 6px; }
+  .admin-link { gap: 5px; }
+  .foot-inner { flex-direction: column; align-items: flex-start; }
 }
 </style>

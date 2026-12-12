@@ -1,21 +1,25 @@
-function toDate(iso: string | null): Date | null {
+import { expiryTimestamp, secondsBeforeExpiry } from './expiry'
+
+type Source = 'local' | 'upstream'
+
+function toDate(iso: string | null, source: Source = 'local'): Date | null {
   if (!iso) return null
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? null : d
+  const parsed = source === 'upstream' ? expiryTimestamp(iso) : Date.parse(iso.replace(' ', 'T'))
+  return parsed === null || !Number.isFinite(parsed) ? null : new Date(parsed)
 }
 
 const pad = (n: number): string => String(n).padStart(2, '0')
 
 /** 07-14 18:22 */
-export function shortTime(iso: string | null): string {
-  const d = toDate(iso)
+export function shortTime(iso: string | null, source?: Source): string {
+  const d = toDate(iso, source)
   if (!d) return '--'
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 /** 2026/07/14 18:22:31 */
-export function fullTime(iso: string | null): string {
-  const d = toDate(iso)
+export function fullTime(iso: string | null, source?: Source): string {
+  const d = toDate(iso, source)
   if (!d) return '--'
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(
     d.getMinutes(),
@@ -70,9 +74,7 @@ export function dayLabel(iso: string | null): string {
 
 /** 距离目标时间还剩多少秒（已过期返回 0） */
 export function remainingSeconds(iso: string | null): number {
-  const d = toDate(iso)
-  if (!d) return 0
-  return Math.max(0, Math.floor((d.getTime() - Date.now()) / 1000))
+  return secondsBeforeExpiry(iso, Date.now()) ?? 0
 }
 
 /** 02:31 */

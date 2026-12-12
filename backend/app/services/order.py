@@ -4,11 +4,20 @@ from __future__ import annotations
 import json
 import logging
 import time
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from sqlalchemy.orm import Session
 
 from ..config import settings
+from ..expiry import (
+    expiry_fields,
+    expiry_iso,
+    is_expired,
+    parse_upstream_time,
+    service_expiry,
+    shanghai_now,
+    storage_time,
+)
 from ..models import Account, Number, NumberStatus, Order, OrderStatus
 from . import account_ops, notify, settings_store
 from . import sms as sms_service
@@ -29,15 +38,6 @@ class OrderError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
-
-
-def _parse_dt(value: str | None) -> datetime | None:
-    if not value:
-        return None
-    try:
-        return datetime.fromisoformat(str(value).replace("Z", ""))
-    except Exception:
-        return None
 
 
 def _kite(db: Session, account: Account) -> KitesimService:
@@ -76,15 +76,13 @@ def create_order(db: Session, account: Account, phone_number: str, country: str 
         raise OrderError(str(exc.code), UPSTREAM_HINTS.get(str(exc.code), exc.message)) from exc
 
     order_no = upstream["orderNo"]
-    detail = kite.order_detail(order_no)
-    detail["id"] if detail else None
+    detail = kite.order_detail(order_no) or {}
 
     number = Number(
         account_id=account.id, country_code=country, phone_number=phone_number,
         phone_display=f"+{phone_number[0]} {phone_number[1:]}",
         order_no=order_no, order_id=detail.get("id"), package_id=str(pkg["id"]),
         status=NumberStatus.unpaid.value,
-        expire_at=_parse_dt(detail.get("orderExpireTime")),
     )
     db.add(number)
     db.flush()
@@ -120,8 +118,9 @@ def create_order(db: Session, account: Account, phone_number: str, country: str 
         channel_amount=float(pay_info.get("total_fee") or 0) or None,
         channel_currency=pay_info.get("currency") or None,
         status=OrderStatus.pending.value,
-        expire_at=_parse_dt(detail.get("orderExpireTime")) or
-        (account_ops.utcnow() + timedelta(minutes=20)),
+        expire_at=(parse_upstream_time(detail.get("orderExpireTime"))
+                   or parse_upstream_time(upstream.get("orderExpireTime"))
+                   or (account_ops.local_naive() + timedelta(minutes=20))),
     )
     db.add(order)
     db.commit()
@@ -138,7 +137,7 @@ def create_order(db: Session, account: Account, phone_number: str, country: str 
         "channel_amount": order.channel_amount,
         "channel_currency": order.channel_currency,
         "pay_url": url,
-        "expire_at": order.expire_at.isoformat() if order.expire_at else None,
+        "expire_at": expiry_iso(order.expire_at),
         "status": order.status,
     }
 
@@ -196,7 +195,8 @@ def create_renewal(db: Session, number: Number, package_id: str | None = None,
         channel_amount=float(pay_info.get("total_fee") or 0) or None,
         channel_currency=pay_info.get("currency") or None,
         status=OrderStatus.pending.value,
-        expire_at=account_ops.local_naive() + timedelta(minutes=20),
+        expire_at=(parse_upstream_time(upstream.get("orderExpireTime"))
+                   or (account_ops.local_naive() + timedelta(minutes=20))),
     )
     db.add(order)
     db.commit()
@@ -208,25 +208,47 @@ def create_renewal(db: Session, number: Number, package_id: str | None = None,
         "paid_amount": amount, "currency": order.currency,
         "channel_amount": order.channel_amount, "channel_currency": order.channel_currency,
         "pay_url": url,
-        "expire_at": order.expire_at.isoformat() if order.expire_at else None,
+        "expire_at": expiry_iso(order.expire_at),
         "status": order.status,
     }
 
 
 def _activate_number(db: Session, order: Order, detail: dict) -> Number:
-    number = db.get(Number, order.number_id) if order.number_id else None
+    # check_paid 在查询渠道之前读过此号码；按最新行判断，避免把等待期间的
+    # 续期更新当作更老的 ORM 状态覆盖掉。
+    number = db.get(Number, order.number_id, populate_existing=True) if order.number_id else None
     if number is None:
-        number = (db.query(Number).filter(Number.order_no == order.order_no).first()
-                  or Number(account_id=order.account_id, country_code="CA",
-                            phone_number=order.phone_number,
-                            phone_display=f"+{order.phone_number[0]} {order.phone_number[1:]}",
-                            order_no=order.order_no))
+        number = (db.query(Number).populate_existing()
+                  .filter(Number.order_no == order.order_no).first())
+    if number is None:
+        number = Number(account_id=order.account_id, country_code="CA",
+                        phone_number=order.phone_number,
+                        phone_display=f"+{order.phone_number[0]} {order.phone_number[1:]}",
+                        order_no=order.order_no)
         db.add(number)
-    number.order_id = detail.get("id") or number.order_id
-    number.package_id = number.package_id or order.package_id
-    number.status = NumberStatus.active.value
-    number.expire_at = _parse_dt(detail.get("expireTime")) or number.expire_at
-    number.last_error = None
+    current = storage_time(number.expire_at) if number.expire_at is not None else None
+    can_update = number.status not in (NumberStatus.released.value, NumberStatus.refunded.value)
+    if can_update:
+        candidate = service_expiry(detail)
+        same_order = number.order_no in (None, order.order_no)
+        initial = number.status in (None, NumberStatus.selected.value, NumberStatus.unpaid.value)
+        extends = candidate is not None and (current is None or candidate > current)
+        if initial and same_order:
+            # v0.1.2 曾在未付号码上写入支付窗口；它不是号码的服务期。
+            number.expire_at = candidate
+        elif extends:
+            number.expire_at = candidate
+        if same_order:
+            # 保持号码绑定的订单号和短信查询用的主键同源；不把未经证实的
+            # 续费订单 id 拼到原购买订单号上。
+            number.order_no = order.order_no
+            number.order_id = detail.get("id") or number.order_id or order.order_id
+            number.package_id = number.package_id or order.package_id
+        if same_order or extends:
+            number.status = (NumberStatus.expired.value
+                             if is_expired(number.expire_at, shanghai_now())
+                             else NumberStatus.active.value)
+            number.last_error = None
     if not number.public_slug:
         from ..models import nanoid
 
@@ -245,9 +267,8 @@ def check_paid(db: Session, order_no: str) -> dict:
     if order.status == OrderStatus.paid.value:
         return _paid_payload(order, number)
 
-    now = account_ops.local_naive()
-    if order.status in (OrderStatus.created.value, OrderStatus.pending.value) \
-            and order.expire_at and now > order.expire_at:
+    if (order.status in (OrderStatus.created.value, OrderStatus.pending.value)
+            and is_expired(order.expire_at, shanghai_now())):
         order.status = OrderStatus.expired.value
         _try_cancel_upstream(db, order)
         db.commit()
@@ -266,6 +287,9 @@ def check_paid(db: Session, order_no: str) -> dict:
         kite = _kite(db, account)
         result = kite.payment_query(order.out_trans_no, "allinpay")
     except ApiError as exc:
+        if str(exc.code) == "429":
+            # 请求未取得渠道结果，不能把暂时限流当作支付失败。
+            return {"status": "pending", "order_no": order.order_no, "message": "上游暂时限流"}
         order.status = OrderStatus.failed.value
         order.error_msg = str(exc)
         db.commit()
@@ -301,10 +325,13 @@ def check_paid(db: Session, order_no: str) -> dict:
     for attempt in range(3):
         try:
             detail = kite.order_detail(order.order_no) or {}
-        except ApiError:
-            detail = {}
-        if int(detail.get("orderStatus") or 0) == 2:
-            break
+        except ApiError as exc:
+            if str(exc.code) == "429":
+                break
+        else:
+            if str(detail.get("orderStatus")) == "2":
+                break
+        detail = {}  # 未确认的详情不能提供号码的有效期。
         if attempt < 2:
             time.sleep(1.5 if attempt == 0 else 3.0)
 
@@ -327,6 +354,7 @@ def check_paid(db: Session, order_no: str) -> dict:
 
 
 def _paid_payload(order: Order, number: Number | None, detail: dict | None = None) -> dict:
+    now = shanghai_now()
     return {
         "status": "paid",
         "order_no": order.order_no,
@@ -341,8 +369,8 @@ def _paid_payload(order: Order, number: Number | None, detail: dict | None = Non
             "id": number.id if number else None,
             "phone_number": number.phone_number if number else order.phone_number,
             "phone_display": number.phone_display if number else None,
-            "status": number.status if number else None,
-            "expire_at": number.expire_at.isoformat() if number and number.expire_at else None,
+            "status": number.effective_status(now) if number else None,
+            **(number.validity(now) if number else expiry_fields(None, now)),
             "is_public": number.is_public if number else None,
             "public_slug": number.public_slug if number else None,
         },

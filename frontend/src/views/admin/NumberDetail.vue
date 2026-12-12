@@ -1,124 +1,111 @@
 <template>
-  <div class="detail">
-    <div class="topbar">
-      <RouterLink to="/admin/numbers" class="btn btn-ghost btn-sm">
-        <Icon name="arrowLeft" :size="14" />
-        返回号码列表
-      </RouterLink>
-      <div class="topbar-actions">
-        <AppButton
-          size="sm"
-          variant="outline"
-          :loading="polling"
-          :disabled="loading"
-          @click="poll"
-        >
-          <template #icon><Icon name="zap" :size="14" /></template>
-          立即抓取
-        </AppButton>
-        <RefreshButton :cooldown-seconds="2" :loading="loading" @refresh="load" />
-      </div>
-    </div>
+  <div class="number-detail">
+    <RouterLink to="/admin/numbers" class="btn btn-ghost btn-sm return-link">
+      <Icon name="arrowLeft" :size="15" /> 返回号码清单
+    </RouterLink>
 
-    <header class="card head">
-      <div class="head-main">
-        <div class="chips">
-          <span class="chip mono cc">{{ detail?.country_code ?? '--' }}</span>
-          <StatusTag v-if="detail" :status="detail.status" />
-          <span v-if="detail?.label" class="chip">{{ detail.label }}</span>
-          <span v-if="detail?.order_no" class="chip mono">订单 {{ detail.order_no }}</span>
+    <section class="number-sheet" :aria-labelledby="detail ? 'detail-number-title' : undefined" :aria-label="detail ? undefined : '号码资料'" :aria-busy="loading">
+      <DeskState v-if="infoError" kind="error" title="无法读取号码资料" :hint="infoError">
+        <template #action><AppButton variant="outline" size="sm" :loading="loading" @click="load()">重试</AppButton></template>
+      </DeskState>
+      <template v-if="detail">
+        <header class="detail-head">
+          <div class="detail-identity">
+            <p class="eyebrow">NUMBER RECORD <span class="mono">/ {{ detail.country_code }}</span></p>
+            <h2 id="detail-number-title" class="number-title mono">{{ detail.phone_display }}</h2>
+            <div class="status-line">
+              <StatusTag :status="detail.status" />
+              <span v-if="detail.label" class="faint">{{ detail.label }}</span>
+            </div>
+          </div>
+          <div class="detail-actions">
+            <CopyButton :text="detail.phone_display" label="复制号码" variant="outline" />
+            <AppButton size="sm" variant="primary" :disabled="!detail.renewable" :title="detail.renewable ? '延长有效期' : '此号码暂不可续费'" @click="showRenew = true">
+              <template #icon><Icon name="sync" :size="15" /></template>
+              续费号码
+            </AppButton>
+          </div>
+        </header>
+        <dl class="detail-metadata">
+          <div>
+            <dt>有效期</dt>
+            <dd><DaysLeft :days-left="detail.days_left" :expire-at="detail.expire_at" :remaining-seconds="detail.remaining_seconds" :expired="detail.expired" :expiring-soon="detail.expiring_soon" /></dd>
+            <dd v-if="detail.expire_at" class="faint mono secondary" :title="fullTime(detail.expire_at, 'upstream')">{{ shortTime(detail.expire_at, 'upstream') }} 到期</dd>
+          </div>
+          <div>
+            <dt>归属账号</dt><dd class="mono">#{{ detail.account_id }}</dd>
+          </div>
+          <div>
+            <dt>最近抓取</dt>
+            <dd v-if="detail.last_polled_at" class="mono" :title="fullTime(detail.last_polled_at)">{{ shortTime(detail.last_polled_at) }}</dd>
+            <dd v-else>暂无记录</dd>
+          </div>
+          <div>
+            <dt>关联订单</dt>
+            <dd v-if="detail.order_no" class="mono">{{ detail.order_no }}</dd>
+            <dd v-else>—</dd>
+            <dd v-if="full?.order" class="order-status">
+              <StatusTag :status="full.order.status" />
+              <span v-if="full.order.channel_amount !== null" class="mono">{{ formatAmount(full.order.channel_amount, full.order.channel_currency) }}</span>
+              <span v-if="full.order.paid_at" class="faint secondary">支付于 {{ shortTime(full.order.paid_at) }}</span>
+            </dd>
+          </div>
+        </dl>
+        <div class="detail-access">
+          <div>
+            <strong>前台访问</strong>
+            <p v-if="detail.is_public && detail.status === 'active' && detail.public_slug" class="public-url">
+              <a :href="`/n/${detail.public_slug}`" target="_blank" rel="noopener noreferrer" class="mono">/n/{{ detail.public_slug }} <Icon name="external" :size="14" /></a>
+            </p>
+            <p v-else class="faint">{{ detail.status !== 'active' ? '只有生效号码才会在前台展示。' : '此号码目前没有公开链接。' }}</p>
+          </div>
+          <NumberVisibility :model-value="detail.is_public" :phone="detail.phone_display" :available="detail.status === 'active'" :disabled="loading || polling || toggling" @update:model-value="togglePublic" />
         </div>
-        <h1 class="mono">{{ detail?.phone_display ?? '加载中…' }}</h1>
-        <div class="head-sub">
-          <span class="meta">
-            <Icon name="calendar" :size="12" />
-            到期 {{ shortTime(detail?.expire_at ?? null) }}
-          </span>
-          <DaysLeft
-            v-if="detail"
-            :days-left="detail.days_left"
-            :expire-at="detail.expire_at"
-            :expiring-soon="detail.expiring_soon"
-          />
-          <span class="sep" aria-hidden="true">·</span>
-          <span>账号 #{{ detail?.account_id ?? '--' }}</span>
-          <span class="sep" aria-hidden="true">·</span>
-          <span>最近抓取 {{ shortTime(detail?.last_polled_at ?? null) }}</span>
+      </template>
+      <DeskState v-else-if="loading && !infoError" kind="loading" icon="clock" title="正在读取号码资料…" />
+    </section>
+
+    <section v-if="detail || smsError" class="inbox" aria-labelledby="detail-inbox-title">
+      <header class="inbox-head">
+        <div>
+          <p class="eyebrow">MESSAGE INBOX</p>
+          <h2 id="detail-inbox-title" class="section-title">短信收件箱</h2>
+          <p v-if="!smsError" class="faint">已加载 <strong class="mono">{{ items.length }}</strong> 条短信</p>
         </div>
+        <div class="inbox-actions">
+          <AppButton size="sm" variant="outline" :loading="polling" :disabled="loading || toggling || !detail" @click="poll">
+            <template #icon><Icon name="zap" :size="15" /></template>
+            立即抓取
+          </AppButton>
+          <RefreshButton :cooldown-seconds="2" :loading="loading || polling || toggling" @refresh="load()" />
+        </div>
+      </header>
+      <div class="inbox-preferences">
+        <div class="auto-refresh">
+          <AppSwitch v-model="auto" size="sm" ariaLabel="自动刷新短信" :disabled="!detail" />
+          <span>{{ auto ? '每 5 秒读取已保存的短信' : '自动刷新' }}</span>
+        </div>
+        <time v-if="fetchedAt" :datetime="fetchedAt" class="faint mono" :title="fullTime(fetchedAt)">上次读取 {{ shortTime(fetchedAt) }}</time>
       </div>
-
-      <div class="head-actions">
-        <AppButton
-          size="sm"
-          variant="primary"
-          :disabled="!detail?.renewable"
-          :title="detail?.renewable ? '续费并延长有效期' : '只有生效中的号码可以续费'"
-          aria-label="续费此号码"
-          @click="showRenew = true"
-        >
-          <template #icon><Icon name="sync" :size="14" /></template>
-          续费
-        </AppButton>
-        <CopyButton v-if="detail" :text="detail.phone_display" label="复制号码" variant="outline" />
-        <label class="pub">
-          <AppSwitch
-            :model-value="detail?.is_public ?? false"
-            size="sm"
-            ariaLabel="公开到前台"
-            :disabled="!detail"
-            @update:model-value="togglePublic"
-          />
-          <span :class="{ on: detail?.is_public }">{{ detail?.is_public ? '公开中' : '未公开' }}</span>
-        </label>
+      <div v-if="detail?.last_error" class="notice bad poll-error" role="alert">
+        <Icon name="alert" :size="16" /> <span>最近抓取错误：{{ detail.last_error }}</span>
       </div>
-    </header>
-
-    <div v-if="full?.order" class="card order-strip">
-      <span class="caps">关联订单</span>
-      <span class="mono">{{ full.order.order_no }}</span>
-      <StatusTag :status="full.order.status" />
-      <span class="faint mono">
-        {{ full.order.channel_amount ?? '—' }} {{ full.order.channel_currency ?? '' }}
-      </span>
-      <span class="faint">支付于 {{ shortTime(full.order.paid_at) }}</span>
-    </div>
-
-    <div v-if="detail?.is_public" class="notice info">
-      <Icon name="globe" :size="15" />
-      <span>
-        前台链接
-        <a :href="`/n/${detail.public_slug}`" target="_blank" rel="noopener" class="mono link">
-          /n/{{ detail.public_slug }}
-        </a>
-      </span>
-    </div>
-
-    <div v-if="detail?.last_error" class="notice bad" role="alert">
-      <Icon name="alert" :size="15" />
-      <span>{{ detail.last_error }}</span>
-    </div>
-
-    <div class="list-head">
-      <h2><span class="mono">{{ items.length }}</span> 条短信</h2>
-      <label class="auto">
-        <AppSwitch v-model="auto" size="sm" ariaLabel="自动刷新短信" />
-        <span>{{ auto ? '每 5 秒自动刷新' : '自动刷新' }}</span>
-      </label>
-    </div>
-
-    <SmsList
-      :items="items"
-      :loading="loading && items.length === 0"
-      empty-title="这个号码还没有收到短信"
-      empty-hint="有些服务需要你先发起注册才会发短信。点「立即抓取」或稍等自动轮询。"
-    />
+      <DeskState v-if="smsError" class="sms-error" kind="error" title="无法读取短信" :hint="smsError" />
+      <SmsList
+        v-if="!smsError || items.length"
+        :items="items"
+        :loading="loading && !items.length"
+        empty-title="此号码还没有收到短信"
+        empty-hint="可以点「立即抓取」检查新消息，或等待下一轮后台轮询。"
+      />
+    </section>
 
     <RenewDialog
       v-model="showRenew"
       :number-id="detail?.id ?? null"
       :phone-display="detail?.phone_display ?? ''"
       :country-code="detail?.country_code ?? ''"
-      @paid="load"
+      @paid="refreshAfterRenew"
     />
   </div>
 </template>
@@ -131,6 +118,8 @@ import AppButton from '@/components/AppButton.vue'
 import AppSwitch from '@/components/AppSwitch.vue'
 import CopyButton from '@/components/CopyButton.vue'
 import DaysLeft from '@/components/DaysLeft.vue'
+import DeskState from '@/components/admin/DeskState.vue'
+import NumberVisibility from '@/components/admin/NumberVisibility.vue'
 import Icon from '@/components/Icon.vue'
 import RefreshButton from '@/components/RefreshButton.vue'
 import RenewDialog from '@/components/RenewDialog.vue'
@@ -138,229 +127,189 @@ import SmsList from '@/components/SmsList.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { apiGet, apiPatch, apiPost, ApiError } from '@/api/client'
 import type { AdminNumber, AdminNumberDetail, AdminSms, AdminSmsResponse } from '@/api/types'
-import { shortTime } from '@/utils/time'
+import { formatAmount } from '@/utils/format'
+import { fullTime, shortTime } from '@/utils/time'
 
 const route = useRoute()
 const message = useMessage()
 const id = Number(route.params.id)
-
 const detail = ref<AdminNumber | null>(null)
 const full = ref<AdminNumberDetail | null>(null)
 const items = ref<AdminSms[]>([])
-const loading = ref(false)
+const fetchedAt = ref<string | null>(null)
+const infoError = ref('')
+const smsError = ref('')
+const loading = ref(true)
 const polling = ref(false)
+const toggling = ref(false)
 const auto = ref(false)
 const showRenew = ref(false)
 let timer: number | undefined
+let loadingInFlight = false
+let reloadAfter = false
 
-async function load() {
-  if (loading.value || !Number.isFinite(id)) return
-  loading.value = true
-  try {
-    const [sms, info] = await Promise.all([
-      apiGet<AdminSmsResponse>(`/admin/numbers/${id}/sms`, { live: 1, limit: 200 }),
-      apiGet<AdminNumberDetail>(`/admin/numbers/${id}`),
-    ])
-    detail.value = sms.number
-    full.value = info
-    items.value = sms.items
-  } catch (err) {
-    message.error(err instanceof ApiError ? err.message : '加载失败')
-  } finally {
+function failure(reason: unknown) {
+  return reason instanceof ApiError ? reason.message : '请稍后刷新重试。'
+}
+
+async function load(live = false) {
+  if (loadingInFlight || toggling.value) return
+  if (!Number.isInteger(id) || id < 1) {
+    infoError.value = '号码编号无效，请从号码清单重新打开。'
     loading.value = false
+    return
+  }
+  loadingInFlight = true
+  loading.value = true
+  const [sms, info] = await Promise.allSettled([
+    apiGet<AdminSmsResponse>(`/admin/numbers/${id}/sms`, { live: live ? 1 : 0, limit: 200 }),
+    apiGet<AdminNumberDetail>(`/admin/numbers/${id}`),
+  ])
+  if (info.status === 'fulfilled') {
+    full.value = info.value
+    detail.value = info.value
+  }
+  if (sms.status === 'fulfilled') {
+    detail.value = sms.value.number
+    items.value = sms.value.items
+    fetchedAt.value = sms.value.fetched_at
+  }
+  infoError.value = info.status === 'rejected' ? failure(info.reason) : ''
+  smsError.value = sms.status === 'rejected' ? failure(sms.reason) : ''
+  loadingInFlight = false
+  loading.value = false
+  if (reloadAfter) {
+    reloadAfter = false
+    await load()
   }
 }
 
+function refreshAfterRenew() {
+  if (loadingInFlight || toggling.value || polling.value) reloadAfter = true
+  else void load()
+}
+
 async function togglePublic(value: boolean) {
+  if (!detail.value || loading.value || toggling.value || polling.value) return
+  toggling.value = true
   try {
     const data = await apiPatch<AdminNumber>(`/admin/numbers/${id}`, { is_public: value })
     detail.value = data
     if (full.value) full.value = { ...full.value, ...data }
-    message.success(value ? '已公开到前台' : '已取消公开')
+    message.success(data.is_public ? '已公开到前台' : '已取消公开')
   } catch (err) {
-    message.error(err instanceof ApiError ? err.message : '操作失败')
+    message.error(err instanceof ApiError ? err.message : '无法修改公开状态')
+  } finally {
+    toggling.value = false
+    if (reloadAfter) {
+      reloadAfter = false
+      void load()
+    }
   }
 }
 
 async function poll() {
-  if (polling.value) return
+  if (!detail.value || polling.value || loading.value || toggling.value) return
   polling.value = true
   try {
     const data = await apiPost<{ added: number }>(`/admin/numbers/${id}/sms/poll`)
     if (data.added > 0) message.success(`新增 ${data.added} 条短信`)
     else message.info('暂时没有新短信')
+    reloadAfter = false
     await load()
   } catch (err) {
     message.error(err instanceof ApiError ? err.message : '抓取失败')
   } finally {
     polling.value = false
+    if (reloadAfter) {
+      reloadAfter = false
+      void load()
+    }
   }
 }
 
 watch(auto, (on) => {
-  if (timer) {
-    window.clearInterval(timer)
-    timer = undefined
-  }
-  if (on) {
-    timer = window.setInterval(() => {
-      if (!document.hidden) void load()
-    }, 5000)
-  }
+  if (timer !== undefined) window.clearInterval(timer)
+  timer = on ? window.setInterval(() => {
+    if (!document.hidden && !polling.value) void load()
+  }, 5000) : undefined
 })
 
-onMounted(load)
-
-onUnmounted(() => {
-  if (timer) window.clearInterval(timer)
-})
+onMounted(() => { void load(true) })
+onUnmounted(() => { if (timer !== undefined) window.clearInterval(timer) })
 </script>
 
 <style scoped>
-.detail {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
+.number-detail {
+  display: grid;
+  gap: clamp(14px, 2.6vw, 26px);
+  min-width: 0;
+  container-type: inline-size;
+  --detail-pad: clamp(14px, 2.6vw, 24px);
 }
-
-.topbar {
+.return-link { justify-self: start; }
+.number-sheet, .inbox { min-width: 0; }
+.number-sheet {
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg, 12px);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.detail-head, .detail-access, .inbox-head, .inbox-preferences {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--sp-3);
   flex-wrap: wrap;
+  gap: 10px 20px;
 }
-
-.topbar-actions {
+.detail-head, .detail-access { padding: var(--detail-pad); }
+.detail-identity { min-width: 0; }
+.number-title {
+  font-size: clamp(24px, 4vw, 39px);
+  line-height: 1.12;
+  letter-spacing: -.045em;
+  margin: 5px 0 9px;
+}
+.detail-actions, .status-line, .inbox-actions, .auto-refresh, .order-status {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
-}
-
-.head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--sp-4);
   flex-wrap: wrap;
-  padding: var(--sp-4);
-}
-
-.head-main {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
+  gap: 5px 9px;
   min-width: 0;
 }
+.detail-metadata {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  border-block: 1px solid var(--line);
+}
+.detail-metadata > div { min-width: 0; padding: 12px var(--detail-pad); }
+.detail-metadata > div + div { border-left: 1px solid var(--line); }
+.detail-metadata dt { color: var(--ink-3); font-size: var(--fs-12, 12px); margin-bottom: 4px; }
+.detail-metadata dd { margin: 0; }
+.detail-metadata .secondary { margin-top: 3px; }
+.detail-metadata .order-status { margin-top: 4px; }
+.secondary, .detail-access p, .inbox-head .faint, .inbox-preferences {
+  font-size: var(--fs-13, 13px);
+}
+.detail-access p { margin-top: 3px; }
+.public-url a { color: var(--acc); text-decoration: underline; text-underline-offset: 3px; }
+.public-url svg { display: inline-block; vertical-align: middle; }
+.inbox { display: grid; gap: 12px; }
+.inbox-head h2 { margin: 2px 0 4px; }
+.inbox-preferences { border-block: 1px solid var(--line); padding: 7px 0; }
+.auto-refresh { min-height: 32px; }
+.poll-error { overflow-wrap: anywhere; }
+.poll-error svg { flex-shrink: 0; }
+.sms-error { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg, 12px); }
 
-.chips {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+@container (max-width: 620px) {
+  .detail-metadata { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .detail-metadata > div:nth-child(odd) { border-left: 0; }
+  .detail-metadata > div:nth-child(n + 3) { border-top: 1px solid var(--line); }
 }
 
-.cc {
-  letter-spacing: 0.08em;
-  color: var(--acc);
-  border-color: var(--acc-line);
-  background: var(--acc-soft);
-}
-
-h1 {
-  font-size: clamp(22px, 4vw, 31px);
-  font-weight: var(--fw-bold);
-  letter-spacing: 0.01em;
-  line-height: 1.1;
-  word-break: break-all;
-  color: var(--ink-1);
-}
-
-.head-sub {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  flex-wrap: wrap;
-  font-size: var(--fs-11);
-  color: var(--ink-3);
-}
-
-.meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.sep {
-  opacity: 0.5;
-}
-
-.head-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  flex-wrap: wrap;
-}
-
-.pub {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: var(--fs-12);
-  color: var(--ink-2);
-  cursor: pointer;
-  user-select: none;
-}
-
-.pub .on {
-  color: var(--ok);
-  font-weight: var(--fw-semibold);
-}
-
-.link {
-  color: var(--acc);
-  text-decoration: underline;
-  text-decoration-color: var(--acc-line);
-  text-underline-offset: 3px;
-}
-
-.order-strip {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  flex-wrap: wrap;
-  padding: 10px 14px;
-  font-size: var(--fs-11);
-  color: var(--ink-2);
-}
-
-.list-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  flex-wrap: wrap;
-  padding: 4px 2px;
-}
-
-.list-head h2 {
-  font-size: var(--fs-13);
-  font-weight: var(--fw-semibold);
-  color: var(--ink-2);
-}
-
-.list-head h2 .mono {
-  color: var(--ink-1);
-  font-size: var(--fs-16);
-}
-
-.auto {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  font-size: var(--fs-12);
-  color: var(--ink-2);
-  cursor: pointer;
-  user-select: none;
+@media (pointer: coarse) {
+  :is(.detail-actions, .inbox-actions) .btn, .return-link { min-height: 44px; }
 }
 </style>

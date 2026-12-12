@@ -33,26 +33,33 @@ POST /api/public/setup
 |---|---|---|
 | GET | `/api/public/health` | 健康检查 |
 | GET | `/api/public/numbers` | 公开号码列表（60 次/分/IP） |
-| GET | `/api/public/numbers/{slug}` | 号码详情 |
-| GET | `/api/public/numbers/{slug}/sms?limit=50` | 短信（**6 次/分/IP**，5s 服务端缓存） |
+| GET | `/api/public/numbers/{slug}` | 号码详情（与列表条目同结构） |
+| GET | `/api/public/numbers/{slug}/sms?limit=50` | 短信（默认 **6 次/分/IP**，计入缓存命中；5 秒服务端缓存） |
+
+只返回已公开且有效的号码。达到已知截止时间或取消公开后，详情及短信接口返回 404；未知到期时间不等于过期。公开号码相关响应使用 `Cache-Control: no-store`，不影响服务端内部缓存。被限流时响应为 HTTP `429 RATE_LIMITED`，`Retry-After` 头给出等待秒数。
 
 `/api/public/numbers` 响应：
 
 ```json
 {"ok":true,"data":{"items":[{"slug":"k7Qm2xTd9aBc","country_code":"CA",
  "phone_number":"16134907519","phone_display":"+1 6134907519","label":"CA-01",
- "sms_count":12,"last_sms_at":"2026-12-12T09:31:02","expire_at":"2027-03-11T21:17:55",
- "days_left":90}],"updated_at":"2026-12-12T09:32:00"}}
+ "sms_count":12,"last_sms_at":"2026-12-12T01:31:02+00:00","expire_at":"2026-12-12T17:32:00+08:00",
+ "days_left":0,"remaining_seconds":28800,"expired":false,"expiring_soon":true}],
+ "updated_at":"2026-12-12T09:32:00+08:00"}}
 ```
 
 `/api/public/numbers/{slug}/sms` 响应（不含账号/订单信息）：
 
 ```json
-{"ok":true,"data":{"number":{"slug":"...","phone_display":"+1 6134907519"},
+{"ok":true,"data":{"number":{"slug":"...","phone_display":"+1 6134907519",
+  "expire_at":"2026-12-12T17:32:00+08:00","days_left":0,"remaining_seconds":28800,
+  "expired":false,"expiring_soon":true},
  "items":[{"id":8231,"sender":"+14165550100","content":"Your code is 48213",
            "code":"48213","send_time":"2026-12-12 09:31:02"}],
- "cached":false,"fetched_at":"2026-12-12T09:32:00","next_refresh_after":5}}
+ "cached":false,"fetched_at":"2026-12-12T01:32:00+00:00","next_refresh_after":10}}
 ```
+
+`next_refresh_after` 是等待秒数，由最小缓存间隔、公网配额、当前剩余额度及已知上游冷却共同决定。上游暂时不可用时仍可能返回本地已保存的短信；`fetched_at` 不代表短信刚由上游送达。
 
 ## 认证
 
@@ -122,7 +129,7 @@ POST /api/public/setup
  "phone_display":"+1 6134907387","paid_amount":1.0,"currency":"USD",
  "channel_amount":7.75,"channel_currency":"HKD",
  "pay_url":"https://api-sea-global.alipayplus.com/gateway.do?...",
- "expire_at":"2026-12-11T21:35:13","status":"pending"}}
+ "expire_at":"2026-12-11T21:35:13+08:00","status":"pending"}}
 ```
 
 `POST /orders/{order_no}/check` 响应：
@@ -132,7 +139,7 @@ POST /api/public/setup
  "channel_amount":7.75,"channel_currency":"HKD",
  "upstream":{"result_code":"0000","pay_time":"20261211 21:15:14"},
  "number":{"id":12,"phone_display":"+1 6134907387","status":"active",
-           "expire_at":"2027-03-11T21:17:55","is_public":false,
+           "expire_at":"2027-03-11T21:17:55+08:00","is_public":false,
            "public_slug":"k7Qm2xTd9aBc"}}}
 ```
 
@@ -153,12 +160,13 @@ POST /api/public/setup
 `GET /admin/numbers` 的每条记录额外带：
 
 ```json
-{"days_left": 89, "renewable": true, "expiring_soon": false}
+{"expire_at":"2026-12-12T17:32:00+08:00","days_left":0,"remaining_seconds":28800,
+ "expired":false,"renewable":true,"expiring_soon":true}
 ```
 
-- `days_left`：剩余天数（负数=已过期多少天；无到期时间=null）
-- `renewable`：`status=active` 且有到期时间
-- `expiring_soon`：`0 <= days_left <= 7`
+- `expire_at`：带偏移的号码服务截止时间，未知为 `null`。订单响应的同名字段表示支付截止时间。
+- `days_left` / `remaining_seconds`：有符号的剩余天数/秒数（向下取整），未知为 `null`。是否到期用 `expired` 判断，不能以 `days_left == 0` 判断。
+- `renewable`：号码仍有效且已知到期时间。`expiring_soon`：仍有效且距离到期不超过 7 天。
 
 `POST /admin/numbers/{id}/renew` 响应（与下单同构，可直接给 `check` 用）：
 
@@ -167,7 +175,7 @@ POST /api/public/setup
  "phone_number":"16134907519","phone_display":"+1 6134907519",
  "paid_amount":1.0,"currency":"USD","channel_amount":7.75,"channel_currency":"HKD",
  "pay_url":"https://api-sea-global.alipayplus.com/gateway.do?...",
- "expire_at":"2026-12-12T03:08:36","status":"pending"}}
+ "expire_at":"2026-12-12T03:08:36+08:00","status":"pending"}}
 ```
 
 支付确认复用 `POST /admin/orders/{order_no}/check`；确认成功后号码的 `expire_at` 会被上游新的到期时间覆盖

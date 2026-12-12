@@ -1,12 +1,16 @@
 """我的号码 / 短信。"""
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, Query, Request
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import audit, current_admin
 from ..errors import fail
+from ..expiry import shanghai_now, storage_time
 from ..models import Account, Admin, Number, NumberStatus, Order, Sms
 from ..schemas import NumberPatch, RenewIn
 from ..services import account_ops
@@ -17,29 +21,21 @@ from ..services.kitesim import ApiError
 router = APIRouter()
 
 
-def _days_left(n: Number) -> int | None:
-    """剩余天数：>=0 表示还没过期，<0 表示已过期多少天。"""
-    if not n.expire_at:
-        return None
-    seconds = (n.expire_at - account_ops.local_naive()).total_seconds()
-    return int(seconds // 86400)
-
-
-def _serialize(n: Number) -> dict:
-    days_left = _days_left(n)
+def _serialize(n: Number, now: datetime | None = None) -> dict:
+    now = now if now is not None else shanghai_now()
+    expiry = n.validity(now)
+    status = n.effective_status(now)
     return {
         "id": n.id, "account_id": n.account_id, "country_code": n.country_code,
         "phone_number": n.phone_number, "phone_display": n.phone_display,
-        "label": n.label, "status": n.status, "is_public": n.is_public,
+        "label": n.label, "status": status, "is_public": n.is_public,
         "public_slug": n.public_slug, "order_no": n.order_no, "order_id": n.order_id,
         "sms_count": n.sms_count,
-        "expire_at": n.expire_at.isoformat() if n.expire_at else None,
+        **expiry,
         "last_sms_at": n.last_sms_at.isoformat() if n.last_sms_at else None,
         "last_polled_at": n.last_polled_at.isoformat() if n.last_polled_at else None,
         "last_error": n.last_error,
-        "days_left": days_left,
-        "renewable": n.status == NumberStatus.active.value and days_left is not None,
-        "expiring_soon": days_left is not None and 0 <= days_left <= 7,
+        "renewable": status == NumberStatus.active.value and expiry["expire_at"] is not None,
     }
 
 
@@ -47,14 +43,22 @@ def _serialize(n: Number) -> dict:
 def list_numbers(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=200),
                  status: str | None = None, public: bool | None = None,
                  db: Session = Depends(get_db), _: Admin = Depends(current_admin)):
+    now = shanghai_now()
     query = db.query(Number)
-    if status:
+    if status == NumberStatus.active.value:
+        query = query.filter(Number.status == status,
+                             or_(Number.expire_at.is_(None), Number.expire_at > storage_time(now)))
+    elif status == NumberStatus.expired.value:
+        query = query.filter(or_(Number.status == status,
+                                 and_(Number.status == NumberStatus.active.value,
+                                      Number.expire_at <= storage_time(now))))
+    elif status:
         query = query.filter(Number.status == status)
     if public is not None:
         query = query.filter(Number.is_public.is_(public))
     total = query.count()
     rows = query.order_by(Number.id.desc()).offset((page - 1) * size).limit(size).all()
-    return {"ok": True, "data": {"items": [_serialize(n) for n in rows],
+    return {"ok": True, "data": {"items": [_serialize(n, now) for n in rows],
                                  "total": total, "page": page, "size": size}}
 
 
@@ -85,7 +89,7 @@ def patch_number(number_id: int, body: NumberPatch, db: Session = Depends(get_db
     if not n:
         fail(404, "NOT_FOUND", "号码不存在")
     if body.is_public is not None:
-        if body.is_public and n.status != NumberStatus.active.value:
+        if body.is_public and n.effective_status(shanghai_now()) != NumberStatus.active.value:
             fail(409, "CONFLICT", "只有生效中的号码才能公开")
         n.is_public = body.is_public
     if body.label is not None:
@@ -102,7 +106,7 @@ def delete_number(number_id: int, db: Session = Depends(get_db),
     n = db.get(Number, number_id)
     if not n:
         fail(404, "NOT_FOUND", "号码不存在")
-    if n.status == NumberStatus.active.value:
+    if n.effective_status(shanghai_now()) == NumberStatus.active.value:
         fail(409, "CONFLICT", "生效中的号码不能删除，请先等它过期")
     n.status = NumberStatus.released.value
     n.is_public = False

@@ -1,925 +1,414 @@
 <template>
-  <div class="order">
-    <div class="left">
-      <section class="card step">
-        <header class="step-head">
-          <span class="step-no mono">1</span>
-          <div class="step-titles">
-            <h2>选择账号</h2>
-            <p>从账号池挑一个活跃账号，用来拉取可购买的号码</p>
-          </div>
-          <span v-if="accountId" class="chip chip-brand mono">#{{ accountId }}</span>
-        </header>
+  <div class="purchase">
+    <nav aria-label="下单步骤" class="purchase-progress">
+      <ol role="list">
+        <li v-for="(step, i) in stages" :key="step" :aria-current="activeStep === i + 1 ? 'step' : undefined">
+          <span class="mono step-index" aria-hidden="true">0{{ i + 1 }}</span>{{ step }}
+        </li>
+      </ol>
+    </nav>
 
-        <div v-if="loadingAccounts && accounts.length === 0" class="acc-grid" aria-busy="true">
-          <div v-for="i in 3" :key="i" class="sk" style="height: 56px" />
-        </div>
-
-        <EmptyState
-          v-else-if="accounts.length === 0"
-          icon="users"
-          title="还没有可用账号"
-          hint="先去账号池注册或手动添加一个账号，再回来选号下单。"
-        >
-          <template #action>
-            <RouterLink to="/admin/accounts" class="btn btn-primary btn-sm">去账号池</RouterLink>
-          </template>
-        </EmptyState>
-
-        <div v-else class="acc-grid">
-          <button
-            v-for="a in accounts"
-            :key="a.id"
-            type="button"
-            class="acc-chip"
-            :class="{ active: accountId === a.id }"
-            :disabled="a.status !== 'active'"
-            :aria-pressed="accountId === a.id"
-            @click="pickAccount(a.id)"
-          >
-            <span class="avatar" aria-hidden="true">{{ a.email.slice(0, 1).toUpperCase() }}</span>
-            <span class="acc-txt">
-              <span class="acc-email mono">{{ a.email }}</span>
-              <span class="acc-sub faint">
-                #{{ a.id }} · {{ statusMeta(a.status).label }}
-                <template v-if="a.balance !== null"> · 余额 {{ a.balance }}</template>
-              </span>
-            </span>
-            <StatusTag :status="a.status" />
-          </button>
-        </div>
-
-        <div class="step-foot">
-          <div class="country">
-            <span class="field-label">国家</span>
-            <AppInput v-model="country" mono size="sm" aria-label="国家代码" class="country-input" />
-          </div>
-          <div class="step-actions">
-            <AppButton
-              size="sm"
-              variant="primary"
-              :loading="loadingNumbers"
-              :disabled="!accountId"
-              @click="loadNumbers"
-            >
-              <template #icon><Icon name="refresh" :size="14" /></template>
-              {{ candidates.length ? '换一批号码' : '拉取号码' }}
-            </AppButton>
-            <span v-if="fetchedAt" class="faint batch">本批 {{ shortTime(fetchedAt) }}</span>
-          </div>
-        </div>
-      </section>
-
-      <section class="card step">
-        <header class="step-head">
-          <span class="step-no mono">2</span>
-          <div class="step-titles">
-            <h2>选号码 + 套餐</h2>
-            <p>带「推荐」的套餐默认选中，已买过的套餐不可重复购买</p>
-          </div>
-        </header>
-
-        <div v-if="!accountId" class="placeholder">
-          <EmptyState
-            icon="phone"
-            title="先选一个账号"
-            hint="选好账号后点「拉取号码」，这里会出现可购买的号码与套餐。"
-          />
-        </div>
-
-        <div v-else-if="loadingNumbers" class="num-grid" aria-busy="true">
-          <div v-for="i in 6" :key="i" class="cand">
-            <div class="sk" style="height: 18px; width: 60%" />
-            <div class="sk" style="height: 32px; width: 100%; margin-top: 12px" />
-            <div class="sk" style="height: 32px; width: 100%; margin-top: 6px" />
-          </div>
-        </div>
-
-        <EmptyState
-          v-else-if="candidates.length === 0"
-          icon="search"
-          title="还没有拉到号码"
-          hint="点上面的「拉取号码」。如果一直为空，可以换个国家代码再试。"
-        />
-
-        <div v-else class="num-grid">
-          <article
-            v-for="c in candidates"
-            :key="c.phone_number"
-            class="cand"
-            :class="{ active: selected === c.phone_number }"
-          >
-            <header class="cand-head">
-              <span class="cand-phone mono">{{ c.phone_display }}</span>
-              <span class="cand-price mono">${{ c.buy_price }}</span>
-            </header>
-            <div class="pkg-list">
-              <label
-                v-for="p in c.packages"
-                :key="p.id"
-                class="pkg"
-                :class="{ disabled: p.already_bought, active: pkgMap[c.phone_number] === p.id }"
-              >
-                <input
-                  type="radio"
-                  class="sr-only"
-                  :name="`pkg_${c.phone_number}`"
-                  :value="p.id"
-                  :disabled="p.already_bought"
-                  :checked="pkgMap[c.phone_number] === p.id"
-                  @change="setPkg(c.phone_number, p.id)"
-                />
-                <span class="radio" aria-hidden="true" />
-                <span class="pkg-name">{{ p.label }}</span>
-                <span class="pkg-price mono">${{ p.buy_price }}</span>
-                <span v-if="p.recommended" class="badge brand">推荐</span>
-                <span v-if="p.already_bought" class="badge mute">已买过</span>
-              </label>
-            </div>
-          </article>
-        </div>
-      </section>
+    <div v-if="order" class="payment-sheet" ref="paymentPanel">
+      <h2 class="section-title payment-heading" tabindex="-1">{{ order.status === 'paid' ? '支付已确认' : '订单与付款' }}</h2>
+      <template v-if="order.status === 'paid'">
+        <p class="notice ok" role="status"><Icon name="checkCircle" :size="17" /> {{ checkResult || '支付已确认。' }}</p>
+        <p class="faint">订单号 <span class="mono">{{ order.order_no }}</span></p>
+      </template>
+      <template v-else>
+        <PaymentTicket :order="order" />
+        <p v-if="checkResult" class="notice" :class="checkTone" :role="checkTone === 'bad' ? 'alert' : 'status'">{{ checkResult }}</p>
+        <p v-else class="faint pay-note">付款后回到这里，点击「已完成支付」确认结果。</p>
+      </template>
+      <div class="footer-actions">
+        <AppButton variant="ghost" :disabled="checking" @click="resetOrder">
+          <template #icon><Icon name="arrowLeft" :size="15" /></template>
+          重新选号
+        </AppButton>
+        <RouterLink v-if="order.status === 'paid'" to="/admin/numbers" class="btn btn-primary">去「我的号码」查看</RouterLink>
+        <AppButton v-else variant="outline" :loading="checking" @click="check">
+          <template #icon><Icon name="checkCircle" :size="15" /></template>
+          已完成支付
+        </AppButton>
+        <RouterLink v-if="order.status !== 'paid'" to="/admin/orders" class="btn btn-ghost">去订单清单</RouterLink>
+      </div>
     </div>
 
-    <aside class="pay-col">
-      <section class="card pay">
-        <template v-if="!order">
-          <header class="pay-head">
-            <h2>订单摘要</h2>
-            <span class="pill mute">待下单</span>
+    <div v-else class="purchase-columns">
+      <div class="purchase-form" ref="selectionPanel">
+        <section class="step" aria-labelledby="purchase-source-title">
+          <header class="step-head">
+            <p class="eyebrow">01 / SOURCE</p>
+            <h2 id="purchase-source-title" class="section-title" tabindex="-1">选择账号与国家</h2>
+            <p class="faint">只有正常状态的账号可以选号。</p>
+          </header>
+          <DeskState v-if="accountsError" kind="error" title="无法读取账号池" :hint="accountsError">
+            <template #action><AppButton size="sm" variant="outline" @click="loadAccounts">重试</AppButton></template>
+          </DeskState>
+          <DeskState v-else-if="loadingAccounts" kind="loading" icon="clock" title="正在读取账号池…" />
+          <DeskState v-else-if="!accounts.length" icon="users" title="尚无账号" hint="先在账号池添加账号，再回来选号。">
+            <template #action><RouterLink to="/admin/accounts" class="btn btn-outline btn-sm">去账号池</RouterLink></template>
+          </DeskState>
+          <form v-else class="source-form" @submit.prevent="loadNumbers">
+            <div class="source-field account-field">
+              <span class="field-name">下单账号</span>
+              <select class="account-select" :value="accountId ?? ''" :disabled="loadingNumbers || ordering || !activeAccountCount" aria-label="下单账号" @change="pickAccount">
+                <option v-if="accountId === null" value="" disabled>没有可用账号</option>
+                <option v-for="a in accounts" :key="a.id" :value="a.id" :disabled="a.status !== 'active'">
+                  #{{ a.id }} {{ a.email }} · {{ statusMeta(a.status).label }}<template v-if="a.balance != null"> · 余额 {{ a.balance }}</template>
+                </option>
+              </select>
+            </div>
+            <div class="source-field country-field">
+              <span class="field-name">国家代码</span>
+              <AppInput v-model="country" mono placeholder="CA" aria-label="国家代码" :disabled="loadingNumbers || ordering" />
+            </div>
+            <AppButton type="submit" variant="primary" :loading="loadingNumbers" :disabled="accountId === null || ordering" class="fetch-action">
+              <template #icon><Icon name="refresh" :size="15" /></template>
+              {{ matchingBatch && candidates.length ? '换一批号码' : '拉取号码' }}
+            </AppButton>
+            <p v-if="!activeAccountCount" class="faint long-field">当前没有正常账号。<RouterLink to="/admin/accounts" class="text-link">去账号池查看</RouterLink></p>
+          </form>
+        </section>
+
+        <section class="step" aria-labelledby="purchase-selection-title" :aria-busy="loadingNumbers">
+          <header class="step-head step-head-with-meta">
+            <div>
+              <p class="eyebrow">02 / SELECTION</p>
+              <h2 id="purchase-selection-title" class="section-title">选择号码与套餐</h2>
+              <p class="faint">已购套餐不可重复购买。</p>
+            </div>
+            <p v-if="matchingBatch && fetchedAt" class="faint batch-time mono">本批 {{ shortTime(fetchedAt) }}</p>
           </header>
 
-          <dl class="summary">
-            <div>
-              <dt>账号</dt>
-              <dd class="mono">{{ accountLabel }}</dd>
+          <DeskState v-if="numbersError" kind="error" title="号码拉取失败" :hint="numbersError">
+            <template #action><AppButton size="sm" variant="outline" :disabled="accountId === null || ordering" @click="loadNumbers">重试</AppButton></template>
+          </DeskState>
+          <DeskState v-else-if="loadingNumbers" kind="loading" icon="clock" title="正在拉取可购买号码…" />
+          <DeskState v-else-if="!matchingBatch" icon="phone" title="尚未拉取当前号码批次" hint="确认账号与国家后，点击「拉取号码」。" />
+          <DeskState v-else-if="!candidates.length" icon="search" title="当前没有可选号码" hint="可以重新拉取，或更换国家代码后再试。" />
+
+          <div v-else class="candidate-pick">
+            <div class="source-field">
+              <span class="field-name">号码 <span class="faint">（{{ candidates.length }} 个）</span></span>
+              <select v-model="selected" class="account-select mono" aria-label="选择号码" :disabled="ordering" @change="setDefaultPackage">
+                <option value="">请选择号码</option>
+                <option v-for="c in candidates" :key="c.phone_number" :value="c.phone_number">
+                  {{ c.phone_display }} · {{ packagePrice(c.buy_price) }}<template v-if="!hasPackage(c)"> · 无可用套餐</template>
+                </option>
+              </select>
             </div>
-            <div>
-              <dt>号码</dt>
-              <dd class="mono">{{ selectedCandidate?.phone_display ?? '未选择' }}</dd>
-            </div>
-            <div>
-              <dt>套餐</dt>
-              <dd>{{ selectedPkg?.label ?? '未选择' }}</dd>
-            </div>
-            <div>
-              <dt>国家</dt>
-              <dd class="mono">{{ country || '--' }}</dd>
-            </div>
-          </dl>
-
-          <div class="amount-row">
-            <span class="amount-label">应付</span>
-            <strong class="mono amount">{{
-              selectedPkg ? `$${selectedPkg.buy_price}` : '--'
-            }}</strong>
+            <fieldset v-if="selectedCandidate?.packages.length" class="packages" :disabled="ordering">
+              <legend class="field-name">可用套餐</legend>
+              <label v-for="p in selectedCandidate.packages" :key="p.id" class="package" :class="{ unavailable: p.already_bought }">
+                <input v-model="packageId" type="radio" name="purchase-package" :value="p.id" :disabled="p.already_bought" @change="error = ''" />
+                <span class="package-label">{{ p.label }}</span>
+                <span v-if="p.already_bought" class="faint package-badge">已购</span>
+                <span v-else-if="p.recommended" class="recommended package-badge">推荐</span>
+                <strong class="mono">{{ packagePrice(p.buy_price) }}</strong>
+              </label>
+            </fieldset>
+            <p v-if="selectedCandidate && !hasPackage(selectedCandidate)" class="faint">此号码没有可购买的套餐，请改选其他号码。</p>
           </div>
+        </section>
+      </div>
 
-          <AppButton
-            block
-            variant="primary"
-            size="lg"
-            :loading="ordering"
-            :disabled="!canOrder"
-            @click="submit"
-          >
-            <template #icon><Icon name="wallet" :size="16" /></template>
-            下单并生成支付链接
-          </AppButton>
-
-          <p class="hint">下单后会生成支付宝支付链接，请在倒计时结束前完成支付。</p>
-
-          <div v-if="error" class="notice bad" role="alert">
-            <Icon name="alert" :size="15" />
-            <span>{{ error }}</span>
-          </div>
-        </template>
-
-        <template v-else>
-          <header class="pay-head">
-            <h2 class="mono">{{ order.phone_display }}</h2>
-            <StatusTag :status="order.status" />
-          </header>
-          <p class="order-no faint">
-            订单号 <span class="mono">{{ order.order_no }}</span>
-          </p>
-
-          <div class="ring-wrap">
-            <CountdownRing :to="order.expire_at" :size="132" :stroke="7" />
-          </div>
-
-          <div class="amount-block">
-            <span class="amount-label">渠道金额</span>
-            <strong class="mono amount big">
-              {{ formatAmount(order.channel_amount, order.channel_currency) }}
-            </strong>
-            <span class="faint">订单金额 {{ formatAmount(order.paid_amount, order.currency) }}</span>
-          </div>
-
-          <div class="pay-actions">
-            <a
-              class="btn btn-primary btn-lg btn-block"
-              :href="order.pay_url"
-              target="_blank"
-              rel="noopener"
-            >
-              <Icon name="wallet" :size="16" />
-              打开支付宝付款
-            </a>
-            <div class="row">
-              <div class="flex-1">
-                <CopyButton :text="order.pay_url" label="复制链接" variant="outline" block />
-              </div>
-              <AppButton variant="outline" :loading="checking" @click="check">
-                <template #icon><Icon name="checkCircle" :size="15" /></template>
-                已完成支付
-              </AppButton>
-            </div>
-          </div>
-
-          <div v-if="checkResult" class="notice" :class="checkTone" role="status">
-            <Icon :name="checkTone === 'ok' ? 'checkCircle' : 'info'" :size="15" />
-            <span>{{ checkResult }}</span>
-          </div>
-
-          <RouterLink
-            v-if="checkResult && checkTone === 'ok'"
-            to="/admin/numbers"
-            class="btn btn-outline btn-sm btn-block"
-          >
-            去「我的号码」查看
-          </RouterLink>
-
-          <AppButton block variant="ghost" @click="resetOrder">
-            <template #icon><Icon name="arrowLeft" :size="14" /></template>
-            重新选号
-          </AppButton>
-        </template>
-      </section>
-    </aside>
+      <aside class="summary-sheet" aria-labelledby="purchase-summary-title">
+        <p class="eyebrow">03 / REVIEW</p>
+        <h2 id="purchase-summary-title" class="section-title">订单摘要</h2>
+        <dl class="summary-lines">
+          <div><dt>账号</dt><dd class="mono">{{ accountLabel }}</dd></div>
+          <div><dt>国家</dt><dd class="mono">{{ requestCountry }}</dd></div>
+          <div><dt>号码</dt><dd class="mono">{{ selectedCandidate?.phone_display ?? '未选择' }}</dd></div>
+          <div><dt>套餐</dt><dd>{{ selectedPkg?.label ?? '未选择' }}</dd></div>
+        </dl>
+        <div class="summary-total">
+          <span>套餐标价</span>
+          <strong class="mono">{{ selectedPkg ? packagePrice(selectedPkg.buy_price) : '—' }}</strong>
+        </div>
+        <p v-if="error" class="notice bad" role="alert"><Icon name="alert" :size="15" /> <span>{{ error }}</span></p>
+        <AppButton block variant="primary" :loading="ordering" :disabled="!canOrder" @click="submit">
+          <template #icon><Icon name="wallet" :size="16" /></template>
+          下单并生成支付链接
+        </AppButton>
+        <p class="faint pay-note">此操作只创建订单，不会自动扣款。实际支付金额以下单后的渠道金额为准。</p>
+      </aside>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useMessage } from 'naive-ui'
 import AppButton from '@/components/AppButton.vue'
 import AppInput from '@/components/AppInput.vue'
-import CopyButton from '@/components/CopyButton.vue'
-import CountdownRing from '@/components/CountdownRing.vue'
-import EmptyState from '@/components/EmptyState.vue'
+import DeskState from '@/components/admin/DeskState.vue'
 import Icon from '@/components/Icon.vue'
-import StatusTag from '@/components/StatusTag.vue'
+import PaymentTicket from '@/components/admin/PaymentTicket.vue'
 import { apiGet, apiPost, ApiError } from '@/api/client'
-import type {
-  Account,
-  AvailableNumbers,
-  Candidate,
-  OrderCheckResult,
-  OrderCreated,
-  Paged,
-  Pkg,
-} from '@/api/types'
+import type { Account, AvailableNumbers, Candidate, OrderCheckResult, OrderCreated, Paged } from '@/api/types'
 import { statusMeta } from '@/utils/labels'
 import { formatAmount } from '@/utils/format'
 import { shortTime } from '@/utils/time'
 
 const message = useMessage()
-
 const accounts = ref<Account[]>([])
-const loadingAccounts = ref(false)
+const loadingAccounts = ref(true)
+const accountsError = ref('')
 const accountId = ref<number | null>(null)
 const country = ref('CA')
 const candidates = ref<Candidate[]>([])
-const selected = ref<string | null>(null)
-const pkgMap = ref<Record<string, string>>({})
+const selected = ref('')
+const packageId = ref('')
 const fetchedAt = ref<string | null>(null)
+const fetchedCountry = ref<string | null>(null)
 const loadingNumbers = ref(false)
+const numbersError = ref('')
 const ordering = ref(false)
 const order = ref<OrderCreated | null>(null)
 const checking = ref(false)
 const checkResult = ref('')
-const checkTone = ref<'ok' | 'warn' | 'bad'>('warn')
+const checkTone = ref<'warn' | 'bad'>('warn')
 const error = ref('')
+const paymentPanel = ref<HTMLElement | null>(null)
+const selectionPanel = ref<HTMLElement | null>(null)
 
-const selectedCandidate = computed<Candidate | null>(
-  () => candidates.value.find((c) => c.phone_number === selected.value) ?? null,
+const stages = ['账号与国家', '号码与套餐', '确认与付款']
+const requestCountry = computed(() => country.value.trim() || 'CA')
+const matchingBatch = computed(() => fetchedCountry.value === requestCountry.value)
+const activeAccountCount = computed(() => accounts.value.filter((a) => a.status === 'active').length)
+const selectedCandidate = computed(() => matchingBatch.value
+  ? candidates.value.find((c) => c.phone_number === selected.value)
+  : undefined,
 )
-
-const selectedPkg = computed<Pkg | null>(() => {
-  const c = selectedCandidate.value
-  if (!c || !selected.value) return null
-  const id = pkgMap.value[selected.value]
-  return c.packages.find((p) => p.id === id) ?? null
-})
-
+const selectedPkg = computed(() => selectedCandidate.value?.packages.find((p) => p.id === packageId.value && !p.already_bought))
 const accountLabel = computed(() => {
   const a = accounts.value.find((x) => x.id === accountId.value)
   return a ? `#${a.id} ${a.email}` : '未选择'
 })
+const canOrder = computed(() => accountId.value !== null && !!selectedPkg.value && !loadingNumbers.value && !ordering.value && !order.value)
+const activeStep = computed(() => order.value || canOrder.value || ordering.value ? 3 : matchingBatch.value ? 2 : 1)
 
-const canOrder = computed(
-  () => !!accountId.value && !!selected.value && !!selectedPkg.value && !ordering.value,
-)
+function packagePrice(value: number) {
+  return formatAmount(value, 'USD')
+}
+
+function hasPackage(candidate: Candidate) {
+  return candidate.packages.some((p) => !p.already_bought)
+}
 
 async function loadAccounts() {
   loadingAccounts.value = true
+  accountsError.value = ''
   try {
     const data = await apiGet<Paged<Account>>('/admin/accounts', { page: 1, size: 100 })
     accounts.value = data.items
-    const firstActive = data.items.find((a) => a.status === 'active')
-    if (!accountId.value && firstActive) accountId.value = firstActive.id
+    if (accountId.value === null) accountId.value = data.items.find((a) => a.status === 'active')?.id ?? null
   } catch (err) {
-    message.error(err instanceof ApiError ? err.message : '加载账号失败')
+    accountsError.value = err instanceof ApiError ? err.message : '加载账号失败'
   } finally {
     loadingAccounts.value = false
   }
 }
 
-function pickAccount(id: number) {
-  if (accountId.value === id) return
-  accountId.value = id
+function resetBatch() {
   candidates.value = []
-  selected.value = null
-  pkgMap.value = {}
+  selected.value = ''
+  packageId.value = ''
   fetchedAt.value = null
-  order.value = null
-  error.value = ''
-  checkResult.value = ''
-}
-
-function setPkg(phone: string, pkgId: string) {
-  pkgMap.value = { ...pkgMap.value, [phone]: pkgId }
-  selected.value = phone
+  fetchedCountry.value = null
+  numbersError.value = ''
   error.value = ''
 }
 
-function autoPick(c: Candidate) {
-  const pick =
-    c.packages.find((p) => p.recommended && !p.already_bought) ??
-    c.packages.find((p) => !p.already_bought)
-  if (pick) pkgMap.value = { ...pkgMap.value, [c.phone_number]: pick.id }
+watch(requestCountry, resetBatch)
+
+function pickAccount(event: Event) {
+  const id = Number((event.target as HTMLSelectElement).value)
+  if (loadingNumbers.value || ordering.value || id === accountId.value) return
+  if (!accounts.value.some((a) => a.id === id && a.status === 'active')) return
+  accountId.value = id
+  resetBatch()
+}
+
+function setDefaultPackage() {
+  const packages = selectedCandidate.value?.packages ?? []
+  packageId.value = (packages.find((p) => p.recommended && !p.already_bought) ?? packages.find((p) => !p.already_bought))?.id ?? ''
+  error.value = ''
 }
 
 async function loadNumbers() {
-  if (!accountId.value || loadingNumbers.value) return
-  // 已有号码时视为「换一批」：带上 nocache 让上游重新拉取
-  const force = candidates.value.length > 0
+  if (accountId.value === null || loadingNumbers.value || ordering.value) return
+  const id = accountId.value
+  const market = requestCountry.value
+  const force = matchingBatch.value && candidates.value.length > 0
   loadingNumbers.value = true
+  numbersError.value = ''
   error.value = ''
-  order.value = null
-  checkResult.value = ''
   try {
-    const data = await apiGet<AvailableNumbers>(
-      `/admin/accounts/${accountId.value}/available-numbers`,
-      { country: country.value.trim() || 'CA', limit: 30, nocache: force ? 1 : undefined },
-    )
+    const data = await apiGet<AvailableNumbers>(`/admin/accounts/${id}/available-numbers`, {
+      country: market, limit: 30, nocache: force ? 1 : undefined,
+    })
     candidates.value = data.items
     fetchedAt.value = data.fetched_at
-    pkgMap.value = {}
-    selected.value = null
-    const first = data.items[0]
-    if (first) {
-      selected.value = first.phone_number
-      autoPick(first)
-    }
+    fetchedCountry.value = market
+    selected.value = (data.items.find(hasPackage) ?? data.items[0])?.phone_number ?? ''
+    setDefaultPackage()
   } catch (err) {
-    candidates.value = []
-    message.error(err instanceof ApiError ? err.message : '拉取号码失败')
+    // Drop the selection on failure so stale prices cannot be used to order.
+    resetBatch()
+    numbersError.value = err instanceof ApiError ? err.message : '请重新拉取号码。'
   } finally {
     loadingNumbers.value = false
   }
 }
 
 async function submit() {
-  if (!canOrder.value || !accountId.value || !selected.value || !selectedPkg.value) return
+  if (!canOrder.value || accountId.value === null || !selectedCandidate.value || !selectedPkg.value) return
   ordering.value = true
   error.value = ''
   checkResult.value = ''
   try {
     order.value = await apiPost<OrderCreated>('/admin/orders', {
       account_id: accountId.value,
-      phone_number: selected.value,
-      country: country.value.trim() || 'CA',
+      phone_number: selectedCandidate.value.phone_number,
+      country: fetchedCountry.value ?? requestCountry.value,
       package_id: selectedPkg.value.id,
       pay_method_id: 2,
     })
-    message.success('下单成功，去支付吧')
+    await nextTick()
+    paymentPanel.value?.querySelector<HTMLElement>('h2')?.focus()
   } catch (err) {
     error.value = err instanceof ApiError ? `${err.message}（${err.code}）` : '下单失败'
-    message.error(error.value)
   } finally {
     ordering.value = false
   }
 }
 
 async function check() {
-  if (!order.value || checking.value) return
+  if (!order.value || order.value.status === 'paid' || checking.value) return
   checking.value = true
+  checkResult.value = ''
   try {
     const data = await apiPost<OrderCheckResult>(`/admin/orders/${order.value.order_no}/check`)
+    order.value = { ...order.value, status: data.status }
     if (data.status === 'paid') {
-      checkTone.value = 'ok'
       checkResult.value = '支付成功，号码已进入「我的号码」。'
       message.success('支付成功')
+      await nextTick()
+      paymentPanel.value?.querySelector<HTMLElement>('h2')?.focus()
     } else if (data.status === 'pending') {
       checkTone.value = 'warn'
-      checkResult.value = '渠道处理中，稍后再点一次「已完成支付」。'
+      checkResult.value = data.message || '渠道处理中，稍后再点一次「已完成支付」。'
     } else {
       checkTone.value = 'bad'
       checkResult.value = data.message || `当前状态：${statusMeta(data.status).label}`
     }
   } catch (err) {
     checkTone.value = 'bad'
-    checkResult.value = err instanceof ApiError ? err.message : '查询失败'
+    checkResult.value = err instanceof ApiError ? err.message : '查询支付状态失败'
   } finally {
     checking.value = false
   }
 }
 
-function resetOrder() {
+async function resetOrder() {
+  if (checking.value) return
+  if (order.value?.status === 'paid') resetBatch()
   order.value = null
   checkResult.value = ''
   error.value = ''
+  selected.value = ''
+  packageId.value = ''
+  await nextTick()
+  selectionPanel.value?.querySelector<HTMLElement>('h2')?.focus()
 }
 
 onMounted(loadAccounts)
 </script>
 
 <style scoped>
-.order {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--sp-4);
-  align-items: start;
-}
-
-@media (min-width: 1100px) {
-  .order {
-    grid-template-columns: minmax(0, 1fr) 336px;
-  }
-
-  .pay-col {
-    position: sticky;
-    top: 20px;
-  }
-}
-
-.left {
+.purchase { display: grid; gap: 18px; min-width: 0; container-type: inline-size; --step-pad: clamp(14px, 2.5vw, 24px); }
+.purchase-progress { border-block: 1px solid var(--line); }
+.purchase-progress ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.purchase-progress li {
+  padding: 9px 8px;
   display: flex;
-  flex-direction: column;
-  gap: var(--sp-4);
-  min-width: 0;
-}
-
-/* ---------- step shell ---------- */
-
-.step {
-  padding: var(--sp-4);
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
-}
-
-.step-head {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--sp-3);
-}
-
-.step-no {
-  width: 24px;
-  height: 24px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border-radius: var(--r-xs);
-  background: var(--acc-soft);
-  border: 1px solid var(--acc-line);
-  color: var(--acc);
-  font-size: var(--fs-11);
-  font-weight: var(--fw-bold);
-  margin-top: 1px;
-}
-
-.step-titles {
-  flex: 1;
-  min-width: 0;
-}
-
-.step-titles h2 {
-  font-size: var(--fs-14);
-  font-weight: var(--fw-bold);
-  letter-spacing: var(--ls-tight);
-  color: var(--ink-1);
-}
-
-.step-titles p {
-  margin-top: 2px;
-  font-size: var(--fs-11);
-  color: var(--ink-3);
-}
-
-/* ---------- account rail ---------- */
-
-.acc-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(238px, 1fr));
-  gap: var(--sp-2);
-  max-height: 230px;
-  overflow-y: auto;
-  padding-right: 2px;
-}
-
-.acc-chip {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  padding: 9px 11px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--line);
-  background: var(--glass-bg-2);
-  color: var(--ink-1);
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-  min-width: 0;
-  transition:
-    border-color var(--t),
-    background var(--t),
-    box-shadow var(--t);
-}
-
-.acc-chip:hover:not(:disabled) {
-  border-color: var(--line-strong);
-  background: var(--glass-bg-3);
-}
-
-.acc-chip.active {
-  border-color: var(--acc-line);
-  background: var(--acc-soft-2);
-  box-shadow: var(--sh-glow);
-}
-
-.acc-chip:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.avatar {
-  width: 26px;
-  height: 26px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--acc-soft);
-  border: 1px solid var(--acc-line);
-  color: var(--acc);
-  font-family: var(--font-mono);
-  font-size: var(--fs-11);
-  font-weight: var(--fw-bold);
-}
-
-.acc-txt {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-  flex: 1;
-  line-height: 1.4;
-}
-
-.acc-email {
-  font-size: var(--fs-12);
-  font-weight: var(--fw-semibold);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.acc-sub {
-  font-size: var(--fs-10);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.step-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
   flex-wrap: wrap;
-  padding-top: var(--sp-3);
-  border-top: 1px solid var(--line);
-}
-
-.country {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
-.country-input {
-  width: 76px;
-}
-
-.step-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
-.batch {
-  font-size: var(--fs-11);
-}
-
-/* ---------- number grid ---------- */
-
-.num-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
-  gap: var(--sp-2);
-}
-
-.cand {
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--glass-bg-2);
-  padding: var(--sp-3);
-  transition:
-    border-color var(--t),
-    background var(--t),
-    box-shadow var(--t);
-}
-
-.cand:hover {
-  border-color: var(--line-strong);
-}
-
-.cand.active {
-  border-color: var(--acc-line);
-  background: var(--acc-soft-2);
-  box-shadow: var(--sh-glow);
-}
-
-.cand-head {
-  display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  margin-bottom: var(--sp-2);
-}
-
-.cand-phone {
-  font-size: var(--fs-14);
-  font-weight: var(--fw-bold);
-  letter-spacing: 0.01em;
-  color: var(--ink-1);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cand-price {
-  font-size: var(--fs-11);
-  color: var(--ink-3);
-  flex: none;
-}
-
-.pkg-list {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.pkg {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  padding: 7px 9px;
-  border-radius: var(--r-xs);
-  border: 1px solid var(--line);
-  background: var(--glass-bg-2);
-  cursor: pointer;
-  font-size: var(--fs-11);
-  transition:
-    border-color var(--t),
-    background var(--t);
-}
-
-.pkg:hover:not(.disabled) {
-  border-color: var(--line-strong);
-}
-
-.pkg:focus-within {
-  outline: 2px solid var(--acc-1);
-  outline-offset: 1px;
-}
-
-.pkg.active {
-  border-color: var(--acc-line);
-  background: var(--acc-soft);
-}
-
-.pkg.disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.radio {
-  width: 13px;
-  height: 13px;
-  flex: none;
-  border-radius: 50%;
-  border: 1.5px solid var(--line-strong);
-  position: relative;
-  transition: border-color var(--t);
-}
-
-.pkg.active .radio {
-  border-color: var(--acc-1);
-}
-
-.pkg.active .radio::after {
-  content: '';
-  position: absolute;
-  inset: 2px;
-  border-radius: 50%;
-  background: var(--acc-1);
-}
-
-.pkg-name {
-  flex: 1;
+  gap: 1px 7px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  border-bottom: 2px solid transparent;
   color: var(--ink-2);
+  font-size: var(--fs-13, 13px);
 }
-
-.pkg.active .pkg-name {
-  color: var(--ink-1);
-  font-weight: var(--fw-semibold);
-}
-
-.pkg-price {
-  color: var(--ink-2);
-  font-size: var(--fs-11);
-  flex: none;
-}
-
-.badge {
-  flex: none;
-  font-size: var(--fs-10);
-  font-weight: var(--fw-bold);
-  letter-spacing: var(--ls-wide);
-  padding: 2px 5px;
-  border-radius: var(--r-xs);
-}
-
-.badge.brand {
-  background: var(--acc-soft);
-  border: 1px solid var(--acc-line);
-  color: var(--acc);
-}
-
-.badge.mute {
-  background: var(--mute-soft);
-  color: var(--ink-3);
-}
-
-.placeholder {
-  padding: 4px 0;
-}
-
-/* ---------- pay panel ---------- */
-
-.pay {
-  padding: var(--sp-4);
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
-}
-
-.pay-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-}
-
-.pay-head h2 {
-  font-size: var(--fs-14);
-  font-weight: var(--fw-bold);
-  letter-spacing: var(--ls-tight);
-  color: var(--ink-1);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.summary {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  margin: 0;
-}
-
-.summary > div {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--sp-3);
-}
-
-.summary dt {
-  font-size: var(--fs-11);
-  color: var(--ink-3);
-  flex: none;
-}
-
-.summary dd {
-  margin: 0;
-  font-size: var(--fs-12);
-  color: var(--ink-2);
-  text-align: right;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.amount-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  padding: 11px 0;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-}
-
-.amount-label {
-  font-size: var(--fs-11);
-  color: var(--ink-3);
-  letter-spacing: 0.02em;
-}
-
-.amount {
-  font-size: var(--fs-26);
-  font-weight: var(--fw-bold);
-  letter-spacing: var(--ls-tight);
-  line-height: 1.1;
-  color: var(--ink-1);
-}
-
-.amount.big {
-  font-size: var(--fs-34);
-}
-
-.hint {
-  font-size: var(--fs-11);
-  line-height: var(--lh-base);
-  color: var(--ink-3);
-}
-
-.order-no {
-  font-size: var(--fs-11);
-  margin-top: -6px;
-}
-
-.order-no .mono {
-  color: var(--ink-2);
-}
-
-.ring-wrap {
-  display: flex;
-  justify-content: center;
-  padding: 4px 0 2px;
-}
-
-.amount-block {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  text-align: center;
-}
-
-.amount-block .faint {
-  font-size: var(--fs-11);
-}
-
-.pay-actions {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-}
-
-.flex-1 {
-  flex: 1;
+.purchase-progress li + li { border-inline-start: 1px solid var(--line); }
+.purchase-progress li[aria-current='step'] { color: var(--acc); border-bottom-color: currentColor; font-weight: 700; }
+.step-index { font-size: var(--fs-12, 12px); }
+.purchase-columns { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.purchase-form, .summary-sheet, .payment-sheet {
   min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg, 12px);
+  background: var(--surface);
+}
+.step + .step { border-top: 1px solid var(--line); }
+.step-head { padding: var(--step-pad) var(--step-pad) 0; }
+.step-head-with-meta { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }
+.step-head h2, .summary-sheet h2 { margin: 3px 0 4px; }
+.step-head .faint, .pay-note, .source-form .faint { font-size: var(--fs-13, 13px); }
+.source-form, .candidate-pick { display: grid; align-items: end; gap: 12px; padding: var(--step-pad); }
+.source-form { grid-template-columns: minmax(0, 1fr) minmax(0, 8em) auto; }
+.source-field { display: grid; min-width: 0; gap: 5px; }
+.field-name { font-weight: 600; font-size: var(--fs-13, 13px); }
+.long-field { grid-column: 1 / -1; }
+.text-link { color: var(--acc); text-decoration: underline; text-underline-offset: 3px; }
+.account-select {
+  width: 100%; min-width: 0; min-height: 42px; padding: 7px 8px;
+  border: 1px solid var(--line-strong); border-radius: var(--r-sm, 8px);
+  background: var(--surface); color: var(--ink-1); font: inherit; font-size: var(--fs-13, 13px);
+}
+.account-select.mono { font-family: var(--font-mono); }
+.account-select:disabled { opacity: .65; }
+.packages { min-inline-size: 0; border: 0; padding: 0; margin: 0; }
+.packages legend { padding: 0; margin-bottom: 5px; }
+.package {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px;
+  border-top: 1px solid var(--line); min-height: 44px; padding: 7px 4px;
+  cursor: pointer; overflow-wrap: anywhere;
+}
+.package:last-child { border-bottom: 1px solid var(--line); }
+.package:has(:checked) { background: var(--acc-soft); }
+.package:hover:not(.unavailable) .package-label { color: var(--acc); }
+.package.unavailable { color: var(--ink-3); cursor: not-allowed; }
+.package input { margin: 0; flex: none; accent-color: var(--acc); }
+.package-label { flex: 1 1 9ch; min-width: 0; }
+.package-badge { font-size: var(--fs-12, 12px); }
+.recommended { color: var(--acc); }
+.summary-sheet, .payment-sheet { padding: var(--step-pad); }
+.summary-lines { margin: 10px 0 0; }
+.summary-lines > div, .summary-total { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.summary-lines dt { color: var(--ink-3); flex: none; }
+.summary-lines dd { min-width: 0; margin: 0; color: var(--ink-1); text-align: right; overflow-wrap: anywhere; }
+.summary-total strong { color: var(--ink-1); font-size: var(--fs-24, 24px); overflow-wrap: anywhere; }
+.summary-sheet .notice { align-items: flex-start; overflow-wrap: anywhere; margin-bottom: 10px; }
+.summary-sheet .notice > svg { flex: none; margin-top: 2px; }
+.summary-total { margin-bottom: 10px; }
+.summary-sheet .pay-note { margin-top: 9px; }
+.payment-sheet { display: grid; gap: 16px; max-width: 680px; overflow-wrap: anywhere; }
+.footer-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.payment-heading { scroll-margin-top: 120px; }
+
+@container (max-width: 850px) {
+  .source-form { grid-template-columns: minmax(0, 1fr) auto; }
+  .account-field { grid-column: 1 / -1; }
+  .country-field { max-width: 9em; }
+}
+@container (max-width: 640px) {
+  .purchase-columns { grid-template-columns: minmax(0, 1fr); }
+  .purchase-progress li { padding-inline: 6px; }
+}
+@media (pointer: coarse) {
+  .purchase :is(.btn, select) { min-height: 44px; }
 }
 </style>

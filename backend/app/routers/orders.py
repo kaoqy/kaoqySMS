@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..deps import audit, current_admin
 from ..errors import fail
+from ..expiry import expiry_iso, shanghai_now
 from ..models import Account, Admin, Number, Order
 from ..schemas import OrderIn
 from ..services import order as order_service
@@ -25,7 +26,7 @@ def _serialize(o: Order) -> dict:
         "out_trans_no": o.out_trans_no, "out_trade_no": o.out_trade_no,
         "status": o.status, "upstream_result_code": o.upstream_result_code,
         "error_msg": o.error_msg,
-        "expire_at": o.expire_at.isoformat() if o.expire_at else None,
+        "expire_at": expiry_iso(o.expire_at),
         "paid_at": o.paid_at.isoformat() if o.paid_at else None,
         "created_at": o.created_at.isoformat() if o.created_at else None,
     }
@@ -70,9 +71,10 @@ def get_order(order_no: str, db: Session = Depends(get_db),
         fail(404, "NOT_FOUND", "订单不存在")
     data = _serialize(order)
     number = db.get(Number, order.number_id) if order.number_id else None
+    now = shanghai_now()
     data["number"] = {"id": number.id, "phone_display": number.phone_display,
-                      "status": number.status, "is_public": number.is_public,
-                      "public_slug": number.public_slug} if number else None
+                      "status": number.effective_status(now), "is_public": number.is_public,
+                      "public_slug": number.public_slug, **number.validity(now)} if number else None
     return {"ok": True, "data": data}
 
 

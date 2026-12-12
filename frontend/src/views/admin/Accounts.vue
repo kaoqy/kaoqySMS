@@ -1,666 +1,420 @@
 <template>
-  <div class="accounts">
-    <div class="toolbar">
-      <div class="toolbar-left">
-        <AppInput
-          v-model="q"
-          icon="search"
-          size="sm"
-          placeholder="搜索邮箱 / 备注"
-          aria-label="搜索账号"
-          class="search"
-          @enter="load()"
-        />
-        <div class="pills" role="group" aria-label="按状态筛选">
-          <button
-            v-for="f in ACCOUNT_STATUS_FILTERS"
-            :key="f.value"
-            type="button"
-            class="pill-btn"
-            :class="{ active: status === f.value }"
-            :aria-pressed="status === f.value"
-            @click="setStatus(f.value)"
-          >
-            {{ f.label }}
-          </button>
+  <div class="account-registry">
+    <section class="account-sheet" aria-labelledby="account-registry-title" :aria-busy="loading">
+      <header class="account-head">
+        <div>
+          <p class="eyebrow">ACCOUNT REGISTRY</p>
+          <h2 id="account-registry-title" class="section-title">账号清单</h2>
         </div>
-      </div>
-      <div class="toolbar-right">
-        <span class="total faint">共 <strong class="mono">{{ total }}</strong> 个</span>
-        <AppButton size="sm" variant="ghost" :loading="loading" @click="load()">
-          <template #icon><Icon name="refresh" :size="14" /></template>
-          刷新
-        </AppButton>
-        <AppButton size="sm" variant="outline" @click="openManual">
-          <template #icon><Icon name="userPlus" :size="14" /></template>
-          + 手动添加
-        </AppButton>
-        <AppButton size="sm" variant="primary" @click="openRegister">
-          <template #icon><Icon name="sparkles" :size="14" /></template>
-          一键注册
-        </AppButton>
-      </div>
-    </div>
-
-    <div v-if="error" class="notice bad" role="alert">
-      <Icon name="alert" :size="15" />
-      <span>{{ error }}</span>
-      <button type="button" class="btn btn-sm btn-outline" @click="load()">重试</button>
-    </div>
-
-    <div v-if="loading && accounts.length === 0" class="list" aria-busy="true">
-      <div v-for="i in 4" :key="i" class="acc sk-row">
-        <div class="sk" style="height: 14px; width: 160px" />
-        <div class="sk" style="height: 10px; width: 240px; margin-top: 10px" />
-        <div class="sk" style="height: 6px; width: 100%; margin-top: 14px" />
-      </div>
-    </div>
-
-    <EmptyState
-      v-else-if="accounts.length === 0"
-      icon="users"
-      title="账号池还是空的"
-      hint="用「一键注册」让系统自动建邮箱、收验证码并完成注册；也可以手动填入已有邮箱与密码。"
-    >
-      <template #action>
-        <div class="empty-actions">
-          <AppButton variant="primary" size="sm" @click="openRegister">
-            <template #icon><Icon name="sparkles" :size="14" /></template>
-            一键注册
+        <div class="account-actions">
+          <AppButton size="sm" variant="outline" :loading="loading" @click="load()">
+            <template #icon><Icon name="refresh" :size="15" /></template>刷新
           </AppButton>
-          <AppButton variant="outline" size="sm" @click="openManual">
-            <template #icon><Icon name="userPlus" :size="14" /></template>
-            手动添加
+          <AppButton size="sm" variant="primary" @click="openManual">
+            <template #icon><Icon name="userPlus" :size="15" /></template>手动添加
           </AppButton>
+          <AppButton size="sm" variant="outline" @click="openRegister">一键注册</AppButton>
         </div>
+      </header>
+      <div class="account-filters">
+        <form class="search-form" role="search" @submit.prevent="applySearch">
+          <AppInput v-model="q" icon="search" type="search" placeholder="搜索邮箱或备注" aria-label="搜索邮箱或备注" />
+          <AppButton type="submit" size="sm" variant="outline">搜索</AppButton>
+        </form>
+        <DeskFilters :model-value="status" :options="ACCOUNT_STATUS_FILTERS" label="按账号状态筛选" @update:model-value="setStatus" />
+      </div>
+      <p v-if="!loading && !error" class="result-count faint" role="status">
+        显示 <strong class="mono">{{ accounts.length }}</strong> / <strong class="mono">{{ total }}</strong> 个账号
+        <template v-if="appliedQuery"> · 搜索「{{ appliedQuery }}」</template>
+      </p>
+      <DeskState v-if="error" kind="error" title="无法读取账号池" :hint="error">
+        <template #action><AppButton variant="outline" size="sm" @click="load()">重试</AppButton></template>
+      </DeskState>
+      <DeskState v-else-if="loading && !accounts.length" kind="loading" icon="clock" title="正在读取账号…" />
+      <DeskState v-else-if="!accounts.length" :icon="status || appliedQuery ? 'search' : 'users'" :title="status || appliedQuery ? '没有匹配的账号' : '尚无账号'" :hint="status || appliedQuery ? '可以清除筛选后重试。' : '可先手动添加已有账号，或使用清单上方的一键注册。'">
+        <template v-if="status || appliedQuery" #action><AppButton variant="outline" size="sm" @click="clearFilters">清除筛选</AppButton></template>
+      </DeskState>
+
+      <template v-if="accounts.length">
+        <div class="account-columns eyebrow" aria-hidden="true"><span>账号 / 状态</span><span>最近登录 / 保活</span><span>操作</span></div>
+        <ul class="account-list" role="list">
+          <li v-for="a in accounts" :key="a.id" class="account-row">
+            <div class="account-id">
+              <button type="button" class="account-link mono" aria-haspopup="dialog" :aria-label="`查看账号 ${a.email} 的详情`" @click="openDetail(a.id, a.email)">{{ a.email }}</button>
+              <div class="account-tags">
+                <span class="faint mono">#{{ a.id }}</span>
+                <StatusTag :status="a.status" />
+                <span v-if="a.has_password" class="faint">已存密码</span>
+                <span v-if="a.has_token" class="faint">已存 Token</span>
+              </div>
+              <p v-if="a.note" class="faint account-note">备注：{{ a.note }}</p>
+            </div>
+            <div class="account-status">
+              <div class="activity-fields faint">
+                <span>余额 <strong class="mono">{{ a.balance ?? '—' }}</strong></span>
+                <span>登录 <strong class="mono">{{ shortTime(a.last_login_at) }}</strong></span>
+                <span>保活 <strong class="mono">{{ shortTime(a.next_keepalive_at) }}</strong></span>
+              </div>
+              <p v-if="a.register_state !== 'none'" class="registration">
+                <span>注册：{{ registerLabel(a.register_state) }}</span>
+                <span v-if="registerProgress(a.register_state) > 0" class="faint mono">{{ registerProgress(a.register_state) }}/{{ REGISTER_STEPS.length }}</span>
+              </p>
+              <p v-if="a.last_error" class="row-error"><Icon name="alert" :size="14" /><span>最近错误：{{ a.last_error }}</span></p>
+            </div>
+            <div class="account-actions list-actions">
+              <AppButton size="sm" variant="outline" :loading="busy === `sync:${a.id}`" :disabled="!!busy" :aria-label="`同步 ${a.email} 的号码`" @click="sync(a)">同步号码</AppButton>
+              <AppButton size="sm" variant="ghost" :loading="busy === `relogin:${a.id}`" :disabled="!!busy" @click="relogin(a)">重新登录</AppButton>
+              <AppButton size="sm" variant="ghost" aria-haspopup="dialog" @click="openDetail(a.id, a.email)">详情与管理</AppButton>
+            </div>
+          </li>
+        </ul>
       </template>
-    </EmptyState>
+    </section>
 
-    <div v-else class="list">
-      <article v-for="a in accounts" :key="a.id" class="acc fade-up">
-        <div class="acc-main">
-          <span class="acc-id mono">#{{ a.id }}</span>
-          <button type="button" class="acc-body" :aria-label="`查看账号 ${a.email} 详情`" @click="openDetail(a)">
-            <div class="acc-top">
-              <span class="email mono" :title="a.email">{{ a.email }}</span>
-              <StatusTag :status="a.status" />
-              <span v-if="a.has_password" class="mini">密码</span>
-              <span v-if="a.has_token" class="mini ok">token</span>
-            </div>
-            <div class="acc-meta">
-              <span>余额 <strong class="mono">{{ a.balance ?? '—' }}</strong></span>
-              <span class="sep" aria-hidden="true">·</span>
-              <span>登录 {{ shortTime(a.last_login_at) }}</span>
-              <span class="sep" aria-hidden="true">·</span>
-              <span>保活 {{ shortTime(a.next_keepalive_at) }}</span>
-            </div>
-            <p v-if="a.note" class="note">{{ a.note }}</p>
-          </button>
-        </div>
-
-        <div class="acc-progress">
-          <ProgressSteps :state="a.register_state" />
-          <p v-if="a.last_error" class="err" :title="a.last_error">{{ a.last_error }}</p>
-        </div>
-
-        <div class="acc-actions">
-          <AppButton
-            size="sm"
-            variant="outline"
-            class="sync-btn"
-            :loading="busy === `sync:${a.id}`"
-            :aria-label="`同步 ${a.email} 的号码`"
-            title="从上游拉取该账号已购买的号码"
-            @click="sync(a)"
-          >
-            <template #icon><Icon name="sync" :size="14" /></template>
-            同步号码
-          </AppButton>
-          <AppButton
-            size="sm"
-            variant="ghost"
-            icon-only
-            aria-label="查看密码"
-            title="查看密码"
-            @click="openPassword(a)"
-          >
-            <Icon name="eye" :size="15" />
-          </AppButton>
-          <AppButton
-            size="sm"
-            variant="ghost"
-            icon-only
-            aria-label="重新登录"
-            title="重新登录"
-            :loading="busy === `relogin:${a.id}`"
-            @click="relogin(a)"
-          >
-            <Icon name="refresh" :size="15" />
-          </AppButton>
-          <AppButton
-            size="sm"
-            variant="ghost"
-            icon-only
-            aria-label="验证 token"
-            title="验证 token"
-            :loading="busy === `verify:${a.id}`"
-            @click="verify(a)"
-          >
-            <Icon name="shield" :size="15" />
-          </AppButton>
-          <AppButton
-            size="sm"
-            variant="ghost"
-            icon-only
-            aria-label="删除账号"
-            title="删除账号"
-            :loading="busy === `delete:${a.id}`"
-            @click="remove(a)"
-          >
-            <Icon name="trash" :size="15" />
-          </AppButton>
-        </div>
-      </article>
-    </div>
-
-    <!-- 账号详情抽屉 -->
-    <n-drawer v-model:show="showDetail" :width="452" placement="right">
-      <div class="drawer" role="dialog" aria-label="账号详情">
-        <header class="drawer-head">
-          <div class="drawer-titles">
-            <span class="caps">账号详情</span>
-            <h3 class="mono">{{ detail?.email ?? '加载中…' }}</h3>
-            <div class="row wrap" v-if="detail">
-              <StatusTag :status="detail.status" />
-              <span class="chip mono">#{{ detail.id }}</span>
-              <span v-if="detail.kitesim_user_id" class="chip mono">
-                uid {{ detail.kitesim_user_id }}
-              </span>
-            </div>
+    <AppModal v-model="showDetail" title="账号详情" :subtitle="detailEmail" wide>
+      <DeskState v-if="detailLoading" kind="loading" icon="clock" title="正在读取账号资料…" />
+      <DeskState v-else-if="detailError" kind="error" title="无法读取账号资料" :hint="detailError">
+        <template #action><AppButton variant="outline" size="sm" @click="openDetail(detailId, detailEmail)">重试</AppButton></template>
+      </DeskState>
+      <div v-else-if="detail" class="detail">
+        <header class="detail-summary">
+          <div class="account-tags">
+            <StatusTag :status="detail.status" />
+            <span class="mono faint">#{{ detail.id }}</span>
+            <span v-if="detail.kitesim_user_id" class="faint">UID <span class="mono">{{ detail.kitesim_user_id }}</span></span>
           </div>
-          <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="关闭详情" @click="showDetail = false">
-            <Icon name="x" :size="15" />
-          </button>
+          <dl class="detail-stats">
+            <div><dt>账号余额</dt><dd class="mono">{{ detail.balance ?? '—' }}</dd></div>
+            <div><dt>最近登录</dt><dd class="mono">{{ shortTime(detail.last_login_at) }}</dd></div>
+            <div><dt>下次保活</dt><dd class="mono">{{ shortTime(detail.next_keepalive_at) }}</dd></div>
+          </dl>
+          <p v-if="detail.last_error" class="notice bad" role="alert">{{ detail.last_error }}</p>
+          <div class="account-actions">
+            <AppButton variant="primary" size="sm" :loading="busy === `sync:${detail.id}`" :disabled="!!busy" @click="sync(detail)">同步号码</AppButton>
+            <AppButton variant="outline" size="sm" :loading="busy === `relogin:${detail.id}`" :disabled="!!busy" @click="relogin(detail)">重新登录</AppButton>
+            <AppButton variant="outline" size="sm" :loading="busy === `verify:${detail.id}`" :disabled="!!busy" @click="verify(detail)">验证 Token</AppButton>
+            <AppButton variant="ghost" size="sm" @click="openPassword(detail)">
+              <template #icon><Icon name="eye" :size="15" /></template>查看密码
+            </AppButton>
+          </div>
+          <p v-if="detailActionResult" class="notice" :class="detailActionTone" :role="detailActionTone === 'bad' ? 'alert' : 'status'">{{ detailActionResult }}</p>
         </header>
 
-        <div v-if="detailLoading" class="drawer-body" aria-busy="true">
-          <div class="sk" style="height: 44px" />
-          <div class="sk" style="height: 44px" />
-          <div class="sk" style="height: 120px" />
-        </div>
+        <section class="detail-section" aria-labelledby="account-phone-list">
+          <h4 id="account-phone-list">已购号码 <span class="faint mono">{{ detail.numbers.length }}</span></h4>
+          <ul v-if="detail.numbers.length" class="related-list" role="list">
+            <li v-for="n in detail.numbers" :key="n.id">
+              <RouterLink :to="`/admin/numbers/${n.id}`" class="mono related-link" @click="showDetail = false">{{ n.phone_display }}</RouterLink>
+              <StatusTag :status="n.status" />
+              <span v-if="n.is_public" class="faint">已公开</span>
+              <span v-if="n.expire_at" class="faint mono">{{ shortTime(n.expire_at, 'upstream') }} 到期</span>
+            </li>
+          </ul>
+          <p v-else class="faint">本地没有该账号的已购号码，可使用「同步号码」更新清单。</p>
+        </section>
 
-        <div v-else-if="detail" class="drawer-body">
-          <div class="kv">
-            <div class="kv-item">
-              <span class="caps">余额</span>
-              <strong class="mono">{{ detail.balance ?? '—' }}</strong>
-            </div>
-            <div class="kv-item">
-              <span class="caps">登录</span>
-              <strong class="mono small">{{ shortTime(detail.last_login_at) }}</strong>
-            </div>
-            <div class="kv-item">
-              <span class="caps">保活</span>
-              <strong class="mono small">{{ shortTime(detail.next_keepalive_at) }}</strong>
-            </div>
+        <form class="detail-section edit-form" @submit.prevent="saveEdit">
+          <h4>账号资料</h4>
+          <div class="field-grid">
+            <div class="form-field"><span>状态</span><AppSelect v-model="edit.status" :options="STATUS_OPTIONS" ariaLabel="账号状态" /></div>
+            <div class="form-field"><span>备注</span><AppInput v-model="edit.note" placeholder="可选" aria-label="账号备注" :disabled="saving" /></div>
           </div>
-
-          <p v-if="detail.last_error" class="notice bad">{{ detail.last_error }}</p>
-
-          <div class="drawer-actions">
-            <AppButton
-              variant="primary"
-              size="sm"
-              :loading="busy === `sync:${detail.id}`"
-              @click="sync(detail)"
-            >
-              <template #icon><Icon name="sync" :size="14" /></template>
-              同步号码
-            </AppButton>
-            <AppButton variant="outline" size="sm" :loading="busy === `relogin:${detail.id}`" @click="relogin(detail)">
-              <template #icon><Icon name="refresh" :size="14" /></template>
-              重新登录
-            </AppButton>
-            <AppButton variant="outline" size="sm" :loading="busy === `verify:${detail.id}`" @click="verify(detail)">
-              <template #icon><Icon name="shield" :size="14" /></template>
-              验证 token
-            </AppButton>
-            <AppButton variant="outline" size="sm" @click="openPassword(detail)">
-              <template #icon><Icon name="eye" :size="14" /></template>
-              查看密码
-            </AppButton>
+          <div class="account-actions">
+            <AppButton type="submit" variant="outline" size="sm" :loading="saving" :disabled="!!busy">保存修改</AppButton>
+            <AppButton variant="danger" size="sm" :loading="busy === `delete:${detail.id}`" :disabled="!!busy || saving" @click="confirmRemove(detail)">删除账号</AppButton>
           </div>
-
-          <section class="drawer-sec">
-            <div class="between">
-              <h4>已购号码</h4>
-              <span class="faint mono">{{ detail.numbers.length }}</span>
-            </div>
-            <ul v-if="detail.numbers.length > 0" class="num-list">
-              <li v-for="n in detail.numbers" :key="n.id" class="num-row">
-                <RouterLink :to="`/admin/numbers/${n.id}`" class="num-link mono">
-                  {{ n.phone_display }}
-                </RouterLink>
-                <StatusTag :status="n.status" />
-                <span v-if="n.is_public" class="chip">公开</span>
-                <span class="faint num-exp">{{ n.expire_at ? shortTime(n.expire_at) : '—' }}</span>
-              </li>
-            </ul>
-            <p v-else class="faint small">
-              本地还没有这个账号的号码。点「同步号码」从上游拉取。
-            </p>
-          </section>
-
-          <section class="drawer-sec">
-            <h4>编辑</h4>
-            <div class="field">
-              <span class="field-label">状态</span>
-              <AppSelect v-model="edit.status" :options="STATUS_OPTIONS" aria-label="账号状态" />
-            </div>
-            <div class="field">
-              <span class="field-label">备注</span>
-              <AppInput v-model="edit.note" placeholder="可选" aria-label="账号备注" />
-            </div>
-            <div class="row">
-              <AppButton variant="outline" size="sm" :loading="saving" @click="saveEdit">保存修改</AppButton>
-              <AppButton variant="danger" size="sm" @click="remove(detail)">删除账号</AppButton>
-            </div>
-          </section>
-        </div>
-      </div>
-    </n-drawer>
-
-    <!-- 查看密码 -->
-    <n-modal v-model:show="showPwd" :mask-closable="true">
-      <div class="modal" role="dialog" aria-label="账号密码">
-        <header class="modal-head">
-          <div>
-            <h3>账号密码</h3>
-            <p>{{ pwdTarget?.email ?? '' }}</p>
-          </div>
-          <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="关闭" @click="showPwd = false">
-            <Icon name="x" :size="15" />
-          </button>
-        </header>
-        <div class="modal-body">
-          <div v-if="pwdLoading" class="pwd-loading" aria-busy="true">
-            <div class="sk" style="height: 44px" />
-            <div class="sk" style="height: 44px" />
-          </div>
-          <div v-else-if="pwdError" class="notice bad" role="alert">
-            <Icon name="alert" :size="15" />
-            <span>{{ pwdError }}</span>
-          </div>
-          <template v-else-if="pwd">
-            <div class="field">
-              <span class="field-label">邮箱</span>
-              <div class="copy-row">
-                <span class="mono val">{{ pwd.email }}</span>
-                <CopyButton :text="pwd.email" label="复制" />
-              </div>
-            </div>
-            <div class="field">
-              <span class="field-label">密码（明文）</span>
-              <div class="copy-row">
-                <span class="mono val pw">{{ pwd.password }}</span>
-                <CopyButton :text="pwd.password" label="复制" />
-              </div>
-              <span class="field-hint">仅用于本地核对，请勿在公共环境展示。</span>
-            </div>
-          </template>
-        </div>
-        <footer class="modal-foot">
-          <AppButton v-if="pwdError" variant="outline" @click="retryPwd">重试</AppButton>
-          <AppButton variant="ghost" @click="showPwd = false">关闭</AppButton>
-        </footer>
-      </div>
-    </n-modal>
-
-    <!-- 手动添加 -->
-    <n-modal v-model:show="showManual" :mask-closable="true">
-      <div class="modal" role="dialog" aria-label="手动添加账号">
-        <header class="modal-head">
-          <div>
-            <h3>手动添加账号</h3>
-            <p>填入已存在的邮箱与密码，不走自动注册流程。</p>
-          </div>
-          <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="关闭" @click="showManual = false">
-            <Icon name="x" :size="15" />
-          </button>
-        </header>
-        <form class="modal-body" @submit.prevent="doManual">
-          <div class="field">
-            <span class="field-label">邮箱</span>
-            <AppInput
-              v-model="manual.email"
-              type="email"
-              mono
-              placeholder="someone@example.com"
-              aria-label="账号邮箱"
-            />
-          </div>
-          <div class="field">
-            <span class="field-label">密码</span>
-            <AppInput
-              v-model="manual.password"
-              type="password"
-              placeholder="账号密码"
-              aria-label="账号密码"
-            />
-          </div>
-          <div class="field-row">
-            <div class="field">
-              <span class="field-label">备注</span>
-              <AppInput v-model="manual.note" placeholder="可选，例如来源" aria-label="备注" />
-            </div>
-            <div class="field narrow">
-              <span class="field-label">国家</span>
-              <AppInput v-model="manual.country" mono placeholder="CA" aria-label="国家代码" />
-            </div>
-          </div>
-          <label class="switch-row">
-            <AppSwitch v-model="manual.try_login" size="sm" ariaLabel="添加后尝试登录" />
-            <span>
-              <strong>添加后立即尝试登录</strong>
-              <span class="faint">登录成功后会自动同步该账号已购买的号码</span>
-            </span>
-          </label>
+          <p v-if="detailSaveError" class="notice bad" role="alert">{{ detailSaveError }}</p>
         </form>
-        <footer class="modal-foot">
-          <AppButton variant="ghost" @click="showManual = false">取消</AppButton>
-          <AppButton variant="primary" :loading="adding" @click="doManual">添加账号</AppButton>
-        </footer>
       </div>
-    </n-modal>
+    </AppModal>
 
-    <!-- 一键注册 -->
-    <n-modal v-model:show="showRegister" :mask-closable="true">
-      <div class="modal" role="dialog" aria-label="一键注册账号">
-        <header class="modal-head">
-          <div>
-            <h3>一键注册账号</h3>
-            <p>串行执行，每个大约 20–60 秒。</p>
-          </div>
-          <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="关闭" @click="showRegister = false">
-            <Icon name="x" :size="15" />
-          </button>
-        </header>
-        <form class="modal-body" @submit.prevent="doRegister">
-          <div class="field-row">
-            <div class="field narrow">
-              <span class="field-label">数量</span>
-              <AppNumber v-model="reg.count" :min="1" :max="5" aria-label="注册数量" />
-              <span class="field-hint">1–5 个</span>
-            </div>
-            <div class="field narrow">
-              <span class="field-label">国家</span>
-              <AppInput v-model="reg.country" mono placeholder="CA" aria-label="国家代码" />
-            </div>
-          </div>
-          <div class="field">
-            <span class="field-label">密码</span>
-            <AppInput
-              v-model="reg.password"
-              type="password"
-              placeholder="8–15 位，留空自动生成"
-              aria-label="注册密码"
-            />
-          </div>
-          <div class="field">
-            <span class="field-label">邀请码</span>
-            <AppInput v-model="reg.invite" placeholder="可选" aria-label="邀请码" />
-          </div>
-          <div class="notice info">
-            <Icon name="info" :size="15" />
-            <span>
-              流程：temp-mail 建箱 → 发邮箱码 → 自动取码 → 图形验证码识别 → 提交注册 → 自动登录。进度会显示在列表的进度条里。
-            </span>
-          </div>
-        </form>
-        <footer class="modal-foot">
-          <AppButton variant="ghost" @click="showRegister = false">取消</AppButton>
-          <AppButton variant="primary" :loading="registering" @click="doRegister">开始注册</AppButton>
-        </footer>
-      </div>
-    </n-modal>
+    <AppModal v-model="showPwd" title="账号密码" :subtitle="pwdTarget?.email">
+      <p class="faint form-hint">查看明文密码会记入审计日志，请勿在公共环境展示。</p>
+      <DeskState v-if="pwdLoading" kind="loading" title="正在读取密码…" icon="lock" />
+      <DeskState v-else-if="pwdError" kind="error" title="无法读取密码" :hint="pwdError">
+        <template #action><AppButton variant="outline" size="sm" @click="fetchPassword">重试</AppButton></template>
+      </DeskState>
+      <dl v-else-if="pwd" class="password-values">
+        <div><dt>邮箱</dt><dd class="value-row"><span class="mono">{{ pwd.email }}</span><CopyButton :text="pwd.email" label="复制邮箱" /></dd></div>
+        <div><dt>明文密码</dt><dd class="value-row"><strong class="mono">{{ pwd.password }}</strong><CopyButton :text="pwd.password" label="复制密码" /></dd></div>
+      </dl>
+      <AppButton v-else variant="outline" class="reveal-button" @click="fetchPassword">
+        <template #icon><Icon name="eye" :size="15" /></template>显示明文密码
+      </AppButton>
+      <template #footer><AppButton variant="ghost" @click="showPwd = false">关闭</AppButton></template>
+    </AppModal>
+
+    <AppModal :model-value="showManual" title="手动添加账号" subtitle="录入已有邮箱和密码。" :close-on-backdrop="!adding" @update:model-value="(value) => { if (!adding) showManual = value }">
+      <form class="account-form" @submit.prevent="doManual">
+        <div class="form-field"><span>邮箱</span><AppInput v-model="manual.email" type="email" mono placeholder="name@example.com" aria-label="账号邮箱" :disabled="adding" /></div>
+        <div class="form-field"><span>密码</span><AppInput v-if="showManual" v-model="manual.password" type="password" aria-label="账号密码" :disabled="adding" /></div>
+        <div class="field-grid manual-grid">
+          <div class="form-field"><span>备注（可选）</span><AppInput v-model="manual.note" aria-label="备注" :disabled="adding" /></div>
+          <div class="form-field"><span>国家代码</span><AppInput v-model="manual.country" mono placeholder="CA" aria-label="国家代码" :disabled="adding" /></div>
+        </div>
+        <div class="form-switch">
+          <AppSwitch v-model="manual.try_login" ariaLabel="添加后尝试登录" :disabled="adding" />
+          <div><strong>添加后尝试登录</strong><p class="faint form-hint">登录成功后，后台会同步该账号的已购号码。</p></div>
+        </div>
+        <p v-if="manualError" class="notice bad" role="alert">{{ manualError }}</p>
+        <div class="form-actions"><AppButton variant="ghost" :disabled="adding" @click="showManual = false">取消</AppButton><AppButton type="submit" variant="primary" :loading="adding">添加账号</AppButton></div>
+      </form>
+    </AppModal>
+
+    <AppModal :model-value="showRegister" title="一键注册账号" subtitle="提交后进入现有后台任务，可回到账号清单查看进度。" :close-on-backdrop="!registering" @update:model-value="(value) => { if (!registering) showRegister = value }">
+      <form class="account-form" @submit.prevent="doRegister">
+        <div class="field-grid">
+          <div class="form-field"><span>数量（1–5 个）</span><AppNumber v-model="reg.count" :min="1" :max="5" ariaLabel="注册数量" :disabled="registering" /></div>
+          <div class="form-field"><span>国家代码</span><AppInput v-model="reg.country" mono placeholder="CA" aria-label="国家代码" :disabled="registering" /></div>
+        </div>
+        <div class="form-field"><span>密码（可选）</span><AppInput v-if="showRegister" v-model="reg.password" type="password" placeholder="8–15 位，留空自动生成" aria-label="注册密码" :disabled="registering" /></div>
+        <div class="form-field"><span>邀请码（可选）</span><AppInput v-model="reg.invite" aria-label="邀请码" :disabled="registering" /></div>
+        <p v-if="registerError" class="notice bad" role="alert">{{ registerError }}</p>
+        <div class="form-actions"><AppButton variant="ghost" :disabled="registering" @click="showRegister = false">取消</AppButton><AppButton type="submit" variant="primary" :loading="registering">开始注册</AppButton></div>
+      </form>
+    </AppModal>
+
+    <AppModal v-model="showRemove" title="删除账号？" :subtitle="removeTarget?.email" :close-on-backdrop="false">
+      <p>删除后无法撤销。仍有生效号码的账号不能在此处删除。</p>
+      <template #footer>
+        <AppButton variant="ghost" @click="showRemove = false">保留账号</AppButton>
+        <AppButton variant="danger" :disabled="!!busy || saving" @click="remove">删除账号</AppButton>
+      </template>
+    </AppModal>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { NDrawer, NModal, useDialog, useMessage } from 'naive-ui'
+import { useMessage } from 'naive-ui'
 import AppButton from '@/components/AppButton.vue'
 import AppInput from '@/components/AppInput.vue'
+import AppModal from '@/components/AppModal.vue'
 import AppNumber from '@/components/AppNumber.vue'
 import AppSelect from '@/components/AppSelect.vue'
 import AppSwitch from '@/components/AppSwitch.vue'
 import CopyButton from '@/components/CopyButton.vue'
-import EmptyState from '@/components/EmptyState.vue'
+import DeskFilters from '@/components/admin/DeskFilters.vue'
+import DeskState from '@/components/admin/DeskState.vue'
 import Icon from '@/components/Icon.vue'
-import ProgressSteps from '@/components/ProgressSteps.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { apiDelete, apiGet, apiPatch, apiPost, ApiError } from '@/api/client'
-import type {
-  Account,
-  AccountDetail,
-  AccountPassword,
-  ManualAccountResult,
-  Paged,
-  SyncResult,
-} from '@/api/types'
-import { ACCOUNT_STATUS_FILTERS } from '@/utils/labels'
+import type { Account, AccountDetail, AccountPassword, ManualAccountResult, Paged, SyncResult } from '@/api/types'
+import { ACCOUNT_STATUS_FILTERS, REGISTER_STEPS, registerLabel, registerProgress } from '@/utils/labels'
 import { shortTime } from '@/utils/time'
 
 const message = useMessage()
-const dialog = useDialog()
-
 const accounts = ref<Account[]>([])
 const total = ref(0)
-const loading = ref(false)
+const loading = ref(true)
 const error = ref('')
 const status = ref('')
 const q = ref('')
+const appliedQuery = ref('')
 const busy = ref<string | null>(null)
-
 const showPwd = ref(false)
 const pwdLoading = ref(false)
 const pwdError = ref('')
 const pwd = ref<AccountPassword | null>(null)
 const pwdTarget = ref<Account | null>(null)
-
 const showManual = ref(false)
 const adding = ref(false)
+const manualError = ref('')
 const manual = ref({ email: '', password: '', note: '', country: 'CA', try_login: true })
-
 const showRegister = ref(false)
 const registering = ref(false)
+const registerError = ref('')
 const reg = ref({ count: 1, password: '', invite: '', country: 'CA' })
-
 const showDetail = ref(false)
 const detailLoading = ref(false)
+const detailError = ref('')
+const detailSaveError = ref('')
+const detailActionResult = ref('')
+const detailActionTone = ref<'ok' | 'warn' | 'bad'>('ok')
+const detailId = ref<number | null>(null)
+const detailEmail = ref('')
 const detail = ref<AccountDetail | null>(null)
 const edit = ref({ status: 'active', note: '' })
 const saving = ref(false)
-
-const STATUS_OPTIONS = [
-  { label: 'active（正常）', value: 'active' },
-  { label: 'need_relogin（需重登）', value: 'need_relogin' },
-  { label: 'banned（封禁）', value: 'banned' },
-  { label: 'disabled（停用）', value: 'disabled' },
-]
-
+const showRemove = ref(false)
+const removeTarget = ref<Account | null>(null)
+const STATUS_OPTIONS = ACCOUNT_STATUS_FILTERS.filter((option) => option.value !== '')
 let timer: number | undefined
+let listVersion = 0
+let detailVersion = 0
+let pwdVersion = 0
+let silentLoading = false
 
 async function load(silent = false) {
-  if (loading.value && !silent) return
-  if (!silent) loading.value = true
-  error.value = ''
+  if (silent && (loading.value || silentLoading)) return
+  if (silent) silentLoading = true
+  else {
+    loading.value = true
+    error.value = ''
+  }
+  const version = ++listVersion
   try {
     const data = await apiGet<Paged<Account>>('/admin/accounts', {
-      page: 1,
-      size: 100,
-      status: status.value || undefined,
-      q: q.value.trim() || undefined,
+      page: 1, size: 100, status: status.value || undefined, q: appliedQuery.value || undefined,
     })
+    if (version !== listVersion) return
     accounts.value = data.items
     total.value = data.total
+    error.value = ''
   } catch (err) {
-    if (!silent) error.value = err instanceof ApiError ? err.message : '加载账号失败'
+    if (!silent && version === listVersion) error.value = err instanceof ApiError ? err.message : '加载账号失败'
   } finally {
-    if (!silent) loading.value = false
+    if (silent) silentLoading = false
+    else if (version === listVersion) loading.value = false
   }
 }
 
-function setStatus(v: string) {
-  status.value = v
+function applySearch() {
+  if (appliedQuery.value !== q.value.trim()) accounts.value = []
+  appliedQuery.value = q.value.trim()
   void load()
 }
 
-function openManual() {
-  manual.value = { email: '', password: '', note: '', country: 'CA', try_login: true }
-  showManual.value = true
+function setStatus(value: string) {
+  if (status.value === value) return
+  status.value = value
+  accounts.value = []
+  applySearch()
 }
 
-function openRegister() {
-  reg.value = { count: 1, password: '', invite: '', country: 'CA' }
-  showRegister.value = true
+function clearFilters() {
+  status.value = ''
+  q.value = ''
+  accounts.value = []
+  applySearch()
 }
 
-/* ---------- 详情抽屉 ---------- */
-
-async function openDetail(a: Account) {
+async function openDetail(id: number | null, email: string) {
+  if (id === null) return
+  const version = ++detailVersion
+  detailId.value = id
+  detailEmail.value = email
   showDetail.value = true
   detailLoading.value = true
+  detailError.value = ''
+  detailSaveError.value = ''
+  detailActionResult.value = ''
   detail.value = null
-  edit.value = { status: a.status, note: a.note ?? '' }
   try {
-    const data = await apiGet<AccountDetail>(`/admin/accounts/${a.id}`)
+    const data = await apiGet<AccountDetail>(`/admin/accounts/${id}`)
+    if (version !== detailVersion) return
     detail.value = data
     edit.value = { status: data.status, note: data.note ?? '' }
   } catch (err) {
-    message.error(err instanceof ApiError ? err.message : '加载账号详情失败')
+    if (version === detailVersion) detailError.value = err instanceof ApiError ? err.message : '加载账号详情失败'
   } finally {
-    detailLoading.value = false
+    if (version === detailVersion) detailLoading.value = false
   }
 }
 
 async function refreshDetail(id: number) {
-  if (!showDetail.value) return
+  if (!showDetail.value || detail.value?.id !== id) return
+  const version = detailVersion
   try {
-    const data = await apiGet<AccountDetail>(`/admin/accounts/${id}`)
-    detail.value = data
+    const result = await apiGet<AccountDetail>(`/admin/accounts/${id}`)
+    if (!showDetail.value || version !== detailVersion || detail.value?.id !== id) return
+    if (edit.value.status === detail.value.status) edit.value.status = result.status
+    if (edit.value.note === (detail.value.note ?? '')) edit.value.note = result.note ?? ''
+    detail.value = result
   } catch {
-    /* 详情刷新失败不打断主流程 */
+    // Detail refresh failure does not roll back the completed account action.
   }
 }
 
 async function saveEdit() {
   const d = detail.value
-  if (!d || saving.value) return
+  if (!d || saving.value || busy.value) return
+  const version = detailVersion
   saving.value = true
+  detailSaveError.value = ''
   try {
     const updated = await apiPatch<Account>(`/admin/accounts/${d.id}`, {
-      status: edit.value.status,
-      note: edit.value.note.trim(),
+      status: edit.value.status, note: edit.value.note.trim(),
     })
-    detail.value = { ...d, ...updated }
-    message.success('已保存')
-    await load(true)
+    if (version === detailVersion && showDetail.value) detail.value = { ...d, ...updated }
+    announceAccountAction(d.id, '账号资料已保存', 'ok')
+    await load()
   } catch (err) {
-    message.error(err instanceof ApiError ? err.message : '保存失败')
+    const text = err instanceof ApiError ? err.message : '保存账号资料失败'
+    if (version === detailVersion && showDetail.value) detailSaveError.value = text
+    else message.error(text)
   } finally {
     saving.value = false
   }
 }
 
-/* ---------- 同步号码 ---------- */
-
-async function sync(a: Account): Promise<SyncResult | null> {
-  if (busy.value) return null
-  busy.value = `sync:${a.id}`
-  try {
-    const r = await apiPost<SyncResult>(`/admin/accounts/${a.id}/sync-numbers`)
-    message.success(`同步完成：新增 ${r.imported} / 更新 ${r.updated} / 共 ${r.total}`)
-    await load(true)
-    await refreshDetail(a.id)
-    return r
-  } catch (err) {
-    message.error(err instanceof ApiError ? `同步失败：${err.message}` : '同步失败')
-    return null
-  } finally {
-    busy.value = null
-  }
-}
-
-/* ---------- 密码 ---------- */
-
 function openPassword(a: Account) {
   pwdTarget.value = a
-  pwd.value = null
-  pwdError.value = ''
-  pwdLoading.value = true
   showPwd.value = true
-  void fetchPassword(a.id)
 }
 
-async function fetchPassword(id: number) {
+async function fetchPassword() {
+  if (!showPwd.value || !pwdTarget.value || pwdLoading.value) return
+  const version = ++pwdVersion
   pwdLoading.value = true
   pwdError.value = ''
   try {
-    pwd.value = await apiGet<AccountPassword>(`/admin/accounts/${id}/password`)
+    const data = await apiGet<AccountPassword>(`/admin/accounts/${pwdTarget.value.id}/password`)
+    if (version === pwdVersion) pwd.value = data
   } catch (err) {
-    pwdError.value = err instanceof ApiError ? err.message : '获取密码失败'
-    message.error(pwdError.value)
+    if (version === pwdVersion) pwdError.value = err instanceof ApiError ? err.message : '读取密码失败'
   } finally {
-    pwdLoading.value = false
+    if (version === pwdVersion) pwdLoading.value = false
   }
 }
 
-function retryPwd() {
-  if (pwdTarget.value) void fetchPassword(pwdTarget.value.id)
+watch(showPwd, (open) => {
+  if (open) return
+  pwdVersion++
+  pwd.value = null
+  pwdTarget.value = null
+  pwdError.value = ''
+  pwdLoading.value = false
+}, { flush: 'sync' })
+
+function openManual() {
+  manual.value = { email: '', password: '', note: '', country: 'CA', try_login: true }
+  manualError.value = ''
+  showManual.value = true
 }
 
-/* ---------- 添加 / 注册 ---------- */
+function openRegister() {
+  reg.value = { count: 1, password: '', invite: '', country: 'CA' }
+  registerError.value = ''
+  showRegister.value = true
+}
+
+watch(showManual, (open) => { if (!open) manual.value.password = '' }, { flush: 'sync' })
+watch(showRegister, (open) => { if (!open) reg.value.password = '' }, { flush: 'sync' })
 
 async function doManual() {
   if (adding.value) return
   if (!manual.value.email.trim() || !manual.value.password) {
-    message.warning('请填写邮箱和密码')
+    manualError.value = '请填写邮箱和密码。'
     return
   }
   adding.value = true
+  manualError.value = ''
+  const tryLogin = manual.value.try_login
   try {
     const data = await apiPost<ManualAccountResult>('/admin/accounts', {
-      email: manual.value.email.trim(),
-      password: manual.value.password,
-      note: manual.value.note.trim() || undefined,
-      country: manual.value.country.trim() || undefined,
-      try_login: manual.value.try_login,
+      email: manual.value.email.trim(), password: manual.value.password,
+      note: manual.value.note.trim() || undefined, country: manual.value.country.trim() || undefined,
+      try_login: tryLogin,
     })
-    const login = data.login
-    if (login && login.ok) {
-      message.success(login.message || '添加成功，已登录')
-      showManual.value = false
-      // 登录成功 → 自动同步该账号已有的号码（修「看不到已购号码」）
-      busy.value = `sync:${data.account.id}`
-      try {
-        const r = await apiPost<SyncResult>(`/admin/accounts/${data.account.id}/sync-numbers`)
-        message.success(`已同步号码：新增 ${r.imported} / 更新 ${r.updated} / 共 ${r.total}`)
-      } catch (err) {
-        message.warning(
-          err instanceof ApiError ? `账号已添加，但同步失败：${err.message}` : '账号已添加，但同步失败',
-        )
-      } finally {
-        busy.value = null
-      }
-    } else {
-      message.warning((login && login.message) || '已添加，但登录失败')
-      showManual.value = false
-    }
+    showManual.value = false
+    if (data.login?.ok) message.success(data.login.message || '已添加并登录')
+    else if (tryLogin) message.warning(data.login?.message || '已添加，但登录失败')
+    else message.success('已添加账号，未尝试登录')
     await load()
   } catch (err) {
-    message.error(err instanceof ApiError ? err.message : '添加失败')
+    manualError.value = err instanceof ApiError ? err.message : '添加账号失败'
   } finally {
     adding.value = false
   }
@@ -669,77 +423,88 @@ async function doManual() {
 async function doRegister() {
   if (registering.value) return
   registering.value = true
+  registerError.value = ''
   try {
     await apiPost<{ task_id: string; account_ids: number[] }>('/admin/accounts/register', {
-      count: reg.value.count,
-      password: reg.value.password.trim() || null,
-      invite: reg.value.invite.trim() || undefined,
-      country: reg.value.country.trim() || undefined,
+      count: reg.value.count, password: reg.value.password.trim() || null,
+      invite: reg.value.invite.trim() || undefined, country: reg.value.country.trim() || undefined,
     })
     showRegister.value = false
-    message.success('已开始注册，进度会在列表里实时更新')
+    message.success('注册任务已提交，可在账号清单查看进度')
     await load()
   } catch (err) {
-    message.error(err instanceof ApiError ? err.message : '注册失败')
+    registerError.value = err instanceof ApiError ? err.message : '提交注册任务失败'
   } finally {
     registering.value = false
   }
 }
 
-/* ---------- 单个操作 ---------- */
+type AccountActionResult = { text: string; tone?: 'ok' | 'warn' | 'bad' }
 
-async function relogin(a: Account) {
-  const key = `relogin:${a.id}`
-  if (busy.value) return
-  busy.value = key
+function announceAccountAction(id: number, text: string, tone: NonNullable<AccountActionResult['tone']>) {
+  if (showDetail.value && detailId.value === id) {
+    detailActionResult.value = text
+    detailActionTone.value = tone
+  } else if (tone === 'bad') message.error(text)
+  else if (tone === 'warn') message.warning(text)
+  else message.success(text)
+}
+
+async function runAccountAction(action: string, a: Account, run: () => Promise<AccountActionResult>, fallback: string) {
+  if (busy.value || saving.value) return
+  busy.value = `${action}:${a.id}`
+  detailActionResult.value = ''
   try {
+    const result = await run()
+    announceAccountAction(a.id, result.text, result.tone ?? 'ok')
+    await Promise.all([load(), refreshDetail(a.id)])
+  } catch (err) {
+    announceAccountAction(a.id, err instanceof ApiError ? err.message : fallback, 'bad')
+  } finally {
+    busy.value = null
+  }
+}
+
+function sync(a: Account) {
+  return runAccountAction('sync', a, async () => {
+    const result = await apiPost<SyncResult>(`/admin/accounts/${a.id}/sync-numbers`)
+    return { text: `同步完成：新增 ${result.imported} / 更新 ${result.updated} / 共 ${result.total}` }
+  }, '同步号码失败')
+}
+
+function relogin(a: Account) {
+  return runAccountAction('relogin', a, async () => {
     await apiPost(`/admin/accounts/${a.id}/relogin`)
-    message.success('已重新登录')
-    await load(true)
-    await refreshDetail(a.id)
-  } catch (err) {
-    message.error(err instanceof ApiError ? err.message : '登录失败')
-  } finally {
-    busy.value = null
-  }
+    return { text: '账号已重新登录' }
+  }, '重新登录失败')
 }
 
-async function verify(a: Account) {
-  if (busy.value) return
-  busy.value = `verify:${a.id}`
-  try {
+function verify(a: Account) {
+  return runAccountAction('verify', a, async () => {
     const data = await apiPost<{ valid: boolean; message?: string }>(`/admin/accounts/${a.id}/verify`)
-    if (data.valid) message.success('token 有效')
-    else message.warning(data.message || 'token 已失效')
-    await load(true)
-  } catch (err) {
-    message.error(err instanceof ApiError ? err.message : '验证失败')
-  } finally {
-    busy.value = null
-  }
+    return data.valid ? { text: 'Token 有效' } : { text: data.message || 'Token 已失效', tone: 'warn' }
+  }, '验证 Token 失败')
 }
 
-function remove(a: Account) {
-  dialog.warning({
-    title: '删除账号',
-    content: `确认删除账号 ${a.email}？该操作不可撤销。`,
-    positiveText: '删除',
-    negativeText: '取消',
-    onPositiveClick: () => {
-      void doRemove(a)
-    },
-  })
+function confirmRemove(a: Account) {
+  if (busy.value || saving.value) return
+  removeTarget.value = a
+  showRemove.value = true
 }
 
-async function doRemove(a: Account) {
+async function remove() {
+  const a = removeTarget.value
+  if (!a || busy.value || saving.value) return
+  showRemove.value = false
   busy.value = `delete:${a.id}`
   try {
     await apiDelete(`/admin/accounts/${a.id}`)
-    message.success('已删除')
-    if (detail.value?.id === a.id) showDetail.value = false
+    message.success('账号已删除')
+    if (detailId.value === a.id) showDetail.value = false
     await load()
   } catch (err) {
-    message.error(err instanceof ApiError ? err.message : '删除失败')
+    const text = err instanceof ApiError ? err.status === 409 ? '该账号仍有生效号码，无法删除。' : err.message : '删除账号失败'
+    announceAccountAction(a.id, text, 'bad')
   } finally {
     busy.value = null
   }
@@ -747,499 +512,74 @@ async function doRemove(a: Account) {
 
 onMounted(() => {
   void load()
-  timer = window.setInterval(() => {
-    if (!document.hidden) void load(true)
-  }, 8000)
+  timer = window.setInterval(() => { if (!document.hidden) void load(true) }, 8000)
 })
-
-onUnmounted(() => {
-  if (timer) window.clearInterval(timer)
-})
+onUnmounted(() => { if (timer !== undefined) window.clearInterval(timer) })
 </script>
 
 <style scoped>
-.accounts {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
-}
-
-.toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  flex-wrap: wrap;
-}
-
-.toolbar-left {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
-.toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  flex-wrap: wrap;
-}
-
-.search {
-  width: 200px;
-}
-
-.total {
-  font-size: var(--fs-11);
-  margin-right: 2px;
-}
-
-.total strong {
-  color: var(--ink-1);
-  font-size: var(--fs-12);
-}
-
-.pills {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px;
-  border-radius: var(--r-full);
-  background: var(--glass-bg-2);
-  border: 1px solid var(--line);
-}
-
-.pill-btn {
-  height: 26px;
-  padding: 0 11px;
-  border: 0;
-  border-radius: var(--r-full);
-  background: transparent;
-  color: var(--ink-2);
-  font-family: inherit;
-  font-size: var(--fs-12);
-  font-weight: var(--fw-medium);
-  cursor: pointer;
-  white-space: nowrap;
-  transition:
-    background var(--t),
-    color var(--t);
-}
-
-.pill-btn:hover {
-  color: var(--ink-1);
-}
-
-.pill-btn.active {
-  background: var(--acc-soft);
-  color: var(--acc);
-  font-weight: var(--fw-semibold);
-}
-
-/* ---------- list ---------- */
-
-.list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-}
-
-.acc {
-  display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--sp-4);
-  padding: 13px 15px;
-  border-radius: var(--r-md);
-  background: var(--glass-bg);
-  backdrop-filter: blur(var(--blur-md));
-  -webkit-backdrop-filter: blur(var(--blur-md));
-  border: 1px solid var(--line);
-  box-shadow: var(--sh-1);
-  transition:
-    border-color var(--t),
-    background var(--t);
-}
-
-.acc:hover {
-  border-color: var(--acc-line);
-}
-
-.sk-row {
-  display: block;
-  padding: 18px;
-}
-
-.acc-main {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--sp-3);
-  min-width: 0;
-}
-
-.acc-id {
-  flex: none;
-  font-size: var(--fs-11);
-  color: var(--ink-3);
-  padding: 3px 7px;
-  border-radius: var(--r-xs);
-  background: var(--glass-bg-2);
-  border: 1px solid var(--line);
-  margin-top: 1px;
-}
-
-.acc-body {
-  min-width: 0;
-  flex: 1;
-  display: block;
-  text-align: left;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font-family: inherit;
-  cursor: pointer;
-  border-radius: var(--r-xs);
-}
-
-.acc-top {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  flex-wrap: wrap;
-}
-
-.email {
-  font-size: var(--fs-13);
-  font-weight: var(--fw-semibold);
-  color: var(--ink-1);
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mini {
-  font-size: var(--fs-10);
-  font-weight: var(--fw-semibold);
-  letter-spacing: var(--ls-wide);
-  padding: 2px 6px;
-  border-radius: var(--r-xs);
-  background: var(--glass-bg-2);
-  border: 1px solid var(--line);
-  color: var(--ink-3);
-}
-
-.mini.ok {
-  background: var(--ok-soft);
-  border-color: color-mix(in srgb, var(--ok) 28%, transparent);
-  color: var(--ok);
-}
-
-.acc-meta {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-  margin-top: 5px;
-  font-size: var(--fs-11);
-  color: var(--ink-3);
-}
-
-.acc-meta strong {
-  color: var(--ink-2);
-}
-
-.sep {
-  opacity: 0.5;
-}
-
-.note {
-  margin-top: 5px;
-  font-size: var(--fs-11);
-  color: var(--ink-3);
-  line-height: var(--lh-snug);
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-}
-
-.acc-progress {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.err {
-  font-size: var(--fs-10);
-  color: var(--bad);
-  line-height: 1.4;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.acc-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.sync-btn {
-  margin-right: 2px;
-}
-
-.acc-actions .btn {
-  color: var(--ink-3);
-}
-
-.acc-actions .btn:hover {
-  color: var(--ink-1);
-  background: var(--glass-bg-2);
-}
-
-.sync-btn {
-  color: var(--ink-2);
-}
-
-/* ---------- drawer ---------- */
-
-.drawer {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  background: var(--surface);
-}
-
-.drawer-head {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--sp-3);
-  padding: var(--sp-5);
-  border-bottom: 1px solid var(--line);
-}
-
-.drawer-titles {
-  min-width: 0;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.drawer-titles h3 {
-  font-size: var(--fs-16);
-  font-weight: var(--fw-bold);
-  letter-spacing: var(--ls-tight);
-  color: var(--ink-1);
-  word-break: break-all;
-}
-
-.drawer-body {
-  padding: var(--sp-5);
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-4);
-  overflow-y: auto;
-}
-
-.kv {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--sp-2);
-}
-
-.kv-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border-radius: var(--r-sm);
-  background: var(--glass-bg-2);
-  border: 1px solid var(--line);
-}
-
-.kv-item strong {
-  font-size: var(--fs-14);
-  font-weight: var(--fw-bold);
-  color: var(--ink-1);
-}
-
-.kv-item strong.small {
-  font-size: var(--fs-12);
-}
-
-.drawer-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-2);
-}
-
-.drawer-sec {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  padding-top: var(--sp-3);
-  border-top: 1px solid var(--line);
-}
-
-.drawer-sec h4 {
-  font-size: var(--fs-12);
-  font-weight: var(--fw-bold);
-  letter-spacing: var(--ls-wide);
-  text-transform: uppercase;
-  color: var(--ink-3);
-}
-
-.num-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.num-row {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  padding: 8px 10px;
-  border-radius: var(--r-sm);
-  background: var(--glass-bg-2);
-  border: 1px solid var(--line);
-}
-
-.num-link {
-  font-size: var(--fs-12);
-  font-weight: var(--fw-semibold);
-  color: var(--acc);
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.num-exp {
-  font-size: var(--fs-10);
-  white-space: nowrap;
-}
-
-.small {
-  font-size: var(--fs-11);
-  line-height: var(--lh-base);
-}
-
-/* ---------- modal bits ---------- */
-
-.pwd-loading {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-}
-
-.copy-row {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  padding: 10px 12px;
-  border-radius: var(--r-sm);
-  background: var(--glass-bg-2);
-  border: 1px solid var(--line);
-}
-
-.val {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--fs-13);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pw {
-  font-size: var(--fs-14);
-  font-weight: var(--fw-bold);
-  letter-spacing: 0.06em;
-  color: var(--acc);
-}
-
-.field-row {
-  display: flex;
-  gap: var(--sp-3);
-}
-
-.field-row .field {
-  flex: 1;
-}
-
-.field-row .field.narrow {
-  flex: 0 0 96px;
-}
-
-.switch-row {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--sp-2);
-  padding: 12px;
-  border-radius: var(--r-sm);
-  background: var(--glass-bg-2);
-  border: 1px solid var(--line);
-  cursor: pointer;
-}
-
-.switch-row > span {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  line-height: 1.45;
-}
-
-.switch-row strong {
-  font-size: var(--fs-12);
-  font-weight: var(--fw-semibold);
-  color: var(--ink-1);
-}
-
-.switch-row .faint {
-  font-size: var(--fs-11);
-}
-
-.empty-actions {
-  display: flex;
-  gap: var(--sp-2);
-  flex-wrap: wrap;
-  justify-content: center;
-}
-
-@media (max-width: 900px) {
-  .acc {
-    grid-template-columns: minmax(0, 1fr);
-    row-gap: var(--sp-3);
-  }
-
-  .acc-progress {
-    grid-row: 2;
-  }
-
-  .acc-actions {
-    flex-wrap: wrap;
-  }
-}
-
-@media (max-width: 560px) {
-  .search {
-    width: 100%;
-  }
-
-  .toolbar-left {
-    width: 100%;
-  }
-
-  .pills {
-    overflow-x: auto;
-    max-width: 100%;
-  }
-}
+.account-registry { min-width: 0; container-type: inline-size; }
+.account-sheet {
+  --account-pad: clamp(14px, 2vw, 24px);
+  --account-columns: minmax(0, 1.75fr) minmax(0, 1.2fr) minmax(0, 1.28fr);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg, 12px); min-width: 0;
+}
+.account-head, .account-filters { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; border-bottom: 1px solid var(--line); padding-inline: var(--account-pad); }
+.account-head { padding-block: 15px; }
+.account-head h2 { margin-top: 3px; }
+.account-filters { padding-top: 6px; }
+.search-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; flex: 0 1 300px; min-width: 0; }
+.account-actions, .account-tags, .activity-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; min-width: 0; }
+.result-count { padding: 8px var(--account-pad); overflow-wrap: anywhere; }
+.result-count, .account-tags, .activity-fields, .account-note, .registration, .row-error, .form-hint, .detail-stats dt { font-size: var(--fs-13, 13px); }
+.account-columns, .account-row { display: grid; grid-template-columns: var(--account-columns); gap: 8px 14px; padding-inline: var(--account-pad); min-width: 0; }
+.account-columns { padding-block: 8px; background: var(--bg); border-block: 1px solid var(--line); }
+.account-row { align-items: start; padding-block: 13px; overflow-wrap: anywhere; }
+.account-row + .account-row { border-top: 1px solid var(--line); }
+.account-link { text-align: start; color: var(--acc); border: 0; padding: 0; background: none; max-width: 100%; min-height: 29px; font-size: var(--fs-14, 14px); font-weight: 700; cursor: pointer; overflow-wrap: anywhere; }
+.account-link:hover, .related-link { text-decoration: underline; text-underline-offset: 3px; }
+.account-note, .registration, .row-error { margin-top: 5px; }
+.activity-fields strong { color: var(--ink-2); font-weight: 600; }
+.registration { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.row-error { display: flex; align-items: flex-start; gap: 6px; color: var(--bad); }
+.row-error svg { flex: none; margin-top: 2px; }
+.list-actions { justify-content: flex-start; }
+.detail, .detail-summary, .detail-section, .account-form { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.detail-section { border-top: 1px solid var(--line); padding-top: 12px; }
+.detail-section h4 { font-size: var(--fs-14, 14px); }
+.detail-section h4 span { margin-left: 5px; }
+.detail-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-block: 1px solid var(--line); margin: 0; }
+.detail-stats > div { padding: 8px 5px; }
+.detail-stats > div + div { border-inline-start: 1px solid var(--line); padding-inline-start: 9px; }
+.detail-stats dt { color: var(--ink-3); }
+.detail-stats dd, .password-values dd { margin: 0; }
+.related-list li, .form-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; padding-block: 7px; border-top: 1px solid var(--line); }
+.related-link { color: var(--acc); }
+.field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 12px; }
+.manual-grid { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+.form-field { display: grid; gap: 4px; min-width: 0; }
+.form-field > span { color: var(--ink-2); font-weight: 600; font-size: var(--fs-13, 13px); }
+.form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.form-switch { align-items: flex-start; }
+.form-switch > div { flex: 1 1 14ch; }
+.password-values { margin: 0; overflow-wrap: anywhere; }
+.password-values > div { padding-block: 8px; border-top: 1px solid var(--line); }
+.password-values dt { color: var(--ink-3); }
+.value-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.value-row :is(strong, span) { min-width: 0; }
+.reveal-button { align-self: flex-start; }
+
+@container (max-width: 820px) {
+  .account-sheet { --account-columns: minmax(0, 1.45fr) minmax(0, 1fr); }
+  .account-columns > :last-child { display: none; }
+  .list-actions { grid-column: 1 / -1; }
+}
+@container (max-width: 560px) {
+  .account-columns { display: none; }
+  .account-sheet { --account-columns: minmax(0, 1fr); }
+  .account-list { border-top: 1px solid var(--line); }
+  .list-actions { border-top: 1px solid var(--line); padding-top: 7px; }
+  .search-form { flex: 1 0 100%; }
+}
+@media (pointer: coarse) { .account-actions .btn, .form-actions .btn { min-height: 44px; } }
 </style>

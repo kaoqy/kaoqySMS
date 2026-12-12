@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query, Request
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from .. import jobs
 from ..db import get_db
 from ..deps import audit, current_admin
 from ..errors import fail
-from ..models import Account, Admin, AuditLog, Number, Order, OrderStatus, Sms
+from ..expiry import shanghai_now, storage_time
+from ..models import Account, Admin, AuditLog, Number, NumberStatus, Order, OrderStatus, Sms
 from ..schemas import SettingsIn
 from ..services import notify, settings_store
 
@@ -45,12 +47,16 @@ def tg_test(_: Admin = Depends(current_admin)):
 def stats(db: Session = Depends(get_db), _: Admin = Depends(current_admin)):
     orders_total = db.query(Order).count()
     paid = db.query(Order).filter(Order.status == OrderStatus.paid.value).count()
+    active_numbers = db.query(Number).filter(
+        Number.status == NumberStatus.active.value,
+        or_(Number.expire_at.is_(None), Number.expire_at > storage_time(shanghai_now())),
+    )
     return {"ok": True, "data": {
         "accounts": db.query(Account).count(),
         "accounts_active": db.query(Account).filter(Account.status == "active").count(),
         "numbers": db.query(Number).count(),
-        "numbers_active": db.query(Number).filter(Number.status == "active").count(),
-        "numbers_public": db.query(Number).filter(Number.is_public.is_(True)).count(),
+        "numbers_active": active_numbers.count(),
+        "numbers_public": active_numbers.filter(Number.is_public.is_(True)).count(),
         "sms": db.query(Sms).count(),
         "orders": orders_total,
         "orders_paid": paid,

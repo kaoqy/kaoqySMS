@@ -59,9 +59,8 @@ function toggle() {
 }
 
 .sw[aria-checked='true'] {
-  background: var(--acc-soft);
-  border-color: var(--acc-line);
-  box-shadow: inset 0 0 0 1px var(--acc-line);
+  background: var(--acc);
+  border-color: var(--acc);
 }
 
 .sw:disabled {
@@ -93,8 +92,8 @@ function toggle() {
 
 .sw[aria-checked='true'] .knob {
   left: calc(100% - 18px);
-  background: var(--acc-1);
-  box-shadow: 0 0 10px -1px var(--acc-1);
+  background: var(--on-acc);
+  box-shadow: none;
 }
 
 .sw.is-sm[aria-checked='true'] .knob {

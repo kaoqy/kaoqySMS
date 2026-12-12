@@ -2,47 +2,224 @@ name: docker-publish
 
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
+    tags: ["v*.*.*"]
   workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write
+
+concurrency:
+  group: ghcr-publish
+  cancel-in-progress: false
+
+env:
+  IMAGE_NAME: ghcr.io/kaoqy/kaoqysms
 
 jobs:
-  build-and-push:
+  version:
+    name: Validate release tag
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      series: ${{ steps.version.outputs.series }}
+      revision: ${{ steps.version.outputs.revision }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: version
+        name: Require a stable tag on main with matching versions
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != tag ]] || [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo 'Select a stable vMAJOR.MINOR.PATCH tag on main.' >&2
+            exit 1
+          fi
+          git merge-base --is-ancestor HEAD origin/main
+          version=${GITHUB_REF_NAME#v}
+          python3 scripts/check_release.py "$version"
+          {
+            echo "version=$version"
+            echo "series=${version%.*}"
+            echo "revision=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-qemu-action@v3
+  ci:
+    name: Release CI
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build and smoke-test (${{ matrix.arch }})
+    needs: [version, ci]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: docker/setup-buildx-action@v3
-
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/kaoqy/kaoqysms
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=ref,event=branch
-            type=sha,prefix=sha-,enable=${{ github.ref == 'refs/heads/main' }}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
-            type=raw,value={{tag}},enable=${{ startsWith(github.ref, 'refs/tags/v') }}
-
-      - uses: docker/build-push-action@v6
+      - id: build
+        name: Build native image and push by digest (no release tags yet)
+        uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.version.outputs.version }}
+            org.opencontainers.image.revision=${{ needs.version.outputs.revision }}
+            org.opencontainers.image.licenses=MIT
+          cache-from: type=gha,scope=kaoqysms-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=kaoqysms-${{ matrix.arch }}
+      - name: Check the published digest in a network-isolated container
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          docker pull --platform "linux/$ARCH" "$IMAGE_NAME@$DIGEST"
+          docker run -d --name kaoqysms-smoke --network none --platform "linux/$ARCH" \
+            -e KAOQYSMS_DISABLE_SCHEDULER=1 "$IMAGE_NAME@$DIGEST"
+          docker exec -i -e RELEASE_VERSION="$RELEASE_VERSION" kaoqysms-smoke \
+            python - < scripts/smoke_image.py
+      - name: Container logs and cleanup
+        if: always()
+        shell: bash
+        run: |
+          docker logs kaoqysms-smoke || true
+          docker rm -f -v kaoqysms-smoke || true
+      - name: Save only the tested digest
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          mkdir -p digests
+          printf '%s\n' "$DIGEST" > "digests/$ARCH"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-digest-${{ matrix.arch }}
+          path: digests/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  publish:
+    name: Publish and verify GHCR manifest
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      latest: ${{ steps.manifest.outputs.latest }}
+      digest: ${{ steps.manifest.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: digests
+          pattern: tested-digest-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: manifest
+        name: Publish stable version and verify both platforms
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+          RELEASE_SERIES: ${{ needs.version.outputs.series }}
+        run: |
+          images=()
+          for arch in amd64 arm64; do
+            read -r digest < "digests/$arch"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            images+=("$IMAGE_NAME@$digest")
+          done
+          docker buildx imagetools create \
+            --tag "$IMAGE_NAME:$RELEASE_VERSION" --tag "$IMAGE_NAME:$GITHUB_REF_NAME" "${images[@]}"
+          docker buildx imagetools inspect --raw "$IMAGE_NAME:$RELEASE_VERSION" |
+            jq -e '([.manifests[].platform | select(.os == "linux") | .architecture] | unique | sort) == ["amd64", "arm64"]'
+          digest=$(docker buildx imagetools inspect "$IMAGE_NAME:$RELEASE_VERSION" --format '{{.Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+
+          # Rerunning an older version must not downgrade installations on latest.
+          highest=$(git tag --list --sort=-version:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !found++ {print}')
+          series_highest=$(git tag --list "v${RELEASE_SERIES}.*" --sort=-version:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !found++ {print}')
+          aliases=()
+          latest=false
+          if [[ "$series_highest" == "$GITHUB_REF_NAME" ]]; then aliases+=(--tag "$IMAGE_NAME:$RELEASE_SERIES"); fi
+          if [[ "$highest" == "$GITHUB_REF_NAME" ]]; then
+            aliases+=(--tag "$IMAGE_NAME:latest")
+            latest=true
+          fi
+          if (( ${#aliases[@]} )); then
+            docker buildx imagetools create "${aliases[@]}" "$IMAGE_NAME@$digest"
+          fi
+          printf 'digest=%s\nlatest=%s\n' "$digest" "$latest" >> "$GITHUB_OUTPUT"
+          {
+            echo '### GitHub Container Registry'
+            echo "- Image: \`$IMAGE_NAME:$RELEASE_VERSION\` (also \`:$GITHUB_REF_NAME\`)"
+            echo "- Digest: \`$digest\`"
+            echo '- Platforms: linux/amd64, linux/arm64'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Publish GitHub Release
+    needs: [version, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish release after GHCR verification
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ needs.publish.outputs.latest }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'GitHub Release already exists; leaving it unchanged.'
+            exit 0
+          fi
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          if [[ -f "$notes" ]]; then cp "$notes" "$RUNNER_TEMP/release.md"; else : > "$RUNNER_TEMP/release.md"; fi
+          printf '\n### 容器镜像\n\n- `%s:%s` · `linux/amd64` / `linux/arm64`\n- Digest: `%s`\n' \
+            "$IMAGE_NAME" "$RELEASE_VERSION" "$DIGEST" >> "$RUNNER_TEMP/release.md"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "kaoqySMS $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release.md" --latest="$LATEST"

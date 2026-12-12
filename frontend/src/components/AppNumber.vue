@@ -70,10 +70,10 @@ function onBlur() {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 38px;
+  min-height: 44px;
   padding: 0 12px;
-  background: var(--glass-bg-2);
-  border: 1px solid var(--line);
+  background: var(--surface);
+  border: 1px solid var(--control-line);
   border-radius: var(--r-sm);
   transition:
     border-color var(--t),

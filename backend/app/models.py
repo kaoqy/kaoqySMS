@@ -19,6 +19,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
+from .expiry import expiry_fields, is_expired
 
 
 def utcnow() -> datetime:
@@ -141,6 +142,17 @@ class Number(Base):
 
     account: Mapped[Account] = relationship(back_populates="numbers")
     sms: Mapped[list[Sms]] = relationship(back_populates="number", cascade="all, delete-orphan")
+
+    def effective_status(self, now: datetime) -> str:
+        if self.status == NumberStatus.active.value and is_expired(self.expire_at, now):
+            return NumberStatus.expired.value
+        return self.status
+
+    def validity(self, now: datetime) -> dict:
+        # 旧版本可能把待支付截止写进了号码列，不能当作服务期展示。
+        expiry = None if self.status in (NumberStatus.selected.value, NumberStatus.unpaid.value) \
+            else self.expire_at
+        return expiry_fields(expiry, now)
 
 
 class Order(Base):

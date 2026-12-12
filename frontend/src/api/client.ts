@@ -1,5 +1,6 @@
 import axios, { AxiosError } from 'axios'
 import { useMessage } from 'naive-ui'
+import { readRetryAfter } from '@/utils/refresh'
 
 export interface ApiResult<T> { ok: boolean; data: T }
 export interface ApiFailure { ok: false; error: { code: string; message: string } }
@@ -7,10 +8,13 @@ export interface ApiFailure { ok: false; error: { code: string; message: string 
 export class ApiError extends Error {
   code: string
   status: number
-  constructor(code: string, message: string, status = 0) {
+  retryAfter: number | null
+  constructor(code: string, message: string, status = 0, retryAfter: number | null = null) {
     super(message)
+    this.name = 'ApiError'
     this.code = code
     this.status = status
+    this.retryAfter = retryAfter
   }
 }
 
@@ -25,12 +29,13 @@ http.interceptors.response.use(
   (resp) => resp,
   (error: AxiosError<ApiFailure>) => {
     const body = error.response?.data
+    const status = error.response?.status ?? 0
+    const retryAfter = status === 429 ? readRetryAfter(error.response?.headers['retry-after']) : null
     if (body && body.ok === false && body.error) {
-      return Promise.reject(new ApiError(body.error.code, body.error.message,
-        error.response?.status ?? 0))
+      return Promise.reject(new ApiError(body.error.code, body.error.message, status, retryAfter))
     }
-    return Promise.reject(new ApiError('NETWORK', error.message,
-      error.response?.status ?? 0))
+    if (status === 429) return Promise.reject(new ApiError('RATE_LIMITED', '请求过于频繁', status, retryAfter))
+    return Promise.reject(new ApiError('NETWORK', error.message, status))
   },
 )
 

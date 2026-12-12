@@ -11,10 +11,8 @@
     :aria-busy="loading ? 'true' : undefined"
   >
     <span v-if="loading" class="spin" aria-hidden="true" />
-    <template v-else>
-      <slot name="icon" />
-      <slot />
-    </template>
+    <slot v-if="!loading" name="icon" />
+    <slot />
   </button>
 </template>
 

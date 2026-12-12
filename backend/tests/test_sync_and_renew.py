@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -25,7 +25,7 @@ ORDER_RECORD = {
     "countryCode": "CA",
     "packageId": "1958014808238002177",
     "orderStatus": 2,
-    "expireTime": (account_ops.utcnow() + timedelta(days=40)).strftime("%Y-%m-%dT%H:%M:%S"),
+    "expireTime": (account_ops.local_naive() + timedelta(days=40)).strftime("%Y-%m-%dT%H:%M:%S"),
 }
 
 
@@ -76,7 +76,7 @@ def test_sync_updates_expire(monkeypatch, account_row):
         sync_service.sync_account_numbers(db, acc)
 
     longer = dict(ORDER_RECORD)
-    longer["expireTime"] = (account_ops.utcnow() + timedelta(days=200)).strftime(
+    longer["expireTime"] = (account_ops.local_naive() + timedelta(days=200)).strftime(
         "%Y-%m-%dT%H:%M:%S")
     fake2 = FakeOrderKite([longer])
     monkeypatch.setattr(sync_service.account_ops, "get_client", lambda acc: fake2)
@@ -85,7 +85,7 @@ def test_sync_updates_expire(monkeypatch, account_row):
         res = sync_service.sync_account_numbers(db, acc)
         assert res["updated"] == 1
         n = db.query(Number).filter(Number.account_id == acc.id).one()
-        assert (n.expire_at - account_ops.utcnow()).days > 150
+        assert (n.expire_at - account_ops.local_naive()).days > 150
 
 
 def test_sync_skips_cancelled(monkeypatch, account_row):
@@ -97,6 +97,43 @@ def test_sync_skips_cancelled(monkeypatch, account_row):
         acc = db.get(Account, account_row)
         res = sync_service.sync_account_numbers(db, acc)
         assert res["imported"] == 0
+
+
+def test_sync_old_and_pending_orders_cannot_shorten_a_number(monkeypatch, account_row):
+    now = datetime(2040, 1, 1, 16, tzinfo=timezone.utc)
+    monkeypatch.setattr(sync_service, "shanghai_now", lambda: now)
+    current = dict(ORDER_RECORD, expireTime="2040-02-10T00:00:00")
+    older = dict(current, id=555000, orderNo="OLDER", expireTime="2039-12-01T00:00:00")
+    pending = dict(current, id=555003, orderNo="PENDING", orderStatus=1,
+                   serviceExpireTime="2050-01-02T00:00:00")
+    extended = dict(current, id=555002, orderNo="EXTENSION",
+                    serviceExpireTime="2040-04-01T16:00:00Z")
+    with session_scope() as db:
+        acc = db.get(Account, account_row)
+        assert sync_service.sync_account_numbers(db, acc, FakeOrderKite([current]))["imported"] == 1
+        latest = FakeOrderKite([extended, older, pending])
+        result = sync_service.sync_account_numbers(db, acc, latest)
+        assert result == {"imported": 0, "updated": 1, "total": 3}
+        number = db.query(Number).filter(Number.account_id == acc.id).one()
+        assert number.expire_at == datetime(2040, 4, 2)
+        assert number.status == "active"
+        assert number.order_no == current["orderNo"] and number.order_id == current["id"]
+        stale = FakeOrderKite([older, pending, current])
+        assert sync_service.sync_account_numbers(db, acc, stale)["updated"] == 0
+        assert number.expire_at == datetime(2040, 4, 2)
+
+
+def test_sync_ignores_unpaid_service_expiry(monkeypatch, account_row):
+    monkeypatch.setattr(sync_service, "shanghai_now", lambda: datetime(2040, 1, 2))
+    pending = dict(ORDER_RECORD, orderStatus=1, expireTime="2040-03-01T00:00:00")
+    with session_scope() as db:
+        acc = db.get(Account, account_row)
+        sync_service.sync_account_numbers(db, acc, FakeOrderKite([pending]))
+        number = db.query(Number).filter(Number.account_id == acc.id).one()
+        assert number.status == "unpaid" and number.expire_at is None
+        paid = dict(pending, orderStatus=2, expireTime="2040-01-01T16:00:00Z")
+        sync_service.sync_account_numbers(db, acc, FakeOrderKite([paid]))
+        assert number.status == "expired" and number.expire_at == datetime(2040, 1, 2)
 
 
 def test_numbers_list_days_left_and_flags(admin_client):
@@ -178,6 +215,8 @@ def test_create_renewal_order(monkeypatch, admin_client):
     assert data["order_no"] == "RENEW-1"
     assert data["pay_url"].startswith("https://api-sea-global.alipayplus.com/gateway.do")
     assert data["channel_amount"] == 7.75
+    assert datetime.fromisoformat(data["expire_at"]).utcoffset() == timedelta(hours=8)
+    assert admin_client.get("/api/admin/orders/RENEW-1").json()["data"]["expire_at"] == data["expire_at"]
 
     with session_scope() as db:
         order = db.query(Order).filter(Order.order_no == "RENEW-1").one()

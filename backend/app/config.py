@@ -7,6 +7,8 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from . import __version__
+
 
 def _default_data_dir() -> str:
     return os.environ.get("DATA_DIR") or str(Path(__file__).resolve().parent.parent / "data")
@@ -16,7 +18,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
 
     app_name: str = "kaoqySMS"
-    app_version: str = "0.1.2"
+    app_version: str = __version__
     host: str = "0.0.0.0"
     port: int = 8000
     log_level: str = "INFO"

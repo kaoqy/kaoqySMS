@@ -23,6 +23,9 @@ export interface PublicNumber {
   last_sms_at: string | null
   expire_at: string | null
   days_left: number | null
+  remaining_seconds?: number | null
+  expired?: boolean
+  expiring_soon?: boolean
 }
 
 export interface PublicSms {
@@ -39,7 +42,7 @@ export interface PublicNumbersResponse {
 }
 
 export interface PublicSmsResponse {
-  number: { slug: string; phone_display: string }
+  number: Pick<PublicNumber, 'slug' | 'phone_display'> & Partial<Pick<PublicNumber, 'expire_at' | 'days_left' | 'remaining_seconds' | 'expired' | 'expiring_soon'>>
   items: PublicSms[]
   cached: boolean
   fetched_at: string
@@ -233,11 +236,12 @@ export interface AdminNumber {
   last_sms_at: string | null
   last_polled_at: string | null
   last_error: string | null
-  /** 剩余天数；已过期或未知为 null */
+  /** 完整天数（向下取整）；过期为负数，未知为 null。 */
   days_left: number | null
-  /** active 且 days_left 不为 null */
+  remaining_seconds?: number | null
+  expired?: boolean
   renewable: boolean
-  /** days_left <= 7 */
+  /** 仍有效且距离到期不超过七天。 */
   expiring_soon: boolean
 }
 
