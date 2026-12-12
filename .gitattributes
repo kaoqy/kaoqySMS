@@ -1,0 +1,10 @@
+# 统一换行：脚本必须 LF，否则 curl | bash 会炸
+* text=auto eol=lf
+*.sh   text eol=lf
+*.ps1  text eol=crlf
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.png  binary
+*.jpg  binary
+*.npz  binary
+*.ico  binary
