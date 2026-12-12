@@ -21,7 +21,7 @@
             <Icon name="clock" :size="12" />
             到期 {{ shortTime(expireAt) }}
           </span>
-          <span v-if="daysLeft !== null" class="meta">剩 {{ daysLeft }} 天</span>
+          <DaysLeft :days-left="daysLeft" :expire-at="expireAt" />
           <span v-if="fetchedAt" class="meta faint">拉取于 {{ clockTime(fetchedAt) }}</span>
         </div>
       </div>
@@ -42,9 +42,7 @@
     </div>
 
     <div class="list-head">
-      <h2>
-        <span class="mono">{{ items.length }}</span> 条短信
-      </h2>
+      <h2><span class="mono">{{ items.length }}</span> 条短信</h2>
       <span class="faint">
         {{ auto ? '每 5 秒自动刷新' : '手动刷新' }}
         <template v-if="nextRefresh > 0"> · 上游建议 {{ nextRefresh }}s 后再拉</template>
@@ -77,6 +75,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppSwitch from '@/components/AppSwitch.vue'
 import CopyButton from '@/components/CopyButton.vue'
+import DaysLeft from '@/components/DaysLeft.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import Icon from '@/components/Icon.vue'
 import RefreshButton from '@/components/RefreshButton.vue'
@@ -192,7 +191,7 @@ onUnmounted(() => {
 .detail {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-3);
 }
 
 .topbar {
@@ -204,31 +203,22 @@ onUnmounted(() => {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 18px;
-  padding: 18px;
+  gap: var(--sp-4);
+  padding: var(--sp-4);
   flex-wrap: wrap;
   position: sticky;
-  top: 60px;
-  z-index: 15;
-  background: var(--panel-solid);
-  backdrop-filter: blur(18px) saturate(150%);
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
-  overflow: hidden;
-}
-
-.head::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: radial-gradient(90% 120% at 100% 0%, rgba(6, 182, 212, 0.09), transparent 55%);
+  top: var(--header-h);
+  z-index: var(--z-sticky);
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--blur-lg)) saturate(150%);
+  -webkit-backdrop-filter: blur(var(--blur-lg)) saturate(150%);
 }
 
 .head-main {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .chips {
@@ -240,26 +230,27 @@ onUnmounted(() => {
 
 .cc {
   letter-spacing: 0.08em;
-  color: var(--brand);
-  border-color: rgba(99, 102, 241, 0.28);
-  background: var(--brand-soft);
+  color: var(--acc);
+  border-color: var(--acc-line);
+  background: var(--acc-soft);
 }
 
 h1 {
-  font-size: clamp(24px, 4vw, 34px);
-  font-weight: 700;
+  font-size: clamp(22px, 4vw, 32px);
+  font-weight: var(--fw-bold);
   letter-spacing: 0.01em;
   line-height: 1.1;
   word-break: break-all;
+  color: var(--ink-1);
 }
 
 .head-sub {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
-  font-size: 11.5px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
 }
 
 .meta {
@@ -271,19 +262,17 @@ h1 {
 .head-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
-  position: relative;
-  z-index: 1;
 }
 
 .auto {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   padding: 0 4px;
-  font-size: 12px;
-  color: var(--text-dim);
+  font-size: var(--fs-12);
+  color: var(--ink-2);
   cursor: pointer;
   user-select: none;
 }
@@ -292,24 +281,23 @@ h1 {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
   padding: 4px 2px;
 }
 
 .list-head h2 {
-  font-size: 13.5px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: var(--text-dim);
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
+  color: var(--ink-2);
 }
 
 .list-head h2 .mono {
-  color: var(--text);
-  font-size: 15px;
+  color: var(--ink-1);
+  font-size: var(--fs-16);
 }
 
 .list-head .faint {
-  font-size: 11.5px;
+  font-size: var(--fs-11);
 }
 </style>

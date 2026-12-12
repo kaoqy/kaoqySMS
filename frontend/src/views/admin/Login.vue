@@ -1,5 +1,9 @@
 <template>
   <div class="login">
+    <div class="corner">
+      <ThemeSwitch variant="toggle" />
+    </div>
+
     <section class="aside" aria-hidden="true">
       <BrandMark sub="接码面板" />
       <div class="aside-body">
@@ -26,19 +30,14 @@
     <section class="main">
       <form class="card form" @submit.prevent="submit">
         <div class="form-head">
-          <span class="badge">ADMIN</span>
+          <span class="badge mono">ADMIN</span>
           <h2>管理员登录</h2>
           <p>使用初始化时设置的管理员账号进入后台。</p>
         </div>
 
         <div class="field">
           <span class="field-label">用户名</span>
-          <AppInput
-            v-model="username"
-            placeholder="admin"
-            aria-label="用户名"
-            autofocus
-          />
+          <AppInput v-model="username" placeholder="admin" aria-label="用户名" autofocus />
         </div>
         <div class="field">
           <span class="field-label">密码</span>
@@ -84,6 +83,7 @@ import AppButton from '@/components/AppButton.vue'
 import AppInput from '@/components/AppInput.vue'
 import BrandMark from '@/components/BrandMark.vue'
 import Icon from '@/components/Icon.vue'
+import ThemeSwitch from '@/components/ThemeSwitch.vue'
 import { apiGet, ApiError } from '@/api/client'
 import type { SetupStatus } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
@@ -130,6 +130,13 @@ onMounted(async () => {
   grid-template-columns: 1fr;
 }
 
+.corner {
+  position: fixed;
+  top: var(--sp-4);
+  right: var(--sp-4);
+  z-index: var(--z-header);
+}
+
 /* ---------- brand side ---------- */
 
 .aside {
@@ -145,12 +152,9 @@ onMounted(async () => {
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    gap: 32px;
-    padding: 34px 40px;
+    gap: var(--sp-7);
+    padding: var(--sp-7) var(--sp-8);
     border-right: 1px solid var(--line);
-    background:
-      radial-gradient(120% 80% at 0% 0%, rgba(79, 70, 229, 0.16), transparent 55%),
-      radial-gradient(100% 70% at 100% 100%, rgba(6, 182, 212, 0.12), transparent 60%);
   }
 }
 
@@ -160,46 +164,43 @@ onMounted(async () => {
 
 .aside-body h1 {
   font-size: clamp(26px, 2.6vw, 34px);
-  font-weight: 700;
+  font-weight: var(--fw-bold);
   letter-spacing: -0.035em;
   line-height: 1.18;
-  background: linear-gradient(120deg, var(--text) 40%, var(--brand) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--ink-1);
 }
 
 .aside-body > p {
-  margin-top: 14px;
-  font-size: 13px;
-  line-height: 1.75;
-  color: var(--text-dim);
+  margin-top: var(--sp-3);
+  font-size: var(--fs-13);
+  line-height: var(--lh-loose);
+  color: var(--ink-2);
   max-width: 380px;
 }
 
 .feats {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  margin-top: 30px;
+  gap: var(--sp-3);
+  margin-top: var(--sp-7);
 }
 
 .feats li {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 
 .fico {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 9px;
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  color: var(--brand);
+  border-radius: var(--r-xs);
+  background: var(--acc-soft);
+  border: 1px solid var(--acc-line);
+  color: var(--acc);
 }
 
 .ftxt {
@@ -210,18 +211,19 @@ onMounted(async () => {
 }
 
 .ftxt strong {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+  color: var(--ink-1);
 }
 
 .ftxt span {
-  font-size: 11.5px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
 }
 
 .aside-foot {
-  font-size: 11px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
   letter-spacing: 0.02em;
 }
 
@@ -231,17 +233,17 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 32px 20px;
+  padding: var(--sp-7) var(--sp-5);
 }
 
 .form {
   width: 100%;
   max-width: 380px;
-  padding: 26px;
+  padding: var(--sp-6);
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  animation: fade-up 200ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+  gap: var(--sp-4);
+  animation: fade-up var(--dur-3) var(--ease-out) both;
 }
 
 .form-head {
@@ -253,42 +255,44 @@ onMounted(async () => {
 
 .badge {
   align-self: flex-start;
-  font-size: 9.5px;
-  font-weight: 700;
+  font-size: var(--fs-10);
+  font-weight: var(--fw-bold);
   letter-spacing: 0.16em;
-  color: var(--brand);
+  color: var(--acc);
   padding: 3px 7px;
-  border-radius: 5px;
-  background: var(--brand-soft);
+  border-radius: var(--r-xs);
+  background: var(--acc-soft);
+  border: 1px solid var(--acc-line);
 }
 
 .form-head h2 {
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
+  font-size: var(--fs-18);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--ls-tight);
+  color: var(--ink-1);
 }
 
 .form-head p {
-  font-size: 12px;
-  color: var(--text-faint);
+  font-size: var(--fs-12);
+  color: var(--ink-3);
 }
 
 .inline-link {
-  color: var(--brand);
+  color: var(--acc);
   text-decoration: underline;
-  text-decoration-color: rgba(99, 102, 241, 0.4);
+  text-decoration-color: var(--acc-line);
   text-underline-offset: 2px;
 }
 
 .inline-link:hover {
-  text-decoration-color: var(--brand);
+  text-decoration-color: var(--acc);
 }
 
 .form-foot {
   display: flex;
   justify-content: center;
-  font-size: 11.5px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
   padding-top: 2px;
 }
 </style>

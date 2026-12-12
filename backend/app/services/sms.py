@@ -91,7 +91,7 @@ def poll_hot(db: Session) -> int:
 
 def expire_stale(db: Session) -> int:
     """把过了服务期的号码标记为 expired。"""
-    now = account_ops.utcnow()
+    now = account_ops.local_naive()
     changed = 0
     for number in db.query(Number).filter(Number.status == NumberStatus.active.value).all():
         if number.expire_at and number.expire_at < now:

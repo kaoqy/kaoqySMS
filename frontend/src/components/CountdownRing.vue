@@ -113,12 +113,14 @@ onUnmounted(() => {
 }
 
 .track {
-  stroke: var(--line-2);
+  stroke: var(--line);
 }
 
 .bar {
-  stroke: var(--brand);
-  transition: stroke-dashoffset 200ms linear, stroke 200ms linear;
+  stroke: var(--acc-1);
+  transition:
+    stroke-dashoffset 200ms linear,
+    stroke 200ms linear;
 }
 
 .tone-warn .bar {
@@ -127,6 +129,10 @@ onUnmounted(() => {
 
 .tone-bad .bar {
   stroke: var(--bad);
+}
+
+.tone-mute .bar {
+  stroke: var(--ink-3);
 }
 
 .center {
@@ -140,17 +146,21 @@ onUnmounted(() => {
 }
 
 .center strong {
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--text);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--ls-tight);
+  color: var(--ink-1);
 }
 
 .tone-bad .center strong {
   color: var(--bad);
 }
 
+.tone-warn .center strong {
+  color: var(--warn);
+}
+
 .cap {
-  color: var(--text-faint);
-  letter-spacing: 0.04em;
+  color: var(--ink-3);
+  letter-spacing: var(--ls-wide);
 }
 </style>

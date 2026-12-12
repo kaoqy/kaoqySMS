@@ -13,6 +13,7 @@ from ..schemas import AccountCreate, AccountPatch, RegisterIn
 from ..security import decrypt, encrypt
 from ..services import account_ops, settings_store
 from ..services import register as register_service
+from ..services import sync as sync_service
 from ..services.kitesim import ApiError
 
 router = APIRouter()
@@ -82,6 +83,13 @@ def create_account(body: AccountCreate, request: Request, db: Session = Depends(
         try:
             account_ops.login_account(db, account, password=body.password)
             login_result = {"ok": True, "message": "登录成功，token 已保存"}
+            try:
+                synced = sync_service.sync_account_numbers(db, account)
+                login_result["message"] += (
+                    f"；已同步号码 {synced['total']} 条"
+                    f"（新增 {synced['imported']} / 更新 {synced['updated']}）")
+            except (ApiError, RuntimeError) as exc:
+                login_result["message"] += f"；但同步号码失败：{exc}"
         except (ApiError, RuntimeError) as exc:
             account.status = AccountStatus.need_relogin.value
             account.last_error = str(exc)
@@ -126,6 +134,23 @@ def get_account(account_id: int, db: Session = Depends(get_db),
     return {"ok": True, "data": data}
 
 
+@router.post("/accounts/{account_id}/sync-numbers")
+def sync_numbers(account_id: int, request: Request, db: Session = Depends(get_db),
+                 admin: Admin = Depends(current_admin)):
+    """把该账号在上游已存在的号码订单同步进本地（手动添加的账号必须点这个/自动跑）。"""
+    account = db.get(Account, account_id)
+    if not account:
+        fail(404, "NOT_FOUND", "账号不存在")
+    try:
+        result = sync_service.sync_account_numbers(db, account)
+    except (ApiError, RuntimeError) as exc:
+        fail(502, "UPSTREAM_ERROR", f"同步失败：{exc}")
+    audit(db, actor=f"admin:{admin.username}", action="account_sync_numbers",
+          target_type="account", target_id=account_id, payload=result,
+          ip=request.client.host if request.client else None)
+    return {"ok": True, "data": result}
+
+
 @router.post("/accounts/{account_id}/relogin")
 def relogin(account_id: int, request: Request, db: Session = Depends(get_db),
             admin: Admin = Depends(current_admin)):
@@ -134,6 +159,10 @@ def relogin(account_id: int, request: Request, db: Session = Depends(get_db),
         fail(404, "NOT_FOUND", "账号不存在")
     try:
         account_ops.login_account(db, account)
+        try:
+            sync_service.sync_account_numbers(db, account)
+        except (ApiError, RuntimeError):
+            pass
     except (ApiError, RuntimeError) as exc:
         account.last_error = str(exc)
         db.commit()

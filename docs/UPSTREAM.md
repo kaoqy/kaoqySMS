@@ -94,3 +94,29 @@ x-admin-auth: {MAIL_ADMIN_PASSWORD}
 
 兼容解析：地址取 `address|email|mail|name`；JWT 取 `jwt|token|address_jwt|access_token`
 （有的版本不返回 JWT，此时走 `static_pool` 或按版本对应接口再取）。
+
+
+### 号码续费（v0.1.2 实测）
+
+| 探测 | 结果 |
+|---|---|
+| `GET /userPhonePurchase/getOrderPage`（**不传 status**） | **500 Server Exception** —— status 必填，按 0..6 全拉再按 orderNo 去重 |
+| `GET /userPhonePurchase/getRenewInfo/CA` | `9104 User mismatch`（需要 userId 等额外参数，**没用它**） |
+| `GET /package/getNumberPackageList?countryCode=CA&phoneNumber=` | 续费套餐与号码无关，传空号码也行（CA 就那 2 档） |
+| `POST /userPhoneRenewal/createRenewalNumberOrder` | 见下方 |
+
+续费下单：
+
+```
+POST /userPhoneRenewal/createRenewalNumberOrder
+{"phoneNumber":"16134907519","packageId":"1958014808238002177",
+ "isSelected":0,"countryCode":"CA","couponId":null,"couponType":null}
+→ {"orderNo":"2131576923354779648","paidAmount":1.0,"currency":"USD", ...}
+```
+
+支付单与号码卡购买完全一致（`transBusinessType=1`、`goodsDetail="number"`、`currency=HKD`），
+实测返回 `total_fee 7.75 HKD`，拼出的支付宝 URL GET 打开是「支付宝付款」收银台。
+
+**订单列表字段**（同步号码用）：`id / orderNo / phoneNumber / countryCode / packageId /
+orderStatus / expireTime / serviceExpireTime / createTime / paidAmount / currency /
+durationType / durationValue`；`orderStatus`：`1`=待支付、`2`=已支付、`6`=已取消。

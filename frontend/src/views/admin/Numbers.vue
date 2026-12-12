@@ -16,7 +16,12 @@
           </button>
         </div>
         <label class="pub-filter">
-          <AppSwitch v-model="publicOnly" size="sm" ariaLabel="仅看公开号码" @update:model-value="load" />
+          <AppSwitch
+            v-model="publicOnly"
+            size="sm"
+            ariaLabel="仅看公开号码"
+            @update:model-value="load"
+          />
           <span>仅看公开</span>
         </label>
       </div>
@@ -56,7 +61,7 @@
     </EmptyState>
 
     <div v-else class="grid">
-      <article v-for="n in numbers" :key="n.id" class="card num fade-up">
+      <article v-for="n in numbers" :key="n.id" class="card num fade-up" :class="{ warn: n.expiring_soon }">
         <header class="num-head">
           <div class="chips">
             <span class="chip mono cc">{{ n.country_code }}</span>
@@ -67,21 +72,23 @@
 
         <div class="phone mono">{{ n.phone_display }}</div>
 
+        <div class="life">
+          <DaysLeft
+            :days-left="n.days_left"
+            :expire-at="n.expire_at"
+            :expiring-soon="n.expiring_soon"
+          />
+          <span class="faint life-when">
+            {{ n.expire_at ? `${shortTime(n.expire_at)} 到期` : '到期时间未知' }}
+          </span>
+        </div>
+
         <div class="meta">
           <span>账号 #{{ n.account_id }}</span>
           <span class="sep" aria-hidden="true">·</span>
-          <span>到期 {{ shortTime(n.expire_at) }}</span>
-        </div>
-
-        <div class="stats">
-          <span class="stat">
-            <Icon name="message" :size="13" />
-            <strong class="mono">{{ n.sms_count }}</strong> 条短信
-          </span>
-          <span class="stat">
-            <Icon name="clock" :size="13" />
-            {{ n.last_sms_at ? relativeTime(n.last_sms_at) : '暂无短信' }}
-          </span>
+          <span>短信 <strong class="mono">{{ n.sms_count }}</strong></span>
+          <span class="sep" aria-hidden="true">·</span>
+          <span>{{ n.last_sms_at ? relativeTime(n.last_sms_at) : '暂无短信' }}</span>
         </div>
 
         <div v-if="n.last_error" class="notice bad tiny">
@@ -100,6 +107,17 @@
             <span :class="{ on: n.is_public }">{{ n.is_public ? '公开中' : '未公开' }}</span>
           </label>
           <div class="num-actions">
+            <AppButton
+              size="sm"
+              variant="primary"
+              :disabled="!n.renewable"
+              :title="n.renewable ? '为该号码续费，延长有效期' : '只有生效中的号码可以续费'"
+              :aria-label="`续费 ${n.phone_display}`"
+              @click="openRenew(n)"
+            >
+              <template #icon><Icon name="sync" :size="14" /></template>
+              续费
+            </AppButton>
             <RouterLink :to="`/admin/numbers/${n.id}`" class="btn btn-outline btn-sm">
               看短信
             </RouterLink>
@@ -117,6 +135,14 @@
         </footer>
       </article>
     </div>
+
+    <RenewDialog
+      v-model="showRenew"
+      :number-id="renewTarget?.id ?? null"
+      :phone-display="renewTarget?.phone_display ?? ''"
+      :country-code="renewTarget?.country_code ?? ''"
+      @paid="load"
+    />
   </div>
 </template>
 
@@ -127,8 +153,10 @@ import { useMessage } from 'naive-ui'
 import AppButton from '@/components/AppButton.vue'
 import AppSwitch from '@/components/AppSwitch.vue'
 import CopyButton from '@/components/CopyButton.vue'
+import DaysLeft from '@/components/DaysLeft.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import Icon from '@/components/Icon.vue'
+import RenewDialog from '@/components/RenewDialog.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { apiGet, apiPatch, ApiError } from '@/api/client'
 import type { AdminNumber, Paged } from '@/api/types'
@@ -144,6 +172,9 @@ const error = ref('')
 const status = ref('')
 const publicOnly = ref(false)
 const toggling = ref<number | null>(null)
+
+const showRenew = ref(false)
+const renewTarget = ref<AdminNumber | null>(null)
 
 async function load() {
   if (loading.value) return
@@ -184,6 +215,11 @@ async function toggle(n: AdminNumber, value: boolean) {
   }
 }
 
+function openRenew(n: AdminNumber) {
+  renewTarget.value = n
+  showRenew.value = true
+}
+
 onMounted(load)
 </script>
 
@@ -191,46 +227,46 @@ onMounted(load)
 .numbers {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-3);
 }
 
 .toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
 }
 
 .toolbar-left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
 }
 
 .toolbar-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .total {
-  font-size: 11.5px;
+  font-size: var(--fs-11);
 }
 
 .total strong {
-  color: var(--text);
-  font-size: 12.5px;
+  color: var(--ink-1);
+  font-size: var(--fs-12);
 }
 
 .pills {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   padding: 3px;
   border-radius: var(--r-full);
-  background: var(--panel-2);
+  background: var(--glass-bg-2);
   border: 1px solid var(--line);
   overflow-x: auto;
   max-width: 100%;
@@ -242,31 +278,33 @@ onMounted(load)
   border: 0;
   border-radius: var(--r-full);
   background: transparent;
-  color: var(--text-dim);
+  color: var(--ink-2);
   font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
   cursor: pointer;
   white-space: nowrap;
-  transition: background var(--t), color var(--t);
+  transition:
+    background var(--t),
+    color var(--t);
 }
 
 .pill-btn:hover {
-  color: var(--text);
+  color: var(--ink-1);
 }
 
 .pill-btn.active {
-  background: var(--brand-soft);
-  color: var(--brand);
-  font-weight: 600;
+  background: var(--acc-soft);
+  color: var(--acc);
+  font-weight: var(--fw-semibold);
 }
 
 .pub-filter {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 12px;
-  color: var(--text-dim);
+  font-size: var(--fs-12);
+  color: var(--ink-2);
   cursor: pointer;
   user-select: none;
 }
@@ -274,7 +312,7 @@ onMounted(load)
 .grid {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 
 @media (min-width: 720px) {
@@ -292,20 +330,24 @@ onMounted(load)
 .num {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 16px;
+  gap: var(--sp-2);
+  padding: var(--sp-4);
   transition: border-color var(--t);
 }
 
 .num:hover {
-  border-color: var(--line-2);
+  border-color: var(--acc-line);
+}
+
+.num.warn {
+  border-color: color-mix(in srgb, var(--warn) 30%, transparent);
 }
 
 .num-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .chips {
@@ -318,17 +360,32 @@ onMounted(load)
 
 .cc {
   letter-spacing: 0.08em;
-  color: var(--brand);
-  border-color: rgba(99, 102, 241, 0.28);
-  background: var(--brand-soft);
+  color: var(--acc);
+  border-color: var(--acc-line);
+  background: var(--acc-soft);
 }
 
 .phone {
-  font-size: 22px;
-  font-weight: 700;
+  font-size: var(--fs-21);
+  font-weight: var(--fw-bold);
   letter-spacing: 0.02em;
   line-height: 1.15;
   word-break: break-all;
+  color: var(--ink-1);
+}
+
+.life {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  padding-bottom: var(--sp-2);
+  border-bottom: 1px dashed var(--line);
+}
+
+.life-when {
+  font-size: var(--fs-11);
+  margin-left: auto;
 }
 
 .meta {
@@ -336,41 +393,21 @@ onMounted(load)
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  font-size: 11.5px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
+}
+
+.meta strong {
+  color: var(--ink-2);
 }
 
 .sep {
   opacity: 0.5;
 }
 
-.stats {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
-  padding: 8px 10px;
-  border-radius: var(--r-sm);
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  font-size: 11.5px;
-  color: var(--text-faint);
-}
-
-.stat {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.stat strong {
-  color: var(--text-dim);
-  font-size: 12.5px;
-}
-
 .notice.tiny {
   padding: 7px 10px;
-  font-size: 11px;
+  font-size: var(--fs-11);
   gap: 6px;
 }
 
@@ -378,30 +415,31 @@ onMounted(load)
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   margin-top: auto;
-  padding-top: 4px;
+  padding-top: var(--sp-1);
 }
 
 .pub {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 11.5px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
   cursor: pointer;
   user-select: none;
 }
 
 .pub .on {
   color: var(--ok);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 
 .num-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--sp-1);
+  flex-wrap: wrap;
 }
 </style>

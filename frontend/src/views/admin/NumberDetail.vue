@@ -30,15 +30,35 @@
         </div>
         <h1 class="mono">{{ detail?.phone_display ?? '加载中…' }}</h1>
         <div class="head-sub">
-          <span>账号 #{{ detail?.account_id ?? '--' }}</span>
+          <span class="meta">
+            <Icon name="calendar" :size="12" />
+            到期 {{ shortTime(detail?.expire_at ?? null) }}
+          </span>
+          <DaysLeft
+            v-if="detail"
+            :days-left="detail.days_left"
+            :expire-at="detail.expire_at"
+            :expiring-soon="detail.expiring_soon"
+          />
           <span class="sep" aria-hidden="true">·</span>
-          <span>到期 {{ shortTime(detail?.expire_at ?? null) }}</span>
+          <span>账号 #{{ detail?.account_id ?? '--' }}</span>
           <span class="sep" aria-hidden="true">·</span>
           <span>最近抓取 {{ shortTime(detail?.last_polled_at ?? null) }}</span>
         </div>
       </div>
 
       <div class="head-actions">
+        <AppButton
+          size="sm"
+          variant="primary"
+          :disabled="!detail?.renewable"
+          :title="detail?.renewable ? '续费并延长有效期' : '只有生效中的号码可以续费'"
+          aria-label="续费此号码"
+          @click="showRenew = true"
+        >
+          <template #icon><Icon name="sync" :size="14" /></template>
+          续费
+        </AppButton>
         <CopyButton v-if="detail" :text="detail.phone_display" label="复制号码" variant="outline" />
         <label class="pub">
           <AppSwitch
@@ -52,6 +72,16 @@
         </label>
       </div>
     </header>
+
+    <div v-if="full?.order" class="card order-strip">
+      <span class="caps">关联订单</span>
+      <span class="mono">{{ full.order.order_no }}</span>
+      <StatusTag :status="full.order.status" />
+      <span class="faint mono">
+        {{ full.order.channel_amount ?? '—' }} {{ full.order.channel_currency ?? '' }}
+      </span>
+      <span class="faint">支付于 {{ shortTime(full.order.paid_at) }}</span>
+    </div>
 
     <div v-if="detail?.is_public" class="notice info">
       <Icon name="globe" :size="15" />
@@ -69,9 +99,7 @@
     </div>
 
     <div class="list-head">
-      <h2>
-        <span class="mono">{{ items.length }}</span> 条短信
-      </h2>
+      <h2><span class="mono">{{ items.length }}</span> 条短信</h2>
       <label class="auto">
         <AppSwitch v-model="auto" size="sm" ariaLabel="自动刷新短信" />
         <span>{{ auto ? '每 5 秒自动刷新' : '自动刷新' }}</span>
@@ -84,6 +112,14 @@
       empty-title="这个号码还没有收到短信"
       empty-hint="有些服务需要你先发起注册才会发短信。点「立即抓取」或稍等自动轮询。"
     />
+
+    <RenewDialog
+      v-model="showRenew"
+      :number-id="detail?.id ?? null"
+      :phone-display="detail?.phone_display ?? ''"
+      :country-code="detail?.country_code ?? ''"
+      @paid="load"
+    />
   </div>
 </template>
 
@@ -94,12 +130,14 @@ import { useMessage } from 'naive-ui'
 import AppButton from '@/components/AppButton.vue'
 import AppSwitch from '@/components/AppSwitch.vue'
 import CopyButton from '@/components/CopyButton.vue'
+import DaysLeft from '@/components/DaysLeft.vue'
 import Icon from '@/components/Icon.vue'
 import RefreshButton from '@/components/RefreshButton.vue'
+import RenewDialog from '@/components/RenewDialog.vue'
 import SmsList from '@/components/SmsList.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { apiGet, apiPatch, apiPost, ApiError } from '@/api/client'
-import type { AdminNumber, AdminSms, AdminSmsResponse } from '@/api/types'
+import type { AdminNumber, AdminNumberDetail, AdminSms, AdminSmsResponse } from '@/api/types'
 import { shortTime } from '@/utils/time'
 
 const route = useRoute()
@@ -107,22 +145,25 @@ const message = useMessage()
 const id = Number(route.params.id)
 
 const detail = ref<AdminNumber | null>(null)
+const full = ref<AdminNumberDetail | null>(null)
 const items = ref<AdminSms[]>([])
 const loading = ref(false)
 const polling = ref(false)
 const auto = ref(false)
+const showRenew = ref(false)
 let timer: number | undefined
 
 async function load() {
   if (loading.value || !Number.isFinite(id)) return
   loading.value = true
   try {
-    const data = await apiGet<AdminSmsResponse>(`/admin/numbers/${id}/sms`, {
-      live: 1,
-      limit: 200,
-    })
-    detail.value = data.number
-    items.value = data.items
+    const [sms, info] = await Promise.all([
+      apiGet<AdminSmsResponse>(`/admin/numbers/${id}/sms`, { live: 1, limit: 200 }),
+      apiGet<AdminNumberDetail>(`/admin/numbers/${id}`),
+    ])
+    detail.value = sms.number
+    full.value = info
+    items.value = sms.items
   } catch (err) {
     message.error(err instanceof ApiError ? err.message : '加载失败')
   } finally {
@@ -134,6 +175,7 @@ async function togglePublic(value: boolean) {
   try {
     const data = await apiPatch<AdminNumber>(`/admin/numbers/${id}`, { is_public: value })
     detail.value = data
+    if (full.value) full.value = { ...full.value, ...data }
     message.success(value ? '已公开到前台' : '已取消公开')
   } catch (err) {
     message.error(err instanceof ApiError ? err.message : '操作失败')
@@ -178,46 +220,36 @@ onUnmounted(() => {
 .detail {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-3);
 }
 
 .topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
 }
 
 .topbar-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 18px;
+  gap: var(--sp-4);
   flex-wrap: wrap;
-  padding: 18px;
-  position: relative;
-  overflow: hidden;
-}
-
-.head::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: radial-gradient(90% 120% at 100% 0%, rgba(99, 102, 241, 0.1), transparent 55%);
+  padding: var(--sp-4);
 }
 
 .head-main {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
   min-width: 0;
 }
 
@@ -230,26 +262,33 @@ onUnmounted(() => {
 
 .cc {
   letter-spacing: 0.08em;
-  color: var(--brand);
-  border-color: rgba(99, 102, 241, 0.28);
-  background: var(--brand-soft);
+  color: var(--acc);
+  border-color: var(--acc-line);
+  background: var(--acc-soft);
 }
 
 h1 {
-  font-size: clamp(24px, 4vw, 32px);
-  font-weight: 700;
+  font-size: clamp(22px, 4vw, 31px);
+  font-weight: var(--fw-bold);
   letter-spacing: 0.01em;
   line-height: 1.1;
   word-break: break-all;
+  color: var(--ink-1);
 }
 
 .head-sub {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
-  font-size: 11.5px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
+}
+
+.meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .sep {
@@ -259,59 +298,68 @@ h1 {
 .head-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
-  position: relative;
-  z-index: 1;
 }
 
 .pub {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--text-dim);
+  gap: 7px;
+  font-size: var(--fs-12);
+  color: var(--ink-2);
   cursor: pointer;
   user-select: none;
 }
 
 .pub .on {
   color: var(--ok);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 
 .link {
-  color: var(--brand);
+  color: var(--acc);
   text-decoration: underline;
+  text-decoration-color: var(--acc-line);
   text-underline-offset: 3px;
+}
+
+.order-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  font-size: var(--fs-11);
+  color: var(--ink-2);
 }
 
 .list-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
   padding: 4px 2px;
 }
 
 .list-head h2 {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text-dim);
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
+  color: var(--ink-2);
 }
 
 .list-head h2 .mono {
-  color: var(--text);
-  font-size: 15px;
+  color: var(--ink-1);
+  font-size: var(--fs-16);
 }
 
 .auto {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--text-dim);
+  gap: var(--sp-2);
+  font-size: var(--fs-12);
+  color: var(--ink-2);
   cursor: pointer;
   user-select: none;
 }

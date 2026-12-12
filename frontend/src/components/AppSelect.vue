@@ -38,31 +38,38 @@ function onChange(e: Event) {
   padding: 0 34px 0 12px;
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
-  background: var(--panel-2);
-  color: var(--text);
+  background: var(--glass-bg-2);
+  color: var(--ink-1);
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: var(--fs-13);
   cursor: pointer;
   appearance: none;
   -webkit-appearance: none;
-  transition: border-color var(--t), box-shadow var(--t), background var(--t);
+  transition:
+    border-color var(--t),
+    box-shadow var(--t),
+    background var(--t);
+}
+
+.sel select:hover {
+  border-color: var(--line-strong);
 }
 
 .sel select:focus-visible {
   outline: none;
-  border-color: rgba(99, 102, 241, 0.6);
-  box-shadow: 0 0 0 3px var(--brand-soft);
+  border-color: var(--acc-line);
+  box-shadow: var(--sh-focus);
 }
 
 .sel select option {
-  background: var(--panel-solid);
-  color: var(--text);
+  background: var(--surface);
+  color: var(--ink-1);
 }
 
 .chev {
   position: absolute;
   right: 12px;
-  color: var(--text-faint);
+  color: var(--ink-3);
   pointer-events: none;
 }
 </style>

@@ -1,0 +1,363 @@
+/* ============================================================================
+   kaoqySMS — AURORA DEEP / 极光深空
+   ----------------------------------------------------------------------------
+   设计主张：界面是海面之下的深空，唯一的信号是极光。
+   近黑底 → 极光青紫只在"有生命"的地方出现（主按钮、数据、焦点），
+   其余一切退成静默的墨色。克制优先：一个页面最多两处渐变。
+   ----------------------------------------------------------------------------
+   令牌分三层：
+     1. 原始层 raw（每套主题 + 每个强调色各定义一次）
+     2. 映射层 semantic（组件只消费这一层，切换主题/强调色零改动）
+     3. 兼容层 legacy（v0.1.1 的旧变量名 → 新令牌别名，防止遗漏）
+   ========================================================================= */
+
+/* ─────────────────────────  1. DARK（默认，深空）  ───────────────────────── */
+
+:root,
+html[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* — 底层：近黑，带一点冷蓝，避免纯黑发灰 — */
+  --raw-void: #04050a;
+  --raw-abyss: #070911;
+  --raw-surface: #0b0e17;
+  --raw-raised: #10141f;
+
+  /* — 墨色三档（文本层级，只允许三档） — */
+  --raw-ink-1: #e8eef7; /* 主文本  ~16.4:1 */
+  --raw-ink-2: #9dafc4; /* 次文本  ~8.1:1 */
+  --raw-ink-3: #74849a; /* 弱文本  ~4.9:1 */
+
+  /* — 描边 — */
+  --raw-line: rgba(150, 180, 220, 0.1);
+  --raw-line-strong: rgba(150, 180, 220, 0.2);
+
+  /* — 语义 — */
+  --raw-ok: #34d9a4;
+  --raw-warn: #f5b544;
+  --raw-bad: #ff7591;
+  --raw-info: #56c8f5;
+
+  /* — 强调色预设原始值 — */
+  --acc-aurora-1: #38e8ff;
+  --acc-aurora-2: #8b7cff;
+  --acc-aurora-ink: #5fe9ff;
+  --acc-sunset-1: #ffb057;
+  --acc-sunset-2: #ff6f91;
+  --acc-sunset-ink: #ffb877;
+  --acc-mint-1: #4ce6b0;
+  --acc-mint-2: #35c7e8;
+  --acc-mint-ink: #5cf0bd;
+
+  /* — 玻璃与阴影 — */
+  --raw-glass: rgba(14, 19, 30, 0.66);
+  --raw-glass-2: rgba(255, 255, 255, 0.035);
+  --raw-glass-3: rgba(255, 255, 255, 0.065);
+  --raw-veil: rgba(4, 5, 10, 0.72);
+  --raw-shadow-1: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 10px 26px -22px #000;
+  --raw-shadow-2: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 34px 70px -44px #000;
+  --raw-glow: 0 0 0 1px rgba(56, 232, 255, 0.16);
+  --raw-sheen: rgba(255, 255, 255, 0.06);
+  --raw-grid: rgba(150, 190, 230, 0.055);
+  --raw-dot: rgba(150, 190, 230, 0.07);
+  --raw-aurora-a: rgba(56, 232, 255, 0.13);
+  --raw-aurora-b: rgba(139, 124, 255, 0.15);
+  --raw-aurora-c: rgba(52, 217, 164, 0.07);
+
+  --raw-on-acc: #05070c;
+}
+
+/* ─────────────────────────  2. LIGHT（日光，纸与雾）  ────────────────────── */
+
+html[data-theme='light'] {
+  color-scheme: light;
+
+  --raw-void: #eef2f9;
+  --raw-abyss: #f4f7fc;
+  --raw-surface: #ffffff;
+  --raw-raised: #ffffff;
+
+  --raw-ink-1: #0a1220; /* ~16.9:1 */
+  --raw-ink-2: #3d4b60; /* ~9.1:1  */
+  --raw-ink-3: #56637a; /* ~5.6:1  */
+
+  --raw-line: rgba(16, 32, 56, 0.1);
+  --raw-line-strong: rgba(16, 32, 56, 0.2);
+
+  --raw-ok: #0b7a58;
+  --raw-warn: #9a5b00;
+  --raw-bad: #b3173f;
+  --raw-info: #0b5f8a;
+
+  --acc-aurora-1: #0b7285;
+  --acc-aurora-2: #5b46d6;
+  --acc-aurora-ink: #075e6e;
+  --acc-sunset-1: #a34a06;
+  --acc-sunset-2: #b0204f;
+  --acc-sunset-ink: #8f3f05;
+  --acc-mint-1: #0a6b4e;
+  --acc-mint-2: #0b6383;
+  --acc-mint-ink: #075c43;
+
+  --raw-glass: rgba(255, 255, 255, 0.78);
+  --raw-glass-2: rgba(16, 32, 56, 0.04);
+  --raw-glass-3: rgba(16, 32, 56, 0.07);
+  --raw-veil: rgba(238, 242, 249, 0.8);
+  --raw-shadow-1: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 10px 24px -20px rgba(10, 18, 32, 0.5);
+  --raw-shadow-2: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 34px 64px -44px rgba(10, 18, 32, 0.55);
+  --raw-glow: 0 0 0 1px rgba(13, 143, 168, 0.18);
+  --raw-sheen: rgba(255, 255, 255, 0.85);
+  --raw-grid: rgba(16, 40, 70, 0.05);
+  --raw-dot: rgba(16, 40, 70, 0.06);
+  --raw-aurora-a: rgba(13, 143, 168, 0.1);
+  --raw-aurora-b: rgba(91, 70, 214, 0.09);
+  --raw-aurora-c: rgba(10, 122, 88, 0.06);
+
+  --raw-on-acc: #ffffff;
+}
+
+/* 首屏：JS 尚未写入 data-theme 时，先跟随系统（无闪烁的关键） */
+@media (prefers-color-scheme: light) {
+  html:not([data-theme]) {
+    color-scheme: light;
+
+    --raw-void: #eef2f9;
+    --raw-abyss: #f4f7fc;
+    --raw-surface: #ffffff;
+    --raw-raised: #ffffff;
+
+    --raw-ink-1: #0a1220;
+    --raw-ink-2: #3d4b60;
+    --raw-ink-3: #56637a;
+
+    --raw-line: rgba(16, 32, 56, 0.1);
+    --raw-line-strong: rgba(16, 32, 56, 0.2);
+
+    --raw-ok: #0b7a58;
+    --raw-warn: #9a5b00;
+    --raw-bad: #b3173f;
+    --raw-info: #0b5f8a;
+
+    --acc-aurora-1: #0b7285;
+    --acc-aurora-2: #5b46d6;
+    --acc-aurora-ink: #075e6e;
+    --acc-sunset-1: #a34a06;
+    --acc-sunset-2: #b0204f;
+    --acc-sunset-ink: #8f3f05;
+    --acc-mint-1: #0a6b4e;
+    --acc-mint-2: #0b6383;
+    --acc-mint-ink: #075c43;
+
+    --raw-glass: rgba(255, 255, 255, 0.78);
+    --raw-glass-2: rgba(16, 32, 56, 0.04);
+    --raw-glass-3: rgba(16, 32, 56, 0.07);
+    --raw-veil: rgba(238, 242, 249, 0.8);
+    --raw-shadow-1: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 10px 24px -20px rgba(10, 18, 32, 0.5);
+    --raw-shadow-2: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 34px 64px -44px rgba(10, 18, 32, 0.55);
+    --raw-glow: 0 0 0 1px rgba(13, 143, 168, 0.18);
+    --raw-sheen: rgba(255, 255, 255, 0.85);
+    --raw-grid: rgba(16, 40, 70, 0.05);
+    --raw-dot: rgba(16, 40, 70, 0.06);
+    --raw-aurora-a: rgba(13, 143, 168, 0.1);
+    --raw-aurora-b: rgba(91, 70, 214, 0.09);
+    --raw-aurora-c: rgba(10, 122, 88, 0.06);
+
+    --raw-on-acc: #ffffff;
+  }
+}
+
+/* ─────────────────────────  3. 强调色映射（3 套预设）  ───────────────────── */
+
+html {
+  --acc-1: var(--acc-aurora-1);
+  --acc-2: var(--acc-aurora-2);
+  --acc-ink: var(--acc-aurora-ink);
+}
+
+html[data-accent='aurora'] {
+  --acc-1: var(--acc-aurora-1);
+  --acc-2: var(--acc-aurora-2);
+  --acc-ink: var(--acc-aurora-ink);
+}
+
+html[data-accent='sunset'] {
+  --acc-1: var(--acc-sunset-1);
+  --acc-2: var(--acc-sunset-2);
+  --acc-ink: var(--acc-sunset-ink);
+}
+
+html[data-accent='mint'] {
+  --acc-1: var(--acc-mint-1);
+  --acc-2: var(--acc-mint-2);
+  --acc-ink: var(--acc-mint-ink);
+}
+
+/* ─────────────────────────  4. 语义映射层（组件唯一消费入口）  ───────────── */
+
+:root {
+  /* 字体 */
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter',
+    'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', 'JetBrains Mono', 'Cascadia Code', Menlo,
+    Consolas, 'Liberation Mono', monospace;
+
+  /* 字号 */
+  --fs-10: 10px;
+  --fs-11: 11px;
+  --fs-12: 12px;
+  --fs-13: 13px;
+  --fs-14: 14px;
+  --fs-16: 16px;
+  --fs-18: 18px;
+  --fs-21: 21px;
+  --fs-26: 26px;
+  --fs-34: 34px;
+
+  /* 行高 */
+  --lh-tight: 1.15;
+  --lh-snug: 1.35;
+  --lh-base: 1.6;
+  --lh-loose: 1.75;
+
+  /* 字重 */
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+
+  /* 字距 */
+  --ls-tight: -0.02em;
+  --ls-base: 0;
+  --ls-wide: 0.04em;
+  --ls-caps: 0.1em;
+
+  /* 间距（4 的倍数，唯一节奏） */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-7: 32px;
+  --sp-8: 40px;
+  --sp-9: 56px;
+  --sp-10: 72px;
+
+  /* 圆角 */
+  --r-xs: 6px;
+  --r-sm: 9px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 22px;
+  --r-2xl: 28px;
+  --r-full: 999px;
+
+  /* 阴影 */
+  --sh-1: var(--raw-shadow-1);
+  --sh-2: var(--raw-shadow-2);
+  --sh-glow: var(--raw-glow);
+  --sh-focus: 0 0 0 3px color-mix(in srgb, var(--acc-1) 22%, transparent);
+  --sh-acc: 0 14px 30px -18px color-mix(in srgb, var(--acc-1) 55%, transparent);
+
+  /* 模糊 / 玻璃 */
+  --blur-sm: 6px;
+  --blur-md: 12px;
+  --blur-lg: 22px;
+  --glass-bg: var(--raw-glass);
+  --glass-bg-2: var(--raw-glass-2);
+  --glass-bg-3: var(--raw-glass-3);
+
+  /* 动效（过渡 ≤200ms；循环指示器见 README） */
+  --dur-1: 90ms;
+  --dur-2: 140ms;
+  --dur-3: 200ms;
+  --ease-out: cubic-bezier(0.22, 0.8, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --t: var(--dur-2) var(--ease-out);
+  --t-slow: var(--dur-3) var(--ease-out);
+
+  /* 层级 */
+  --z-behind: -1;
+  --z-base: 0;
+  --z-raised: 1;
+  --z-sticky: 10;
+  --z-header: 40;
+  --z-drawer: 60;
+  --z-overlay: 70;
+  --z-modal: 80;
+  --z-toast: 90;
+  --z-tooltip: 100;
+
+  /* 布局 */
+  --maxw: 1200px;
+  --sidebar-w: 244px;
+  --header-h: 60px;
+
+  /* ── 颜色语义 ── */
+  --bg: var(--raw-void);
+  --bg-2: var(--raw-abyss);
+  --surface: var(--raw-surface);
+  --raised: var(--raw-raised);
+
+  --ink-1: var(--raw-ink-1);
+  --ink-2: var(--raw-ink-2);
+  --ink-3: var(--raw-ink-3);
+
+  --line: var(--raw-line);
+  --line-strong: var(--raw-line-strong);
+
+  --on-acc: var(--raw-on-acc);
+
+  --acc: var(--acc-ink);
+  --acc-solid: var(--acc-1);
+  --acc-2-solid: var(--acc-2);
+  --acc-soft: color-mix(in srgb, var(--acc-1) 14%, transparent);
+  --acc-soft-2: color-mix(in srgb, var(--acc-1) 8%, transparent);
+  --acc-line: color-mix(in srgb, var(--acc-1) 34%, transparent);
+
+  --ok: var(--raw-ok);
+  --ok-soft: color-mix(in srgb, var(--raw-ok) 14%, transparent);
+  --warn: var(--raw-warn);
+  --warn-soft: color-mix(in srgb, var(--raw-warn) 15%, transparent);
+  --bad: var(--raw-bad);
+  --bad-soft: color-mix(in srgb, var(--raw-bad) 14%, transparent);
+  --info: var(--raw-info);
+  --info-soft: color-mix(in srgb, var(--raw-info) 14%, transparent);
+  --mute-soft: var(--raw-glass-3);
+
+  --veil: var(--raw-veil);
+  --sheen: var(--raw-sheen);
+  --grid-line: var(--raw-grid);
+  --dot-line: var(--raw-dot);
+  --aurora-a: var(--raw-aurora-a);
+  --aurora-b: var(--raw-aurora-b);
+  --aurora-c: var(--raw-aurora-c);
+
+  /* 全局唯一的一处"品牌渐变"（主按钮 / 品牌标记） */
+  --grad: linear-gradient(120deg, var(--acc-1) 0%, var(--acc-2) 100%);
+  --grad-soft: linear-gradient(120deg, var(--acc-soft-2), transparent 70%);
+  --grad-text: linear-gradient(100deg, var(--acc-1), var(--acc-2));
+}
+
+/* ─────────────────────────  5. 兼容层（v0.1.1 旧名 → 新令牌）  ──────────── */
+
+:root {
+  --panel: var(--glass-bg);
+  --panel-solid: var(--surface);
+  --panel-2: var(--glass-bg-2);
+  --panel-3: var(--glass-bg-3);
+  --head-bg: var(--veil);
+  --text: var(--ink-1);
+  --text-dim: var(--ink-2);
+  --text-faint: var(--ink-3);
+  --line-2: var(--line-strong);
+  --brand: var(--acc-ink);
+  --brand-strong: var(--acc-ink);
+  --brand-soft: var(--acc-soft);
+  --accent: var(--acc-ink);
+  --accent-soft: var(--acc-soft);
+  --shadow-1: var(--sh-1);
+  --shadow-2: var(--sh-2);
+  --ring-line: var(--sh-glow);
+  --sk-shine: var(--sheen);
+}

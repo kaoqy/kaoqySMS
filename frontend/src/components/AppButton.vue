@@ -1,8 +1,11 @@
 <template>
   <button
     class="btn"
-    :class="[`btn-${variant}`, size === 'sm' ? 'btn-sm' : size === 'lg' ? 'btn-lg' : '',
-      { 'btn-block': block, 'btn-icon': iconOnly }]"
+    :class="[
+      `btn-${variant}`,
+      size === 'sm' ? 'btn-sm' : size === 'lg' ? 'btn-lg' : '',
+      { 'btn-block': block, 'btn-icon': iconOnly },
+    ]"
     :type="type"
     :disabled="disabled || loading"
     :aria-busy="loading ? 'true' : undefined"

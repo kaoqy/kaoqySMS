@@ -18,7 +18,14 @@ log = logging.getLogger("kaoqysms.account")
 
 
 def utcnow() -> datetime:
+    """内部时间基准（UTC naive）。"""
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def local_naive() -> datetime:
+    """面向用户的时间基准：上游订单/到期时间给的是「服务器本地时间裸值」，
+    与它们比较、以及写会展示给用户的到期时间，都必须用这个。"""
+    return datetime.now()
 
 
 def gen_password(length: int = 11) -> str:

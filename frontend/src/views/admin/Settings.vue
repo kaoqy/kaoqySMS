@@ -446,52 +446,57 @@ onMounted(load)
 .settings {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-3);
 }
 
 .stack {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-3);
 }
 
 .row-field {
   display: grid;
   grid-template-columns: 168px minmax(0, 1fr);
-  gap: 14px;
+  gap: var(--sp-3);
   align-items: center;
 }
 
 .lbl {
-  font-size: 12.5px;
-  color: var(--text-dim);
+  font-size: var(--fs-12);
+  color: var(--ink-2);
 }
 
 .switch-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 8px;
+  gap: var(--sp-2);
   padding-top: 2px;
 }
 
 .switch-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   padding: 9px 11px;
   border-radius: var(--r-sm);
-  background: var(--panel-2);
+  background: var(--glass-bg-2);
   border: 1px solid var(--line);
-  font-size: 12px;
-  color: var(--text-dim);
+  font-size: var(--fs-12);
+  color: var(--ink-2);
   cursor: pointer;
   user-select: none;
+  transition: border-color var(--t);
+}
+
+.switch-item:hover {
+  border-color: var(--acc-line);
 }
 
 .range {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .range > * {
@@ -503,23 +508,23 @@ onMounted(load)
 .save-bar {
   position: sticky;
   bottom: 12px;
-  z-index: 10;
+  z-index: var(--z-sticky);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 12px 16px;
+  gap: var(--sp-3);
+  padding: 11px 15px;
   border-radius: var(--r-md);
-  background: var(--panel-solid);
-  border: 1px solid var(--line-2);
-  box-shadow: var(--shadow-2);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--sh-2);
 }
 
 .save-state {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
+  gap: var(--sp-2);
+  font-size: var(--fs-12);
 }
 
 .dot-dirty {
@@ -528,17 +533,18 @@ onMounted(load)
   border-radius: 50%;
   background: var(--warn);
   flex: none;
+  box-shadow: 0 0 8px -1px var(--warn);
 }
 
 .warn-text {
   color: var(--warn);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 
 .save-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 @media (max-width: 640px) {
@@ -548,8 +554,8 @@ onMounted(load)
   }
 
   .row-field > .lbl {
-    font-size: 11.5px;
-    font-weight: 600;
+    font-size: var(--fs-11);
+    font-weight: var(--fw-semibold);
   }
 
   .save-bar {

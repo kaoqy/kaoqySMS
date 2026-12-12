@@ -9,12 +9,7 @@
     </div>
   </div>
 
-  <EmptyState
-    v-else-if="items.length === 0"
-    icon="message"
-    :title="emptyTitle"
-    :hint="emptyHint"
-  />
+  <EmptyState v-else-if="items.length === 0" icon="message" :title="emptyTitle" :hint="emptyHint" />
 
   <div v-else class="bubbles">
     <article v-for="item in items" :key="item.id" class="bubble fade-up">
@@ -72,7 +67,7 @@ withDefaults(
   }>(),
   {
     loading: false,
-    emptyTitle: '还没有收到短信',
+    emptyTitle: '还没收到短信',
     emptyHint: '号码已就绪，去目标服务发起验证，短信会自动出现在这里。',
   },
 )
@@ -130,39 +125,39 @@ async function copyCode(text: string, id: number) {
 .bubbles {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-3);
 }
 
 .bubble {
   display: flex;
-  gap: 12px;
+  gap: var(--sp-3);
   align-items: flex-start;
 }
 
 .avatar {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 12px;
-  background: var(--grad-soft);
-  border: 1px solid var(--line);
-  color: var(--brand);
+  border-radius: var(--r-sm);
+  background: var(--acc-soft);
+  border: 1px solid var(--acc-line);
+  color: var(--acc);
   font-family: var(--font-mono);
-  font-size: 13px;
-  font-weight: 700;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-bold);
   text-transform: uppercase;
 }
 
 .body {
   min-width: 0;
   max-width: min(680px, 100%);
-  padding: 12px 14px;
-  border-radius: 4px 14px 14px 14px;
-  background: var(--panel);
+  padding: 11px 14px;
+  border-radius: 3px var(--r-md) var(--r-md) var(--r-md);
+  background: var(--glass-bg);
   border: 1px solid var(--line);
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--sh-1);
   flex: 1;
 }
 
@@ -170,14 +165,14 @@ async function copyCode(text: string, id: number) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 6px;
+  gap: var(--sp-3);
+  margin-bottom: 5px;
 }
 
 .sender {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-dim);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-semibold);
+  color: var(--ink-2);
   letter-spacing: 0.02em;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -185,15 +180,15 @@ async function copyCode(text: string, id: number) {
 }
 
 .time {
-  font-size: 11px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
   flex: none;
 }
 
 .content {
-  font-size: 13.5px;
-  line-height: 1.7;
-  color: var(--text);
+  font-size: var(--fs-13);
+  line-height: var(--lh-loose);
+  color: var(--ink-1);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -204,30 +199,33 @@ async function copyCode(text: string, id: number) {
   gap: 4px;
   margin: 0 2px;
   padding: 1px 8px;
-  border-radius: 6px;
-  border: 1px solid rgba(99, 102, 241, 0.35);
-  background: var(--brand-soft);
-  color: var(--brand);
+  border-radius: var(--r-xs);
+  border: 1px solid var(--acc-line);
+  background: var(--acc-soft);
+  color: var(--acc);
   font-family: var(--font-mono);
-  font-size: 13px;
-  font-weight: 700;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-bold);
   letter-spacing: 0.08em;
   cursor: pointer;
   vertical-align: baseline;
-  transition: background var(--t), color var(--t), border-color var(--t);
+  transition:
+    background var(--t),
+    color var(--t),
+    border-color var(--t);
 }
 
 .code:hover {
-  background: var(--brand);
+  background: var(--acc-1);
   border-color: transparent;
-  color: #fff;
+  color: var(--on-acc);
 }
 
 .foot {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-top: 8px;
+  margin-top: 7px;
 }
 
 .code-chip {
@@ -235,21 +233,21 @@ async function copyCode(text: string, id: number) {
   align-items: center;
   gap: 4px;
   font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
 }
 
 .link-btn {
   border: 0;
   background: transparent;
   padding: 0;
-  font-size: 11.5px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
   cursor: pointer;
   transition: color var(--t);
 }
 
 .link-btn:hover {
-  color: var(--brand);
+  color: var(--acc);
 }
 </style>

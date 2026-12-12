@@ -39,11 +39,14 @@ function toggle() {
   height: 23px;
   flex: none;
   padding: 0;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-strong);
   border-radius: var(--r-full);
-  background: var(--panel-3);
+  background: var(--glass-bg-3);
   cursor: pointer;
-  transition: background var(--t), border-color var(--t);
+  transition:
+    background var(--t),
+    border-color var(--t),
+    box-shadow var(--t);
 }
 
 .sw.is-sm {
@@ -51,9 +54,14 @@ function toggle() {
   height: 20px;
 }
 
+.sw:hover:not(:disabled) {
+  border-color: var(--acc-line);
+}
+
 .sw[aria-checked='true'] {
-  background: var(--grad);
-  border-color: transparent;
+  background: var(--acc-soft);
+  border-color: var(--acc-line);
+  box-shadow: inset 0 0 0 1px var(--acc-line);
 }
 
 .sw:disabled {
@@ -68,9 +76,12 @@ function toggle() {
   width: 15px;
   height: 15px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--ink-3);
   transform: translateY(-50%);
-  transition: left var(--t), width var(--t);
+  transition:
+    left var(--t),
+    width var(--t),
+    background var(--t);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
 
@@ -82,6 +93,8 @@ function toggle() {
 
 .sw[aria-checked='true'] .knob {
   left: calc(100% - 18px);
+  background: var(--acc-1);
+  box-shadow: 0 0 10px -1px var(--acc-1);
 }
 
 .sw.is-sm[aria-checked='true'] .knob {

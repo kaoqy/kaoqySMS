@@ -86,11 +86,11 @@ onUnmounted(() => {
 }
 
 .track {
-  stroke: var(--line-2);
+  stroke: var(--line-strong);
 }
 
 .bar {
-  stroke: var(--brand);
+  stroke: var(--acc-1);
   transition: stroke-dashoffset 200ms linear;
 }
 

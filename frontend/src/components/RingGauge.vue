@@ -42,11 +42,11 @@ const offset = computed(() => circumference.value * (1 - Math.min(1, Math.max(0,
 }
 
 .track {
-  stroke: var(--line-2);
+  stroke: var(--line);
 }
 
 .bar {
-  stroke: var(--brand);
+  stroke: var(--acc-1);
   transition: stroke-dashoffset var(--t-slow);
 }
 
@@ -67,7 +67,7 @@ const offset = computed(() => circumference.value * (1 - Math.min(1, Math.max(0,
 }
 
 .tone-mute .bar {
-  stroke: var(--text-faint);
+  stroke: var(--ink-3);
 }
 
 .center {
@@ -76,5 +76,6 @@ const offset = computed(() => circumference.value * (1 - Math.min(1, Math.max(0,
   display: grid;
   place-items: center;
   line-height: 1;
+  color: var(--ink-2);
 }
 </style>

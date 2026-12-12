@@ -35,7 +35,7 @@
 
     <div class="card table-card">
       <div v-if="loading && rows.length === 0" class="sk-rows" aria-busy="true">
-        <div v-for="i in 6" :key="i" class="sk" style="height: 46px" />
+        <div v-for="i in 6" :key="i" class="sk" style="height: 44px" />
       </div>
 
       <EmptyState
@@ -69,7 +69,7 @@
                   {{ o.order_no }}
                 </button>
               </td>
-              <td class="mono">{{ o.phone_number }}</td>
+              <td class="mono phone">{{ o.phone_number }}</td>
               <td class="mono amount">
                 {{ formatAmount(o.channel_amount ?? o.amount, o.channel_currency ?? o.currency) }}
               </td>
@@ -128,26 +128,36 @@
       </div>
     </div>
 
-    <n-drawer v-model:show="showDrawer" :width="440" placement="right">
-      <n-drawer-content :native-scrollbar="false" closable>
-        <template #header>
-          <span class="drawer-title">订单详情</span>
-        </template>
+    <n-drawer v-model:show="showDrawer" :width="452" placement="right">
+      <div class="drawer" role="dialog" aria-label="订单详情">
+        <header class="d-top">
+          <span class="caps">订单详情</span>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm btn-icon"
+            aria-label="关闭订单详情"
+            @click="showDrawer = false"
+          >
+            <Icon name="x" :size="15" />
+          </button>
+        </header>
 
-        <div v-if="detailLoading" class="drawer" aria-busy="true">
+        <div v-if="detailLoading" class="drawer-body" aria-busy="true">
           <div class="sk" style="height: 20px; width: 60%" />
           <div class="sk" style="height: 120px; margin-top: 14px" />
           <div class="sk" style="height: 80px; margin-top: 12px" />
         </div>
 
-        <div v-else-if="detailError" class="notice bad">
-          <Icon name="alert" :size="15" />
-          <span>{{ detailError }}</span>
+        <div v-else-if="detailError" class="drawer-body">
+          <div class="notice bad">
+            <Icon name="alert" :size="15" />
+            <span>{{ detailError }}</span>
+          </div>
         </div>
 
-        <div v-else-if="detail" class="drawer">
+        <div v-else-if="detail" class="drawer-body">
           <header class="d-head">
-            <div class="row">
+            <div class="row wrap">
               <StatusTag :status="detail.status" />
               <span class="chip mono">{{ detail.order_no }}</span>
             </div>
@@ -223,7 +233,7 @@
             <CopyButton :text="detail.pay_url" label="复制链接" />
           </div>
         </div>
-      </n-drawer-content>
+      </div>
     </n-drawer>
   </div>
 </template>
@@ -231,7 +241,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { NDrawer, NDrawerContent, useDialog, useMessage } from 'naive-ui'
+import { NDrawer, useDialog, useMessage } from 'naive-ui'
 import AppButton from '@/components/AppButton.vue'
 import CopyButton from '@/components/CopyButton.vue'
 import Countdown from '@/components/Countdown.vue'
@@ -239,7 +249,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import Icon from '@/components/Icon.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { apiGet, apiPost, ApiError } from '@/api/client'
-import type { OrderCheckResult, OrderDetail, OrderRow, Paged } from '@/api/types'
+import type { OrderCheckResult, OrderDetail, OrderRow, Paged, PayUrlResult } from '@/api/types'
 import { ORDER_STATUS_FILTERS, statusMeta } from '@/utils/labels'
 import { formatAmount } from '@/utils/format'
 import { fullTime, shortTime } from '@/utils/time'
@@ -316,7 +326,7 @@ async function refreshUrl(o: OrderRow) {
   if (busy.value) return
   busy.value = `url:${o.id}`
   try {
-    const data = await apiGet<{ pay_url: string }>(`/admin/orders/${o.order_no}/pay-url`)
+    const data = await apiGet<PayUrlResult>(`/admin/orders/${o.order_no}/pay-url`)
     message.success('已生成新链接，旧链接作废')
     window.open(data.pay_url, '_blank', 'noopener')
     await load()
@@ -362,39 +372,39 @@ onMounted(load)
 .orders {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-3);
 }
 
 .toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
 }
 
 .toolbar-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .total {
-  font-size: 11.5px;
+  font-size: var(--fs-11);
 }
 
 .total strong {
-  color: var(--text);
-  font-size: 12.5px;
+  color: var(--ink-1);
+  font-size: var(--fs-12);
 }
 
 .pills {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   padding: 3px;
   border-radius: var(--r-full);
-  background: var(--panel-2);
+  background: var(--glass-bg-2);
   border: 1px solid var(--line);
   overflow-x: auto;
   max-width: 100%;
@@ -406,23 +416,25 @@ onMounted(load)
   border: 0;
   border-radius: var(--r-full);
   background: transparent;
-  color: var(--text-dim);
+  color: var(--ink-2);
   font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
   cursor: pointer;
   white-space: nowrap;
-  transition: background var(--t), color var(--t);
+  transition:
+    background var(--t),
+    color var(--t);
 }
 
 .pill-btn:hover {
-  color: var(--text);
+  color: var(--ink-1);
 }
 
 .pill-btn.active {
-  background: var(--brand-soft);
-  color: var(--brand);
-  font-weight: 600;
+  background: var(--acc-soft);
+  color: var(--acc);
+  font-weight: var(--fw-semibold);
 }
 
 /* ---------- table ---------- */
@@ -434,7 +446,7 @@ onMounted(load)
 .sk-rows {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
   padding: 14px;
 }
 
@@ -446,26 +458,26 @@ table.data {
   width: 100%;
   min-width: 900px;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: var(--fs-12);
 }
 
 thead th {
   text-align: left;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font-size: var(--fs-10);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--ls-caps);
   text-transform: uppercase;
-  color: var(--text-faint);
-  padding: 11px 14px;
+  color: var(--ink-3);
+  padding: 10px 14px;
   border-bottom: 1px solid var(--line);
-  background: var(--panel-2);
+  background: var(--glass-bg-2);
   white-space: nowrap;
 }
 
 tbody td {
   padding: 10px 14px;
   border-bottom: 1px solid var(--line);
-  color: var(--text-dim);
+  color: var(--ink-2);
   vertical-align: middle;
 }
 
@@ -478,7 +490,7 @@ tbody tr {
 }
 
 tbody tr:hover {
-  background: var(--panel-2);
+  background: var(--glass-bg-2);
 }
 
 .col-actions {
@@ -493,23 +505,27 @@ tbody td:last-child {
   border: 0;
   background: transparent;
   padding: 0;
-  color: var(--text);
+  color: var(--ink-1);
   font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
   cursor: pointer;
   transition: color var(--t);
 }
 
 .order-link:hover {
-  color: var(--brand);
+  color: var(--acc);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
+.phone {
+  color: var(--ink-2);
+}
+
 .amount {
-  color: var(--text);
-  font-weight: 600;
+  color: var(--ink-1);
+  font-weight: var(--fw-semibold);
 }
 
 .nowrap {
@@ -519,9 +535,9 @@ tbody td:last-child {
 .row-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--sp-1);
   justify-content: flex-end;
-  opacity: 0.3;
+  opacity: 0.4;
   transition: opacity var(--t);
 }
 
@@ -536,31 +552,45 @@ tbody tr:focus-within .row-actions {
 
 /* ---------- drawer ---------- */
 
-.drawer-title {
-  font-size: 13.5px;
-  font-weight: 700;
-}
-
 .drawer {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  height: 100%;
+  background: var(--surface);
+}
+
+.d-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--line);
+}
+
+.drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-5);
+  overflow-y: auto;
 }
 
 .d-head {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .d-head h3 {
-  font-size: 19px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-size: var(--fs-18);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--ls-tight);
+  color: var(--ink-1);
 }
 
 .d-head p {
-  font-size: 11.5px;
+  font-size: var(--fs-11);
 }
 
 .d-section {
@@ -569,52 +599,53 @@ tbody tr:focus-within .row-actions {
   gap: 9px;
   padding: 14px;
   border-radius: var(--r-md);
-  background: var(--panel-2);
+  background: var(--glass-bg-2);
   border: 1px solid var(--line);
 }
 
 .d-section h4 {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font-size: var(--fs-10);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--ls-caps);
   text-transform: uppercase;
-  color: var(--text-faint);
+  color: var(--ink-3);
 }
 
 .kv {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
-  font-size: 12px;
+  gap: var(--sp-3);
+  font-size: var(--fs-12);
 }
 
 .kv > span:first-child {
-  color: var(--text-faint);
+  color: var(--ink-3);
   flex: none;
 }
 
 .kv strong {
-  color: var(--text);
-  font-size: 13px;
+  color: var(--ink-1);
+  font-size: var(--fs-13);
 }
 
 .kv .small {
-  font-size: 11px;
-  color: var(--text-dim);
+  font-size: var(--fs-11);
+  color: var(--ink-2);
   word-break: break-all;
   text-align: right;
 }
 
 .link {
-  color: var(--brand);
+  color: var(--acc);
   text-decoration: underline;
+  text-decoration-color: var(--acc-line);
   text-underline-offset: 3px;
 }
 
 .d-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 

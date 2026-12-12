@@ -158,6 +158,16 @@ class KitesimService:
             "type": 1, "serviceId": "",
         })
 
+    def create_renewal_order(self, phone_number: str, package_id: str,
+                             country: str = "CA", coupon_id=None,
+                             coupon_type=None, is_selected: int = 0) -> dict:
+        """号码续费下单（POST /userPhoneRenewal/createRenewalNumberOrder）。"""
+        return self.http.call("/userPhoneRenewal/createRenewalNumberOrder", "POST", {
+            "phoneNumber": phone_number, "packageId": package_id,
+            "isSelected": is_selected, "countryCode": country,
+            "couponId": coupon_id, "couponType": coupon_type,
+        })
+
     def order_detail(self, order_no: str) -> dict:
         return self.http.call(f"/userPhonePurchase/getOrderDetail?orderNo={order_no}")
 

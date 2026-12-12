@@ -43,3 +43,16 @@ v0.1.0 不引入 async ORM 与 Celery：单实例自托管场景，APScheduler +
 
 `settings_store.DEFAULTS` 来自 env，`settings` 表覆盖。敏感项（bot token、邮箱密码）读取时打码，
 写入时若含 `*` 则视为「未修改」。好处：管理员改配置不用重启容器。
+
+
+## ADR-008 时间语义：内部 UTC，面向用户/上游用「本地裸值」
+
+上游返回的 `expireTime / orderExpireTime / paymentTime` 都是**服务器本地时间的裸字符串**
+（无时区），前端直接 `new Date(str)` 会按浏览器本地时区解析。所以：
+
+* **存储**：我们自己生成的时间（`created_at` 等）用 UTC naive（`account_ops.utcnow()`）。
+* **与上游时间比较、写会展示给用户的到期时间**：必须用 `account_ops.local_naive()`（服务器本地）。
+  否则差 8 小时，会出现「刚下单就提示已过期」或「剩余天数算错」。
+* v0.1.2 起：`check_paid` 的过期判断、`numbers.days_left`、`expire_stale`、续费订单的 20 分钟窗口
+  全部改用 `local_naive()`；`paid_at/created_at` 等纯展示字段仍保留 UTC（差 8h 仅影响展示文案，
+  已在 v0.2.0 计划里统一成带时区 ISO）。

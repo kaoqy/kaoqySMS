@@ -36,23 +36,24 @@ const label = computed(() => registerLabel(props.state))
 
 .bars {
   display: flex;
-  gap: 4px;
-  height: 5px;
+  gap: 3px;
+  height: 4px;
 }
 
 .seg {
   flex: 1;
   border-radius: var(--r-full);
-  background: var(--panel-3);
+  background: var(--glass-bg-3);
   transition: background var(--t);
 }
 
 .seg.done {
-  background: var(--grad);
+  background: var(--acc-1);
 }
 
 .seg.current {
-  box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.45);
+  background: var(--acc-2);
+  box-shadow: 0 0 8px -1px var(--acc-1);
 }
 
 .failed .seg {
@@ -71,16 +72,16 @@ const label = computed(() => registerLabel(props.state))
 }
 
 .label {
-  font-size: 11.5px;
-  color: var(--text-dim);
+  font-size: var(--fs-11);
+  color: var(--ink-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .count {
-  font-size: 11px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
   flex: none;
 }
 

@@ -62,6 +62,11 @@ class OrderIn(BaseModel):
     pay_method_id: int = 2
 
 
+class RenewIn(BaseModel):
+    package_id: str = Field(min_length=1, max_length=64)
+    pay_method_id: int | None = None
+
+
 class NumberPatch(BaseModel):
     is_public: bool | None = None
     label: str | None = None

@@ -72,10 +72,13 @@ function onBlur() {
   gap: 6px;
   height: 38px;
   padding: 0 12px;
-  background: var(--panel-2);
+  background: var(--glass-bg-2);
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
-  transition: border-color var(--t), box-shadow var(--t), background var(--t);
+  transition:
+    border-color var(--t),
+    box-shadow var(--t),
+    background var(--t);
   min-width: 0;
 }
 
@@ -84,10 +87,14 @@ function onBlur() {
   border-radius: var(--r-xs);
 }
 
+.num:hover {
+  border-color: var(--line-strong);
+}
+
 .num:focus-within {
-  border-color: rgba(99, 102, 241, 0.6);
-  box-shadow: 0 0 0 3px var(--brand-soft);
-  background: var(--panel-solid);
+  border-color: var(--acc-line);
+  box-shadow: var(--sh-focus);
+  background: var(--glass-bg);
 }
 
 .num input {
@@ -97,12 +104,16 @@ function onBlur() {
   background: transparent;
   border: 0;
   outline: 0;
-  color: var(--text);
+  color: var(--ink-1);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 13.5px;
+  font-size: var(--fs-13);
   -moz-appearance: textfield;
   appearance: textfield;
+}
+
+.num input:focus-visible {
+  outline: none;
 }
 
 .num input::-webkit-outer-spin-button,
@@ -112,12 +123,12 @@ function onBlur() {
 }
 
 .num input::placeholder {
-  color: var(--text-faint);
+  color: var(--ink-3);
 }
 
 .suffix {
-  font-size: 11.5px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
   white-space: nowrap;
 }
 </style>

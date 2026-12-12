@@ -3,7 +3,7 @@
     <section class="stats" aria-label="概览统计">
       <template v-if="!stats">
         <div v-for="i in 6" :key="i" class="stat-sk card">
-          <div class="sk" style="width: 38px; height: 38px; border-radius: 11px" />
+          <div class="sk" style="width: 26px; height: 26px; border-radius: 6px" />
           <div class="stat-sk-body">
             <div class="sk" style="height: 10px; width: 48px" />
             <div class="sk" style="height: 20px; width: 70px; margin-top: 8px" />
@@ -45,12 +45,7 @@
             <span class="job-id mono">{{ j.id }}</span>
             <span class="job-next">{{ j.next_run ? relativeTime(j.next_run) : '未调度' }}</span>
             <span class="job-abs mono faint">{{ j.next_run ? shortTime(j.next_run) : '--' }}</span>
-            <AppButton
-              size="sm"
-              variant="ghost"
-              :loading="running === j.id"
-              @click="runJob(j.id)"
-            >
+            <AppButton size="sm" variant="ghost" :loading="running === j.id" @click="runJob(j.id)">
               立即运行
             </AppButton>
           </li>
@@ -59,7 +54,7 @@
 
       <aside class="side">
         <section class="card panel rate" aria-label="支付成功率">
-          <RingGauge :value="rate" :size="92" :stroke="7" :tone="rateTone">
+          <RingGauge :value="rate" :size="88" :stroke="6" :tone="rateTone">
             <div class="rate-num">
               <AnimatedNumber :value="ratePct" />
               <span class="pct">%</span>
@@ -68,7 +63,8 @@
           <div class="rate-txt">
             <h3>支付成功率</h3>
             <p>
-              <span class="mono">{{ stats?.orders_paid ?? 0 }}</span> / {{ stats?.orders ?? 0 }} 笔订单已支付
+              <span class="mono">{{ stats?.orders_paid ?? 0 }}</span> / {{ stats?.orders ?? 0 }}
+              笔订单已支付
             </p>
           </div>
         </section>
@@ -87,7 +83,7 @@
                   <strong>{{ a.label }}</strong>
                   <span class="faint">{{ a.desc }}</span>
                 </span>
-                <Icon name="arrowRight" :size="14" class="quick-go" />
+                <Icon name="chevronRight" :size="14" class="quick-go" />
               </RouterLink>
             </li>
           </ul>
@@ -247,13 +243,13 @@ onMounted(load)
 .dash {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--sp-4);
 }
 
 .stats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--sp-3);
 }
 
 @media (min-width: 900px) {
@@ -270,9 +266,9 @@ onMounted(load)
 
 .stat-sk {
   display: flex;
-  gap: 14px;
-  padding: 16px;
-  border-radius: var(--r-md);
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border-radius: var(--r-lg);
 }
 
 .stat-sk-body {
@@ -282,7 +278,7 @@ onMounted(load)
 .cols {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--sp-4);
 }
 
 @media (min-width: 1024px) {
@@ -301,42 +297,44 @@ onMounted(load)
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 16px 18px;
+  gap: var(--sp-3);
+  padding: 14px 16px;
   border-bottom: 1px solid var(--line);
+  background: var(--glass-bg-2);
 }
 
 .panel-titles h2 {
-  font-size: 13.5px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--ls-tight);
+  color: var(--ink-1);
 }
 
 .panel-titles p {
   margin-top: 2px;
-  font-size: 11.5px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
 }
 
 .jobs-list {
   display: flex;
   flex-direction: column;
-  padding: 8px;
-  gap: 2px;
+  padding: 6px;
+  gap: 1px;
 }
 
 .job {
   display: grid;
   grid-template-columns: 26px minmax(0, 1fr) auto auto auto;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-2);
   padding: 9px 10px;
   border-radius: var(--r-sm);
   transition: background var(--t);
 }
 
 .job:hover {
-  background: var(--panel-2);
+  background: var(--glass-bg-2);
 }
 
 .job-ico {
@@ -344,42 +342,43 @@ onMounted(load)
   height: 26px;
   display: grid;
   place-items: center;
-  border-radius: 7px;
-  background: var(--panel-2);
+  border-radius: var(--r-xs);
+  background: var(--glass-bg-2);
   border: 1px solid var(--line);
-  color: var(--text-faint);
+  color: var(--ink-3);
 }
 
 .job-id {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--ink-1);
 }
 
 .job-next {
-  font-size: 11.5px;
-  color: var(--text-dim);
+  font-size: var(--fs-11);
+  color: var(--ink-2);
   white-space: nowrap;
 }
 
 .job-abs {
-  font-size: 11px;
+  font-size: var(--fs-11);
   white-space: nowrap;
 }
 
 .side {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--sp-4);
 }
 
 .rate {
   display: flex;
   align-items: center;
-  gap: 18px;
-  padding: 18px;
+  gap: var(--sp-4);
+  padding: var(--sp-4);
 }
 
 .rate-num {
@@ -387,30 +386,32 @@ onMounted(load)
   align-items: baseline;
   gap: 1px;
   font-family: var(--font-mono);
-  font-size: 19px;
-  font-weight: 700;
-  letter-spacing: -0.03em;
+  font-size: var(--fs-18);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--ls-tight);
+  color: var(--ink-1);
 }
 
 .pct {
-  font-size: 10px;
-  color: var(--text-faint);
+  font-size: var(--fs-10);
+  color: var(--ink-3);
 }
 
 .rate-txt h3 {
-  font-size: 13px;
-  font-weight: 700;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-bold);
+  color: var(--ink-1);
 }
 
 .rate-txt p {
   margin-top: 3px;
-  font-size: 11.5px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
 }
 
 .rate-txt p .mono {
-  color: var(--text-dim);
-  font-weight: 600;
+  color: var(--ink-1);
+  font-weight: var(--fw-semibold);
 }
 
 .quick {
@@ -425,25 +426,25 @@ onMounted(load)
 .quick-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-2);
   padding: 9px 10px;
   border-radius: var(--r-sm);
   transition: background var(--t);
 }
 
 .quick-item:hover {
-  background: var(--panel-2);
+  background: var(--glass-bg-2);
 }
 
 .quick-ico {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 8px;
-  background: var(--brand-soft);
-  color: var(--brand);
+  border-radius: var(--r-xs);
+  background: var(--acc-soft);
+  color: var(--acc);
 }
 
 .quick-txt {
@@ -455,24 +456,27 @@ onMounted(load)
 }
 
 .quick-txt strong {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+  color: var(--ink-1);
 }
 
 .quick-txt .faint {
-  font-size: 11px;
+  font-size: var(--fs-11);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .quick-go {
-  color: var(--text-faint);
-  transition: transform var(--t), color var(--t);
+  color: var(--ink-3);
+  transition:
+    transform var(--t),
+    color var(--t);
 }
 
 .quick-item:hover .quick-go {
-  color: var(--brand);
+  color: var(--acc);
   transform: translateX(2px);
 }
 

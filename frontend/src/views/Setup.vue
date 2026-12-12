@@ -1,5 +1,9 @@
 <template>
   <div class="wrap">
+    <div class="corner">
+      <ThemeSwitch variant="toggle" />
+    </div>
+
     <div class="panel card">
       <header class="head">
         <BrandMark sub="初始化向导" />
@@ -130,6 +134,7 @@ import AppButton from '@/components/AppButton.vue'
 import AppInput from '@/components/AppInput.vue'
 import BrandMark from '@/components/BrandMark.vue'
 import Icon from '@/components/Icon.vue'
+import ThemeSwitch from '@/components/ThemeSwitch.vue'
 import { apiGet, apiPost, ApiError } from '@/api/client'
 import type { SetupStatus } from '@/api/types'
 import { markAuthed, resetSetupCache } from '@/router'
@@ -205,33 +210,41 @@ onMounted(async () => {
 
 <style scoped>
 .wrap {
+  position: relative;
   min-height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px 16px;
+  padding: var(--sp-6) var(--sp-4);
+}
+
+.corner {
+  position: fixed;
+  top: var(--sp-4);
+  right: var(--sp-4);
+  z-index: var(--z-header);
 }
 
 .panel {
   width: 100%;
-  max-width: 480px;
-  padding: 26px 26px 20px;
+  max-width: 470px;
+  padding: var(--sp-6) var(--sp-6) var(--sp-5);
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  animation: fade-up 200ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+  gap: var(--sp-5);
+  animation: fade-up var(--dur-3) var(--ease-out) both;
 }
 
 .head {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-2);
 }
 
 .lede {
-  font-size: 12.5px;
-  line-height: 1.7;
-  color: var(--text-faint);
+  font-size: var(--fs-12);
+  line-height: var(--lh-loose);
+  color: var(--ink-3);
 }
 
 /* steps */
@@ -249,8 +262,8 @@ onMounted(async () => {
   flex: 1;
   min-width: 0;
   position: relative;
-  color: var(--text-faint);
-  font-size: 11.5px;
+  color: var(--ink-3);
+  font-size: var(--fs-11);
 }
 
 .steps li:not(:last-child)::after {
@@ -263,7 +276,7 @@ onMounted(async () => {
 
 .steps li.done:not(:last-child)::after,
 .steps li.current:not(:last-child)::after {
-  background: linear-gradient(90deg, rgba(99, 102, 241, 0.6), var(--line));
+  background: var(--acc-line);
 }
 
 .dot {
@@ -273,27 +286,35 @@ onMounted(async () => {
   display: grid;
   place-items: center;
   border-radius: 50%;
-  border: 1px solid var(--line-2);
-  background: var(--panel-2);
-  font-size: 10.5px;
-  transition: background var(--t), color var(--t), border-color var(--t);
+  border: 1px solid var(--line-strong);
+  background: var(--glass-bg-2);
+  font-size: var(--fs-10);
+  transition:
+    background var(--t),
+    color var(--t),
+    border-color var(--t);
 }
 
 .steps li.current .dot {
-  background: var(--grad);
-  border-color: transparent;
-  color: #fff;
+  background: var(--acc-soft);
+  border-color: var(--acc-line);
+  color: var(--acc);
+  box-shadow: var(--sh-glow);
 }
 
 .steps li.done .dot {
   background: var(--ok-soft);
-  border-color: rgba(52, 211, 153, 0.4);
+  border-color: color-mix(in srgb, var(--ok) 40%, transparent);
   color: var(--ok);
 }
 
-.steps li.current .lbl,
+.steps li.current .lbl {
+  color: var(--ink-1);
+  font-weight: var(--fw-semibold);
+}
+
 .steps li.done .lbl {
-  color: var(--text-dim);
+  color: var(--ink-2);
 }
 
 .lbl {
@@ -307,13 +328,13 @@ onMounted(async () => {
 .form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-3);
 }
 
 .form-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .form-row .btn-block {
@@ -327,41 +348,53 @@ onMounted(async () => {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 8px;
-  padding: 18px 0 10px;
+  gap: var(--sp-2);
+  padding: var(--sp-4) 0 var(--sp-3);
 }
 
 .done-mark {
-  width: 56px;
-  height: 56px;
+  width: 54px;
+  height: 54px;
   display: grid;
   place-items: center;
   border-radius: 50%;
   background: var(--ok-soft);
-  border: 1px solid rgba(52, 211, 153, 0.4);
+  border: 1px solid color-mix(in srgb, var(--ok) 40%, transparent);
   color: var(--ok);
-  animation: pop 200ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+  animation: pop var(--dur-3) var(--ease-out) both;
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .done h2 {
-  font-size: 16px;
-  font-weight: 700;
+  font-size: var(--fs-16);
+  font-weight: var(--fw-bold);
+  color: var(--ink-1);
 }
 
 .done p {
-  font-size: 12.5px;
-  color: var(--text-faint);
+  font-size: var(--fs-12);
+  color: var(--ink-3);
 }
 
 .foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding-top: 14px;
+  gap: var(--sp-3);
+  padding-top: var(--sp-3);
   border-top: 1px solid var(--line);
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: var(--fs-11);
+  line-height: var(--lh-base);
 }
 
 .foot .faint {
@@ -370,11 +403,11 @@ onMounted(async () => {
 
 @media (max-width: 420px) {
   .panel {
-    padding: 20px 18px 16px;
+    padding: var(--sp-5) var(--sp-4) var(--sp-4);
   }
 
   .steps li {
-    font-size: 10.5px;
+    font-size: var(--fs-10);
   }
 }
 </style>

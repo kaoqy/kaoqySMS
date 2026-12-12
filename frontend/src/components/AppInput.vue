@@ -1,5 +1,8 @@
 <template>
-  <label class="inp" :class="[size === 'sm' ? 'is-sm' : '', { 'is-mono': mono, 'is-disabled': disabled }]">
+  <label
+    class="inp"
+    :class="[size === 'sm' ? 'is-sm' : '', { 'is-mono': mono, 'is-disabled': disabled }]"
+  >
     <Icon v-if="icon" :name="icon" :size="15" class="inp-ico" />
     <slot name="prefix" />
     <input
@@ -73,10 +76,13 @@ function onInput(e: Event) {
   gap: 8px;
   height: 38px;
   padding: 0 12px;
-  background: var(--panel-2);
+  background: var(--glass-bg-2);
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
-  transition: border-color var(--t), box-shadow var(--t), background var(--t);
+  transition:
+    border-color var(--t),
+    box-shadow var(--t),
+    background var(--t);
   min-width: 0;
 }
 
@@ -86,10 +92,14 @@ function onInput(e: Event) {
   border-radius: var(--r-xs);
 }
 
+.inp:hover {
+  border-color: var(--line-strong);
+}
+
 .inp:focus-within {
-  border-color: rgba(99, 102, 241, 0.6);
-  box-shadow: 0 0 0 3px var(--brand-soft);
-  background: var(--panel-solid);
+  border-color: var(--acc-line);
+  box-shadow: var(--sh-focus);
+  background: var(--glass-bg);
 }
 
 .inp.is-disabled {
@@ -97,7 +107,7 @@ function onInput(e: Event) {
 }
 
 .inp-ico {
-  color: var(--text-faint);
+  color: var(--ink-3);
 }
 
 .inp input {
@@ -107,14 +117,18 @@ function onInput(e: Event) {
   background: transparent;
   border: 0;
   outline: 0;
-  color: var(--text);
+  color: var(--ink-1);
   font: inherit;
-  font-size: 13.5px;
+  font-size: var(--fs-13);
   letter-spacing: inherit;
 }
 
+.inp input:focus-visible {
+  outline: none;
+}
+
 .inp.is-sm input {
-  font-size: 12.5px;
+  font-size: var(--fs-12);
 }
 
 .inp.is-mono input {
@@ -124,7 +138,7 @@ function onInput(e: Event) {
 }
 
 .inp input::placeholder {
-  color: var(--text-faint);
+  color: var(--ink-3);
 }
 
 .reveal {
@@ -132,16 +146,19 @@ function onInput(e: Event) {
   place-items: center;
   width: 24px;
   height: 24px;
+  flex: none;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   background: transparent;
-  color: var(--text-faint);
+  color: var(--ink-3);
   cursor: pointer;
-  transition: color var(--t), background var(--t);
+  transition:
+    color var(--t),
+    background var(--t);
 }
 
 .reveal:hover {
-  color: var(--text);
-  background: var(--panel-2);
+  color: var(--acc);
+  background: var(--acc-soft-2);
 }
 </style>

@@ -143,6 +143,76 @@ def create_order(db: Session, account: Account, phone_number: str, country: str 
     }
 
 
+def create_renewal(db: Session, number: Number, package_id: str | None = None,
+                   pay_method_id: int | None = None) -> dict:
+    """给已有号码生成续费支付链接（复用 orders 表，支付确认走同一个 check_paid）。"""
+    account = db.get(Account, number.account_id)
+    if not account:
+        raise OrderError("NOT_FOUND", "号码所属账号不存在")
+
+    kite = _kite(db, account)
+
+    packages = kite.number_packages(number.country_code, number.phone_number)
+    if not packages:
+        raise OrderError("NO_PACKAGE", "该号码暂无可续费套餐")
+    pkg = None
+    if package_id:
+        pkg = next((p for p in packages if str(p["id"]) == str(package_id)), None)
+    if pkg is None:
+        pkg = min(packages, key=lambda p: float(p.get("buyPrice") or 0))
+
+    try:
+        upstream = kite.create_renewal_order(number.phone_number, str(pkg["id"]),
+                                            number.country_code)
+    except ApiError as exc:
+        raise OrderError(str(exc.code), UPSTREAM_HINTS.get(str(exc.code), exc.message)) from exc
+
+    order_no = upstream["orderNo"]
+    amount = float(upstream.get("paidAmount") or upstream.get("originalAmount")
+                   or pkg.get("buyPrice") or 0)
+
+    method_id = int(pay_method_id or settings_store.get_int(
+        "kitesim_pay_method_id", settings.kitesim_pay_method_id))
+    methods = kite.pay_methods("H5")
+    method = next((m for m in methods if int(m["id"]) == method_id), None)
+    if method is None:
+        raise OrderError("NO_PAY_METHOD", f"支付方式 {method_id} 不可用")
+
+    body = KitesimService.build_payment_body(
+        order_no=order_no, amount=amount, pay_method=method, goods_detail="number")
+    pay = kite.payment_create(body)
+    if str(pay.get("returnCode")) != "0000":
+        raise OrderError(str(pay.get("returnCode")), f"支付单创建失败：{pay.get('returnMsg')}")
+
+    pay_info = json.loads(pay["payInfo"])
+    url = alipay_url(pay_info)
+
+    order = Order(
+        account_id=account.id, number_id=number.id, phone_number=number.phone_number,
+        order_no=order_no, order_id=upstream.get("id"), package_id=str(pkg["id"]),
+        amount=amount, currency=str(upstream.get("currency") or "USD"),
+        pay_method_id=method_id, pay_url=url, pay_form_html=alipay_form(pay_info),
+        out_trans_no=pay.get("outTransNo"), out_trade_no=pay_info.get("out_trade_no"),
+        channel_amount=float(pay_info.get("total_fee") or 0) or None,
+        channel_currency=pay_info.get("currency") or None,
+        status=OrderStatus.pending.value,
+        expire_at=account_ops.local_naive() + timedelta(minutes=20),
+    )
+    db.add(order)
+    db.commit()
+    log.info("续费下单成功 order=%s phone=%s", order_no, number.phone_number)
+
+    return {
+        "order_no": order_no, "order_id": upstream.get("id"), "number_id": number.id,
+        "phone_number": number.phone_number, "phone_display": number.phone_display,
+        "paid_amount": amount, "currency": order.currency,
+        "channel_amount": order.channel_amount, "channel_currency": order.channel_currency,
+        "pay_url": url,
+        "expire_at": order.expire_at.isoformat() if order.expire_at else None,
+        "status": order.status,
+    }
+
+
 def _activate_number(db: Session, order: Order, detail: dict) -> Number:
     number = db.get(Number, order.number_id) if order.number_id else None
     if number is None:
@@ -175,7 +245,7 @@ def check_paid(db: Session, order_no: str) -> dict:
     if order.status == OrderStatus.paid.value:
         return _paid_payload(order, number)
 
-    now = account_ops.utcnow()
+    now = account_ops.local_naive()
     if order.status in (OrderStatus.created.value, OrderStatus.pending.value) \
             and order.expire_at and now > order.expire_at:
         order.status = OrderStatus.expired.value
@@ -239,7 +309,7 @@ def check_paid(db: Session, order_no: str) -> dict:
             time.sleep(1.5 if attempt == 0 else 3.0)
 
     order.status = OrderStatus.paid.value
-    order.paid_at = account_ops.utcnow()
+    order.paid_at = account_ops.local_naive()
     order.channel_amount = float(detail.get("channelPayAmount") or order.channel_amount or 0) \
         or order.channel_amount
     order.channel_currency = detail.get("channelCurrency") or order.channel_currency

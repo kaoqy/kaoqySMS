@@ -22,18 +22,16 @@
         </div>
         <div class="divider-v" aria-hidden="true" />
         <div class="stat">
-          <strong class="mono small-value">{{ updatedLabel }}</strong>
+          <strong class="mono small">{{ updatedLabel }}</strong>
           <span>最近更新</span>
         </div>
       </div>
     </section>
 
     <div class="toolbar">
-      <div class="toolbar-left">
-        <span class="count">
-          共 <strong class="mono">{{ filtered.length }}</strong> 个号码
-        </span>
-      </div>
+      <span class="count">
+        共 <strong class="mono">{{ filtered.length }}</strong> 个号码
+      </span>
       <div class="toolbar-right">
         <AppInput
           v-model="query"
@@ -117,13 +115,10 @@
         </div>
 
         <div class="days">
-          <RingGauge :value="daysProgress(n)" :size="44" :stroke="4" :tone="daysTone(n)">
-            <span class="ring-num mono">{{ n.days_left ?? '∞' }}</span>
-          </RingGauge>
-          <div class="days-txt">
-            <span class="days-label">{{ n.days_left === null ? '长期有效' : `剩余 ${n.days_left} 天` }}</span>
-            <span class="faint">{{ n.expire_at ? `${shortTime(n.expire_at)} 到期` : '未设置到期时间' }}</span>
-          </div>
+          <DaysLeft :days-left="n.days_left" :expire-at="n.expire_at" :flag="false" />
+          <span class="faint days-when">
+            {{ n.expire_at ? `${shortTime(n.expire_at)} 到期` : '未设置到期时间' }}
+          </span>
         </div>
 
         <footer class="card-foot">
@@ -143,13 +138,12 @@ import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import AppInput from '@/components/AppInput.vue'
 import CopyButton from '@/components/CopyButton.vue'
+import DaysLeft from '@/components/DaysLeft.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import Icon from '@/components/Icon.vue'
 import RefreshButton from '@/components/RefreshButton.vue'
-import RingGauge from '@/components/RingGauge.vue'
 import { apiGet, ApiError } from '@/api/client'
 import type { PublicNumber, PublicNumbersResponse } from '@/api/types'
-import type { Tone } from '@/utils/labels'
 import { relativeTime, shortTime } from '@/utils/time'
 
 const router = useRouter()
@@ -182,18 +176,6 @@ function isFresh(iso: string | null): boolean {
   return !Number.isNaN(t) && Date.now() - t < 10 * 60 * 1000
 }
 
-function daysProgress(n: PublicNumber): number {
-  if (n.days_left === null) return 1
-  return Math.min(1, Math.max(0.04, n.days_left / 30))
-}
-
-function daysTone(n: PublicNumber): Tone {
-  if (n.days_left === null) return 'brand'
-  if (n.days_left <= 3) return 'bad'
-  if (n.days_left <= 7) return 'warn'
-  return 'ok'
-}
-
 function open(slug: string) {
   void router.push(`/n/${slug}`)
 }
@@ -220,34 +202,35 @@ onMounted(load)
 .home {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--sp-5);
 }
 
 /* ---------- hero ---------- */
 
 .hero {
-  padding: clamp(6px, 2vw, 18px) 0 4px;
-  max-width: 660px;
+  padding: clamp(4px, 2vw, 16px) 0 2px;
+  max-width: 680px;
 }
 
 .eyebrow {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  color: var(--text-dim);
+  gap: var(--sp-2);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--ls-caps);
+  color: var(--ink-2);
   text-transform: uppercase;
 }
 
 .hero h1 {
   margin-top: 12px;
   font-size: clamp(30px, 5vw, 44px);
-  font-weight: 700;
+  font-weight: var(--fw-bold);
   letter-spacing: -0.035em;
-  line-height: 1.05;
-  background: linear-gradient(120deg, var(--text) 30%, var(--brand) 100%);
+  line-height: 1.04;
+  /* 渐变 #1：标题本身就是极光 */
+  background: var(--grad-text);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -255,42 +238,45 @@ onMounted(load)
 
 .lede {
   margin-top: 12px;
-  font-size: 14px;
-  line-height: 1.7;
-  color: var(--text-dim);
+  font-size: var(--fs-14);
+  line-height: var(--lh-loose);
+  color: var(--ink-2);
   max-width: 520px;
 }
 
 .hero-stats {
   display: flex;
   align-items: center;
-  gap: 20px;
-  margin-top: 22px;
+  gap: var(--sp-5);
+  margin-top: var(--sp-6);
 }
 
 .stat {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .stat strong {
-  font-size: 21px;
-  font-weight: 700;
-  letter-spacing: -0.03em;
+  font-size: var(--fs-21);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--ls-tight);
   line-height: 1.2;
+  color: var(--ink-1);
 }
 
-.stat strong.small-value {
-  font-size: 15px;
-  letter-spacing: -0.01em;
+.stat strong.small {
+  font-size: var(--fs-14);
+  letter-spacing: 0;
   padding-top: 3px;
+  color: var(--ink-2);
 }
 
 .stat span {
-  font-size: 11px;
-  color: var(--text-faint);
-  letter-spacing: 0.02em;
+  font-size: var(--fs-10);
+  color: var(--ink-3);
+  letter-spacing: var(--ls-wide);
+  text-transform: uppercase;
 }
 
 .divider-v {
@@ -305,27 +291,26 @@ onMounted(load)
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
-  padding: 4px 0 2px;
+  padding-top: var(--sp-4);
   border-top: 1px solid var(--line);
-  padding-top: 16px;
 }
 
 .count {
-  font-size: 12.5px;
-  color: var(--text-faint);
+  font-size: var(--fs-12);
+  color: var(--ink-3);
 }
 
 .count strong {
-  color: var(--text);
-  font-size: 13.5px;
+  color: var(--ink-1);
+  font-size: var(--fs-13);
 }
 
 .toolbar-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .search {
@@ -341,7 +326,7 @@ onMounted(load)
 .grid {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 14px;
+  gap: var(--sp-3);
 }
 
 @media (min-width: 768px) {
@@ -359,33 +344,18 @@ onMounted(load)
 .num-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
   cursor: pointer;
   position: relative;
   overflow: hidden;
-}
-
-.num-card::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background: radial-gradient(120% 80% at 100% 0%, rgba(99, 102, 241, 0.1), transparent 60%);
-  opacity: 0;
-  transition: opacity var(--t);
-}
-
-.num-card:hover::after {
-  opacity: 1;
 }
 
 .card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .chips {
@@ -398,37 +368,38 @@ onMounted(load)
 
 .cc {
   letter-spacing: 0.08em;
-  color: var(--brand);
-  border-color: rgba(99, 102, 241, 0.28);
-  background: var(--brand-soft);
+  color: var(--acc);
+  border-color: var(--acc-line);
+  background: var(--acc-soft);
 }
 
 .fresh {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  font-size: var(--fs-10);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--ls-wide);
   color: var(--ok);
   flex: none;
 }
 
 .phone {
-  font-size: clamp(21px, 3.2vw, 26px);
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  font-size: clamp(20px, 3.2vw, 25px);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.01em;
   line-height: 1.15;
   word-break: break-all;
+  color: var(--ink-1);
 }
 
 .metrics {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
-  font-size: 11.5px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
 }
 
 .metric {
@@ -438,61 +409,43 @@ onMounted(load)
 }
 
 .metric strong {
-  color: var(--text-dim);
-  font-size: 12.5px;
+  color: var(--ink-2);
+  font-size: var(--fs-12);
 }
 
 .days {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: var(--r-md);
-  background: var(--panel-2);
-  border: 1px solid var(--line);
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  padding-top: var(--sp-1);
+  border-top: 1px dashed var(--line);
 }
 
-.ring-num {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.days-txt {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-  line-height: 1.4;
-}
-
-.days-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-dim);
-}
-
-.days-txt .faint {
-  font-size: 11px;
+.days-when {
+  font-size: var(--fs-11);
+  margin-left: auto;
 }
 
 .card-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--sp-2);
   margin-top: auto;
-  padding-top: 4px;
+  padding-top: var(--sp-1);
 }
 
 .go {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--brand);
-  transition: gap var(--t), color var(--t);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+  color: var(--acc);
+  transition:
+    gap var(--t),
+    color var(--t);
 }
 
 .num-card:hover .go {
@@ -509,7 +462,7 @@ onMounted(load)
   }
 
   .hero-stats {
-    gap: 14px;
+    gap: var(--sp-4);
   }
 }
 </style>

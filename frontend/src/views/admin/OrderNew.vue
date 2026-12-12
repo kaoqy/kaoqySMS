@@ -12,7 +12,7 @@
         </header>
 
         <div v-if="loadingAccounts && accounts.length === 0" class="acc-grid" aria-busy="true">
-          <div v-for="i in 3" :key="i" class="sk" style="height: 58px" />
+          <div v-for="i in 3" :key="i" class="sk" style="height: 56px" />
         </div>
 
         <EmptyState
@@ -90,8 +90,8 @@
         <div v-else-if="loadingNumbers" class="num-grid" aria-busy="true">
           <div v-for="i in 6" :key="i" class="cand">
             <div class="sk" style="height: 18px; width: 60%" />
-            <div class="sk" style="height: 34px; width: 100%; margin-top: 12px" />
-            <div class="sk" style="height: 34px; width: 100%; margin-top: 6px" />
+            <div class="sk" style="height: 32px; width: 100%; margin-top: 12px" />
+            <div class="sk" style="height: 32px; width: 100%; margin-top: 6px" />
           </div>
         </div>
 
@@ -170,7 +170,9 @@
 
           <div class="amount-row">
             <span class="amount-label">应付</span>
-            <strong class="mono amount">{{ selectedPkg ? `$${selectedPkg.buy_price}` : '--' }}</strong>
+            <strong class="mono amount">{{
+              selectedPkg ? `$${selectedPkg.buy_price}` : '--'
+            }}</strong>
           </div>
 
           <AppButton
@@ -203,7 +205,7 @@
           </p>
 
           <div class="ring-wrap">
-            <CountdownRing :to="order.expire_at" :size="136" :stroke="8" />
+            <CountdownRing :to="order.expire_at" :size="132" :stroke="7" />
           </div>
 
           <div class="amount-block">
@@ -211,9 +213,7 @@
             <strong class="mono amount big">
               {{ formatAmount(order.channel_amount, order.channel_currency) }}
             </strong>
-            <span class="faint">
-              订单金额 {{ formatAmount(order.paid_amount, order.currency) }}
-            </span>
+            <span class="faint">订单金额 {{ formatAmount(order.paid_amount, order.currency) }}</span>
           </div>
 
           <div class="pay-actions">
@@ -272,7 +272,15 @@ import EmptyState from '@/components/EmptyState.vue'
 import Icon from '@/components/Icon.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { apiGet, apiPost, ApiError } from '@/api/client'
-import type { Account, AvailableNumbers, Candidate, OrderCheckResult, OrderCreated, Paged, Pkg } from '@/api/types'
+import type {
+  Account,
+  AvailableNumbers,
+  Candidate,
+  OrderCheckResult,
+  OrderCreated,
+  Paged,
+  Pkg,
+} from '@/api/types'
 import { statusMeta } from '@/utils/labels'
 import { formatAmount } from '@/utils/format'
 import { shortTime } from '@/utils/time'
@@ -443,41 +451,41 @@ onMounted(loadAccounts)
 .order {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--sp-4);
   align-items: start;
 }
 
 @media (min-width: 1100px) {
   .order {
-    grid-template-columns: minmax(0, 1fr) 340px;
+    grid-template-columns: minmax(0, 1fr) 336px;
   }
 
   .pay-col {
     position: sticky;
-    top: 22px;
+    top: 20px;
   }
 }
 
 .left {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--sp-4);
   min-width: 0;
 }
 
 /* ---------- step shell ---------- */
 
 .step {
-  padding: 16px 18px 18px;
+  padding: var(--sp-4);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-3);
 }
 
 .step-head {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 
 .step-no {
@@ -486,11 +494,12 @@ onMounted(loadAccounts)
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 8px;
-  background: var(--grad);
-  color: #fff;
-  font-size: 11.5px;
-  font-weight: 700;
+  border-radius: var(--r-xs);
+  background: var(--acc-soft);
+  border: 1px solid var(--acc-line);
+  color: var(--acc);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-bold);
   margin-top: 1px;
 }
 
@@ -500,15 +509,16 @@ onMounted(loadAccounts)
 }
 
 .step-titles h2 {
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-size: var(--fs-14);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--ls-tight);
+  color: var(--ink-1);
 }
 
 .step-titles p {
   margin-top: 2px;
-  font-size: 11.5px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
 }
 
 /* ---------- account rail ---------- */
@@ -516,7 +526,7 @@ onMounted(loadAccounts)
 .acc-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(238px, 1fr));
-  gap: 8px;
+  gap: var(--sp-2);
   max-height: 230px;
   overflow-y: auto;
   padding-right: 2px;
@@ -525,28 +535,31 @@ onMounted(loadAccounts)
 .acc-chip {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: var(--sp-2);
+  padding: 9px 11px;
   border-radius: var(--r-sm);
   border: 1px solid var(--line);
-  background: var(--panel-2);
-  color: var(--text);
+  background: var(--glass-bg-2);
+  color: var(--ink-1);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
   min-width: 0;
-  transition: border-color var(--t), background var(--t), box-shadow var(--t);
+  transition:
+    border-color var(--t),
+    background var(--t),
+    box-shadow var(--t);
 }
 
 .acc-chip:hover:not(:disabled) {
-  border-color: var(--line-2);
-  background: var(--panel-3);
+  border-color: var(--line-strong);
+  background: var(--glass-bg-3);
 }
 
 .acc-chip.active {
-  border-color: rgba(99, 102, 241, 0.6);
-  background: var(--brand-soft);
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
+  border-color: var(--acc-line);
+  background: var(--acc-soft-2);
+  box-shadow: var(--sh-glow);
 }
 
 .acc-chip:disabled {
@@ -555,18 +568,18 @@ onMounted(loadAccounts)
 }
 
 .avatar {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 8px;
-  background: var(--grad-soft);
-  border: 1px solid var(--line);
-  color: var(--brand);
+  border-radius: 50%;
+  background: var(--acc-soft);
+  border: 1px solid var(--acc-line);
+  color: var(--acc);
   font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--fs-11);
+  font-weight: var(--fw-bold);
 }
 
 .acc-txt {
@@ -579,15 +592,15 @@ onMounted(loadAccounts)
 }
 
 .acc-email {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .acc-sub {
-  font-size: 10.5px;
+  font-size: var(--fs-10);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -597,16 +610,16 @@ onMounted(loadAccounts)
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
-  padding-top: 12px;
+  padding-top: var(--sp-3);
   border-top: 1px solid var(--line);
 }
 
 .country {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .country-input {
@@ -616,11 +629,11 @@ onMounted(loadAccounts)
 .step-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-2);
 }
 
 .batch {
-  font-size: 11px;
+  font-size: var(--fs-11);
 }
 
 /* ---------- number grid ---------- */
@@ -628,81 +641,87 @@ onMounted(loadAccounts)
 .num-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
-  gap: 10px;
+  gap: var(--sp-2);
 }
 
 .cand {
   border: 1px solid var(--line);
   border-radius: var(--r-md);
-  background: var(--panel-2);
-  padding: 12px;
-  transition: border-color var(--t), background var(--t), box-shadow var(--t);
+  background: var(--glass-bg-2);
+  padding: var(--sp-3);
+  transition:
+    border-color var(--t),
+    background var(--t),
+    box-shadow var(--t);
 }
 
 .cand:hover {
-  border-color: var(--line-2);
+  border-color: var(--line-strong);
 }
 
 .cand.active {
-  border-color: rgba(99, 102, 241, 0.55);
-  background: var(--brand-soft);
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.1);
+  border-color: var(--acc-line);
+  background: var(--acc-soft-2);
+  box-shadow: var(--sh-glow);
 }
 
 .cand-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 10px;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
 }
 
 .cand-phone {
-  font-size: 14.5px;
-  font-weight: 700;
+  font-size: var(--fs-14);
+  font-weight: var(--fw-bold);
   letter-spacing: 0.01em;
+  color: var(--ink-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .cand-price {
-  font-size: 11.5px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
   flex: none;
 }
 
 .pkg-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .pkg {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 9px;
+  gap: var(--sp-2);
+  padding: 7px 9px;
   border-radius: var(--r-xs);
   border: 1px solid var(--line);
-  background: var(--panel);
+  background: var(--glass-bg-2);
   cursor: pointer;
-  font-size: 11.5px;
-  transition: border-color var(--t), background var(--t);
+  font-size: var(--fs-11);
+  transition:
+    border-color var(--t),
+    background var(--t);
 }
 
 .pkg:hover:not(.disabled) {
-  border-color: var(--line-2);
+  border-color: var(--line-strong);
 }
 
 .pkg:focus-within {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--acc-1);
   outline-offset: 1px;
 }
 
 .pkg.active {
-  border-color: rgba(99, 102, 241, 0.6);
-  background: var(--brand-soft);
+  border-color: var(--acc-line);
+  background: var(--acc-soft);
 }
 
 .pkg.disabled {
@@ -715,13 +734,13 @@ onMounted(loadAccounts)
   height: 13px;
   flex: none;
   border-radius: 50%;
-  border: 1.5px solid var(--line-2);
+  border: 1.5px solid var(--line-strong);
   position: relative;
   transition: border-color var(--t);
 }
 
 .pkg.active .radio {
-  border-color: var(--brand);
+  border-color: var(--acc-1);
 }
 
 .pkg.active .radio::after {
@@ -729,7 +748,7 @@ onMounted(loadAccounts)
   position: absolute;
   inset: 2px;
   border-radius: 50%;
-  background: var(--brand);
+  background: var(--acc-1);
 }
 
 .pkg-name {
@@ -738,37 +757,38 @@ onMounted(loadAccounts)
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-dim);
+  color: var(--ink-2);
 }
 
 .pkg.active .pkg-name {
-  color: var(--text);
-  font-weight: 600;
+  color: var(--ink-1);
+  font-weight: var(--fw-semibold);
 }
 
 .pkg-price {
-  color: var(--text-dim);
-  font-size: 11px;
+  color: var(--ink-2);
+  font-size: var(--fs-11);
   flex: none;
 }
 
 .badge {
   flex: none;
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  font-size: var(--fs-10);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--ls-wide);
   padding: 2px 5px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
 }
 
 .badge.brand {
-  background: var(--brand);
-  color: #fff;
+  background: var(--acc-soft);
+  border: 1px solid var(--acc-line);
+  color: var(--acc);
 }
 
 .badge.mute {
-  background: var(--panel-3);
-  color: var(--text-faint);
+  background: var(--mute-soft);
+  color: var(--ink-3);
 }
 
 .placeholder {
@@ -778,23 +798,24 @@ onMounted(loadAccounts)
 /* ---------- pay panel ---------- */
 
 .pay {
-  padding: 18px;
+  padding: var(--sp-4);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-3);
 }
 
 .pay-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--sp-2);
 }
 
 .pay-head h2 {
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-size: var(--fs-14);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--ls-tight);
+  color: var(--ink-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -811,19 +832,19 @@ onMounted(loadAccounts)
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 
 .summary dt {
-  font-size: 11.5px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
   flex: none;
 }
 
 .summary dd {
   margin: 0;
-  font-size: 12px;
-  color: var(--text-dim);
+  font-size: var(--fs-12);
+  color: var(--ink-2);
   text-align: right;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -834,42 +855,43 @@ onMounted(loadAccounts)
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 0;
+  gap: var(--sp-3);
+  padding: 11px 0;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
 }
 
 .amount-label {
-  font-size: 11.5px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
   letter-spacing: 0.02em;
 }
 
 .amount {
-  font-size: 26px;
-  font-weight: 700;
-  letter-spacing: -0.03em;
+  font-size: var(--fs-26);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--ls-tight);
   line-height: 1.1;
+  color: var(--ink-1);
 }
 
 .amount.big {
-  font-size: 32px;
+  font-size: var(--fs-34);
 }
 
 .hint {
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  line-height: var(--lh-base);
+  color: var(--ink-3);
 }
 
 .order-no {
-  font-size: 11px;
+  font-size: var(--fs-11);
   margin-top: -6px;
 }
 
 .order-no .mono {
-  color: var(--text-dim);
+  color: var(--ink-2);
 }
 
 .ring-wrap {
@@ -887,13 +909,13 @@ onMounted(loadAccounts)
 }
 
 .amount-block .faint {
-  font-size: 11px;
+  font-size: var(--fs-11);
 }
 
 .pay-actions {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .flex-1 {

@@ -115,7 +115,22 @@ export interface Pkg {
   duration_value: number | null
   label: string
   recommended: boolean
-  already_bought: boolean
+  /** 选号接口返回；续费接口不返回该字段，故为可选 */
+  already_bought?: boolean
+}
+
+/** GET /admin/numbers/{id}/renew-options */
+export interface RenewOptions {
+  phone_number: string
+  country_code: string
+  packages: Pkg[]
+}
+
+/** POST /admin/accounts/{id}/sync-numbers */
+export interface SyncResult {
+  imported: number
+  updated: number
+  total: number
 }
 
 export interface Candidate {
@@ -138,6 +153,8 @@ export interface OrderCreated {
   phone_number: string
   phone_display: string
   paid_amount: number
+  /** 续费接口用 amount 表示订单金额（与 paid_amount 同义），故可选 */
+  amount?: number
   currency: string
   channel_amount: number | null
   channel_currency: string | null
@@ -216,6 +233,12 @@ export interface AdminNumber {
   last_sms_at: string | null
   last_polled_at: string | null
   last_error: string | null
+  /** 剩余天数；已过期或未知为 null */
+  days_left: number | null
+  /** active 且 days_left 不为 null */
+  renewable: boolean
+  /** days_left <= 7 */
+  expiring_soon: boolean
 }
 
 export interface AdminSms extends PublicSms {

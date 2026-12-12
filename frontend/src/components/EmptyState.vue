@@ -8,12 +8,13 @@
           r="46"
           fill="none"
           stroke="currentColor"
-          stroke-opacity="0.14"
-          stroke-dasharray="3 7"
+          stroke-opacity="0.16"
+          stroke-dasharray="2 8"
         />
-        <circle cx="60" cy="60" r="33" fill="currentColor" fill-opacity="0.05" />
-        <circle cx="99" cy="33" r="2.5" fill="currentColor" fill-opacity="0.35" />
-        <circle cx="20" cy="80" r="2" fill="currentColor" fill-opacity="0.25" />
+        <circle cx="60" cy="60" r="34" fill="currentColor" fill-opacity="0.05" />
+        <circle cx="99" cy="33" r="2" fill="currentColor" fill-opacity="0.4" />
+        <circle cx="20" cy="80" r="1.6" fill="currentColor" fill-opacity="0.3" />
+        <circle cx="76" cy="14" r="1.4" fill="currentColor" fill-opacity="0.25" />
         <path
           d="M15 45c6-11 15-17 26-19"
           fill="none"
@@ -30,7 +31,7 @@
         />
       </svg>
       <div class="art-core">
-        <Icon :name="icon" :size="26" />
+        <Icon :name="icon" :size="24" />
       </div>
     </div>
     <h3>{{ title }}</h3>
@@ -45,10 +46,10 @@
 import Icon from './Icon.vue'
 import type { IconName } from './icons'
 
-withDefaults(
-  defineProps<{ title: string; hint?: string; icon?: IconName }>(),
-  { icon: 'inbox', hint: '' },
-)
+withDefaults(defineProps<{ title: string; hint?: string; icon?: IconName }>(), {
+  icon: 'inbox',
+  hint: '',
+})
 </script>
 
 <style scoped>
@@ -57,24 +58,24 @@ withDefaults(
   flex-direction: column;
   align-items: center;
   text-align: center;
-  padding: 48px 20px 52px;
-  border: 1px dashed var(--line-2);
+  padding: var(--sp-9) var(--sp-5) var(--sp-8);
+  border: 1px dashed var(--line-strong);
   border-radius: var(--r-lg);
-  background: var(--panel-2);
-  color: var(--text-dim);
+  background: var(--glass-bg-2);
+  color: var(--ink-2);
 }
 
 .art {
   position: relative;
-  width: 120px;
-  height: 120px;
-  margin-bottom: 14px;
-  color: var(--brand);
+  width: 110px;
+  height: 110px;
+  margin-bottom: var(--sp-3);
+  color: var(--acc-1);
 }
 
 .art-bg {
-  width: 120px;
-  height: 120px;
+  width: 110px;
+  height: 110px;
 }
 
 .art-core {
@@ -85,30 +86,30 @@ withDefaults(
 }
 
 .art-core :deep(svg) {
-  padding: 13px;
+  padding: 12px;
   box-sizing: content-box;
   border-radius: 50%;
-  background: var(--grad-soft);
-  border: 1px solid var(--line);
-  color: var(--brand);
+  background: var(--acc-soft);
+  border: 1px solid var(--acc-line);
+  color: var(--acc);
 }
 
 h3 {
-  font-size: 14.5px;
-  font-weight: 700;
-  color: var(--text);
-  letter-spacing: -0.01em;
+  font-size: var(--fs-14);
+  font-weight: var(--fw-bold);
+  color: var(--ink-1);
+  letter-spacing: var(--ls-tight);
 }
 
 p {
   margin-top: 6px;
-  max-width: 380px;
-  font-size: 12.5px;
-  line-height: 1.65;
-  color: var(--text-faint);
+  max-width: 400px;
+  font-size: var(--fs-12);
+  line-height: var(--lh-base);
+  color: var(--ink-3);
 }
 
 .action {
-  margin-top: 16px;
+  margin-top: var(--sp-4);
 }
 </style>

@@ -2,7 +2,7 @@
   <section class="sec">
     <header class="sec-head">
       <div class="ico" aria-hidden="true">
-        <Icon :name="icon" :size="17" />
+        <Icon :name="icon" :size="16" />
       </div>
       <div class="titles">
         <h2>{{ title }}</h2>
@@ -27,32 +27,34 @@ withDefaults(defineProps<{ icon: IconName; title: string; desc?: string }>(), { 
 
 <style scoped>
 .sec {
-  background: var(--panel);
+  position: relative;
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--blur-md));
+  -webkit-backdrop-filter: blur(var(--blur-md));
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--sh-1);
   overflow: hidden;
 }
 
 .sec-head {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  padding: 16px 18px;
+  gap: var(--sp-3);
+  padding: 14px 16px;
   border-bottom: 1px solid var(--line);
-  background: var(--panel-2);
+  background: var(--glass-bg-2);
 }
 
 .ico {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 9px;
-  background: var(--brand-soft);
-  color: var(--brand);
-  border: 1px solid rgba(99, 102, 241, 0.18);
+  border-radius: var(--r-xs);
+  background: var(--acc-soft);
+  color: var(--acc);
 }
 
 .titles {
@@ -61,29 +63,30 @@ withDefaults(defineProps<{ icon: IconName; title: string; desc?: string }>(), { 
 }
 
 h2 {
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--ls-tight);
+  color: var(--ink-1);
 }
 
 p {
   margin-top: 2px;
-  font-size: 11.5px;
-  color: var(--text-faint);
-  line-height: 1.5;
+  font-size: var(--fs-11);
+  color: var(--ink-3);
+  line-height: var(--lh-snug);
 }
 
 .actions {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
 .sec-body {
-  padding: 18px;
+  padding: var(--sp-4);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-3);
 }
 </style>

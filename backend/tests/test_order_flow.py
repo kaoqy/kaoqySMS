@@ -46,7 +46,7 @@ def order_row():
                       phone_number="16134907519", order_no=f"T{int(account_ops.utcnow().timestamp()*1000)}",
                       package_id="1958014808238002177", amount=1.0, currency="USD",
                       status=OrderStatus.pending.value, out_trans_no="P_TEST_1",
-                      expire_at=account_ops.utcnow() + timedelta(minutes=20))
+                      expire_at=account_ops.local_naive() + timedelta(minutes=20))
         db.add(order)
         db.flush()
         return {"order_no": order.order_no, "account_id": acc.id, "number_id": number.id}
@@ -92,7 +92,7 @@ def test_expired_path(monkeypatch, order_row):
     _patch_kite(monkeypatch, FakeKite({"returnCode": "0000", "resultCode": "0000"}))
     with session_scope() as db:
         order = db.query(Order).filter(Order.order_no == order_row["order_no"]).one()
-        order.expire_at = account_ops.utcnow() - timedelta(minutes=1)
+        order.expire_at = account_ops.local_naive() - timedelta(minutes=1)
         db.flush()
         result = order_service.check_paid(db, order_row["order_no"])
         assert result["status"] == "expired"

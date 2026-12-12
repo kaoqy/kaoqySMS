@@ -71,6 +71,7 @@ POST /api/public/setup
 | POST | `/api/admin/accounts/register` | `{count,password?,invite?,country?}` → `{task_id,account_ids}` |
 | POST | `/api/admin/accounts` | **手动添加账号** `{email,password,note?,country?,try_login?}` → `{account,login:{ok,message}}` |
 | GET | `/api/admin/accounts/{id}/password` | **查看账号密码**（明文，写审计日志） |
+| POST | `/api/admin/accounts/{id}/sync-numbers` | **同步上游已有号码订单** → `{imported,updated,total}` |
 | GET | `/api/admin/accounts/{id}` | 详情（含名下号码） |
 | POST | `/api/admin/accounts/{id}/relogin` | 手动重新登录（OCR） |
 | POST | `/api/admin/accounts/{id}/verify` | 探活 token |
@@ -146,6 +147,31 @@ POST /api/public/setup
 | GET | `/api/admin/numbers/{id}/sms?live=1&limit=` | 短信（`live=1` 强制打上游） |
 | POST | `/api/admin/numbers/{id}/sms/poll` | 手动抓一次 |
 | GET | `/api/admin/numbers/{id}/stats` | 统计 |
+| GET | `/api/admin/numbers/{id}/renew-options` | **续费套餐** → `{phone_number,country_code,packages:[…]}` |
+| POST | `/api/admin/numbers/{id}/renew` | **生成续费支付链接** `{package_id,pay_method_id?}` → 同下单响应 |
+
+`GET /admin/numbers` 的每条记录额外带：
+
+```json
+{"days_left": 89, "renewable": true, "expiring_soon": false}
+```
+
+- `days_left`：剩余天数（负数=已过期多少天；无到期时间=null）
+- `renewable`：`status=active` 且有到期时间
+- `expiring_soon`：`0 <= days_left <= 7`
+
+`POST /admin/numbers/{id}/renew` 响应（与下单同构，可直接给 `check` 用）：
+
+```json
+{"ok":true,"data":{"order_no":"2131576923354779648","order_id":null,"number_id":3,
+ "phone_number":"16134907519","phone_display":"+1 6134907519",
+ "paid_amount":1.0,"currency":"USD","channel_amount":7.75,"channel_currency":"HKD",
+ "pay_url":"https://api-sea-global.alipayplus.com/gateway.do?...",
+ "expire_at":"2026-12-12T03:08:36","status":"pending"}}
+```
+
+支付确认复用 `POST /admin/orders/{order_no}/check`；确认成功后号码的 `expire_at` 会被上游新的到期时间覆盖
+（`paid` 返回里 `number.expire_at` 已更新）。
 
 ## 设置 / 系统
 

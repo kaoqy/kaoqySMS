@@ -200,21 +200,21 @@ onMounted(load)
 .logs {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-3);
 }
 
 .toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
 }
 
 .toolbar-left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
   min-width: 0;
 }
@@ -224,12 +224,12 @@ onMounted(load)
 }
 
 .total {
-  font-size: 11.5px;
+  font-size: var(--fs-11);
 }
 
 .total strong {
-  color: var(--text);
-  font-size: 12.5px;
+  color: var(--ink-1);
+  font-size: var(--fs-12);
 }
 
 .timeline-card {
@@ -238,7 +238,7 @@ onMounted(load)
 
 .sk-entry {
   display: flex;
-  gap: 12px;
+  gap: var(--sp-3);
   padding: 10px 0;
 }
 
@@ -255,19 +255,20 @@ onMounted(load)
 .day {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-2);
   padding: 8px 0 10px;
+  border-bottom: 1px solid var(--line);
 }
 
 .day-label {
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-bold);
   letter-spacing: 0.02em;
-  color: var(--text-dim);
+  color: var(--ink-2);
 }
 
 .day-count {
-  font-size: 10.5px;
+  font-size: var(--fs-10);
   margin-left: auto;
 }
 
@@ -279,14 +280,14 @@ onMounted(load)
 
 .entry {
   position: relative;
-  padding: 0 0 18px 22px;
+  padding: 8px 0 18px 22px;
 }
 
 .entry::before {
   content: '';
   position: absolute;
   left: 4px;
-  top: 15px;
+  top: 22px;
   bottom: 0;
   width: 1px;
   background: var(--line);
@@ -299,16 +300,17 @@ onMounted(load)
 .dot {
   position: absolute;
   left: 0;
-  top: 5px;
+  top: 11px;
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: var(--panel-solid);
-  border: 2px solid var(--text-faint);
+  background: var(--surface);
+  border: 2px solid var(--ink-3);
 }
 
 .tone-brand .dot {
-  border-color: var(--brand);
+  border-color: var(--acc-1);
+  box-shadow: 0 0 8px -2px var(--acc-1);
 }
 
 .tone-ok .dot {
@@ -333,14 +335,14 @@ onMounted(load)
 .entry-head {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 
 .action {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+  color: var(--ink-1);
   letter-spacing: 0.01em;
   word-break: break-word;
 }
@@ -354,21 +356,21 @@ onMounted(load)
 }
 
 .entry-head time {
-  font-size: 10.5px;
+  font-size: var(--fs-10);
 }
 
 .entry-meta {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
-  font-size: 11px;
-  color: var(--text-faint);
+  font-size: var(--fs-11);
+  color: var(--ink-3);
 }
 
 .actor {
-  color: var(--text-dim);
-  font-weight: 600;
+  color: var(--ink-2);
+  font-weight: var(--fw-semibold);
 }
 
 .payload {
@@ -376,26 +378,26 @@ onMounted(load)
 }
 
 .payload summary {
-  font-size: 10.5px;
-  color: var(--text-faint);
+  font-size: var(--fs-10);
+  color: var(--ink-3);
   cursor: pointer;
   width: fit-content;
   transition: color var(--t);
 }
 
 .payload summary:hover {
-  color: var(--brand);
+  color: var(--acc);
 }
 
 .payload pre {
   margin: 6px 0 0;
   padding: 10px 12px;
   border-radius: var(--r-xs);
-  background: var(--panel-2);
+  background: var(--glass-bg-2);
   border: 1px solid var(--line);
-  font-size: 10.5px;
-  line-height: 1.6;
-  color: var(--text-dim);
+  font-size: var(--fs-10);
+  line-height: var(--lh-base);
+  color: var(--ink-2);
   max-height: 200px;
   overflow: auto;
   white-space: pre-wrap;
