@@ -1,5 +1,24 @@
 # 部署
 
+## 0. 首次启动（不用写任何 env）
+
+```bash
+docker run -d --name kaoqysms -p 8000:8000 -v $(pwd)/data:/data \
+  ghcr.io/kaoqy/kaoqysms:v0.1.0
+```
+
+打开 `http://<host>:8000` → 自动跳 `/setup`：
+
+1. 管理员用户名 + 密码
+2. temp-mail 地址 / 管理员密码 / 域名（可留空）
+3. 完成即自动登录
+
+实例密钥会自动生成在 `data/instance.json`（JWT 签名 + 字段加密），**重启后复用**，
+所以不需要 `SESSION_SECRET` / `FERNET_KEY`。之后所有配置都在后台「设置」里改。
+
+> GHCR package 默认私有：`echo <PAT> | docker login ghcr.io -u kaoqy --password-stdin`，
+> 或去 Packages → kaoqysms → Settings 改成 Public。
+
 ## 1. docker compose（推荐）
 
 ```bash
