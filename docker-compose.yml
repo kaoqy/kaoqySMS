@@ -1,6 +1,6 @@
 services:
   kaoqysms:
-    image: ghcr.io/kaoqy/kaoqysms:v0.1.0
+    image: ghcr.io/kaoqy/kaoqysms:0.1.0
     container_name: kaoqysms
     restart: unless-stopped
     ports:

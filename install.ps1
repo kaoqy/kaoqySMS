@@ -5,7 +5,7 @@ $ErrorActionPreference = "Stop"
 
 $Dir   = if ($env:KAOQYSMS_DIR)   { $env:KAOQYSMS_DIR }   else { Join-Path $HOME "kaoqysms" }
 $Port  = if ($env:KAOQYSMS_PORT)  { $env:KAOQYSMS_PORT }  else { "8000" }
-$Tag   = if ($env:KAOQYSMS_TAG)   { $env:KAOQYSMS_TAG }   else { "v0.1.0" }
+$Tag   = if ($env:KAOQYSMS_TAG)   { $env:KAOQYSMS_TAG }   else { "latest" }
 $Image = if ($env:KAOQYSMS_IMAGE) { $env:KAOQYSMS_IMAGE } else { "ghcr.io/kaoqy/kaoqysms:$Tag" }
 
 function Say($m)  { Write-Host $m -ForegroundColor Cyan }
@@ -35,6 +35,11 @@ services:
     volumes:
       - ./data:/data
 "@ | Set-Content -Encoding utf8 docker-compose.yml
+
+if ($env:KAOQYSMS_GHCR_TOKEN) {
+    Say "→ 登录 ghcr.io（使用 KAOQYSMS_GHCR_TOKEN）"
+    $env:KAOQYSMS_GHCR_TOKEN | docker login ghcr.io -u $(if ($env:KAOQYSMS_GHCR_USER) { $env:KAOQYSMS_GHCR_USER } else { "kaoqy" }) --password-stdin
+}
 
 Say "→ 拉取镜像 $Image"
 docker compose pull

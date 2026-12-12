@@ -4,7 +4,7 @@
 
 ```bash
 docker run -d --name kaoqysms -p 8000:8000 -v $(pwd)/data:/data \
-  ghcr.io/kaoqy/kaoqysms:v0.1.0
+  ghcr.io/kaoqy/kaoqysms:0.1.0
 ```
 
 打开 `http://<host>:8000` → 自动跳 `/setup`：

@@ -10,7 +10,7 @@ set -euo pipefail
 
 DIR="${KAOQYSMS_DIR:-$HOME/kaoqysms}"
 PORT="${KAOQYSMS_PORT:-8000}"
-TAG="${KAOQYSMS_TAG:-v0.1.0}"
+TAG="${KAOQYSMS_TAG:-latest}"
 IMAGE="${KAOQYSMS_IMAGE:-ghcr.io/kaoqy/kaoqysms:${TAG}}"
 
 say()  { printf '\033[1;36m%s\033[0m\n' "$*"; }
@@ -51,6 +51,12 @@ services:
       retries: 3
       start_period: 20s
 YAML
+
+# 私有包（GHCR 默认私有）需要先登录：export KAOQYSMS_GHCR_TOKEN=<PAT>
+if [ -n "${KAOQYSMS_GHCR_TOKEN:-}" ]; then
+  say "→ 登录 ghcr.io（使用 KAOQYSMS_GHCR_TOKEN）"
+  printf '%s' "$KAOQYSMS_GHCR_TOKEN" | docker login ghcr.io -u "${KAOQYSMS_GHCR_USER:-kaoqy}" --password-stdin
+fi
 
 say "→ 拉取镜像 ${IMAGE}"
 $COMPOSE pull

@@ -29,7 +29,7 @@ irm https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/install.ps1 | iex
 ```
 
 脚本会：检查 docker → 建 `~/kaoqysms` → 写 `docker-compose.yml` → 拉镜像 → 启动 → 等健康检查 → 打印访问地址。
-可选变量：`KAOQYSMS_DIR`（安装目录）、`KAOQYSMS_PORT`（默认 8000）、`KAOQYSMS_TAG`（默认 `v0.1.0`）。
+可选变量：`KAOQYSMS_DIR`（安装目录）、`KAOQYSMS_PORT`（默认 8000）、`KAOQYSMS_TAG`（默认 `latest`，也可钉 `0.1.0`）、`KAOQYSMS_GHCR_TOKEN`（GHCR 包还是私有时用它登录）。
 
 > **镜像可见性**：GHCR 的 package 默认是私有的。如果 `docker pull` 报 403/unauthorized，
 > 要么去 GitHub → Packages → kaoqysms → Settings 把可见性改成 Public，
@@ -64,7 +64,7 @@ docker compose up -d          # 不需要 .env
 docker run -d --name kaoqysms -p 8000:8000 \
   -e TZ=Asia/Shanghai -e DATA_DIR=/data \
   -v $(pwd)/data:/data \
-  ghcr.io/kaoqy/kaoqysms:v0.1.0
+  ghcr.io/kaoqy/kaoqysms:0.1.0
 ```
 
 ---
