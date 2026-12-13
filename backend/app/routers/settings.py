@@ -10,7 +10,18 @@ from ..db import get_db
 from ..deps import audit, current_admin, no_store, site_write_guard
 from ..errors import fail
 from ..expiry import shanghai_now, storage_time
-from ..models import Account, Admin, AuditLog, Number, NumberStatus, Order, OrderStatus, Sms
+from ..models import (
+    Account,
+    Admin,
+    ApiKey,
+    AuditLog,
+    Number,
+    NumberStatus,
+    Order,
+    OrderStatus,
+    Sms,
+    User,
+)
 from ..schemas import SettingsIn
 from ..services import notify, oauth, settings_store
 
@@ -29,9 +40,14 @@ def put_settings(body: SettingsIn, request: Request, db: Session = Depends(get_d
     if unknown:
         fail(422, "VALIDATION", f"不支持的配置项: {', '.join(unknown)}")
     values = body.values.copy()
-    for key in ("tg_enabled", "tg_daily_report", "nodeloc_oauth_enabled"):
+    for key in ("tg_enabled", "tg_daily_report", "nodeloc_oauth_enabled", "mcp_enabled",
+                "renewal_reminder_enabled"):
         if key in values and not isinstance(values[key], bool):
             fail(422, "VALIDATION", f"{key} 必须是布尔值")
+    # 未启用 NodeLoc 登录时，Issuer/Scopes 可以留空，配置页才能保存其它设置；
+    # 只有显式启用时才强制校验完整的 OAuth 配置。
+    oauth_enabled = values.get("nodeloc_oauth_enabled",
+                               settings_store.get_bool("nodeloc_oauth_enabled", False)) is True
     for key, normalizer in (
         ("nodeloc_oauth_issuer", oauth.normalize_issuer),
         ("nodeloc_oauth_redirect_uri", oauth.normalize_redirect),
@@ -40,13 +56,17 @@ def put_settings(body: SettingsIn, request: Request, db: Session = Depends(get_d
         if key in values:
             if not isinstance(values[key], str):
                 fail(422, "VALIDATION", f"{key} 必须是字符串")
+            raw = values[key].strip()
+            if not raw and not oauth_enabled and key != "nodeloc_oauth_redirect_uri":
+                values[key] = ""
+                continue
             try:
                 values[key] = normalizer(values[key])
             except ValueError as exc:
                 fail(422, "VALIDATION", str(exc))
     if "nodeloc_oauth_client_id" in values:
         value = values["nodeloc_oauth_client_id"]
-        if not isinstance(value, str) or not 1 <= len(value.strip()) <= 128 or "*" in value:
+        if not isinstance(value, str) or len(value.strip()) > 128 or "*" in value:
             fail(422, "VALIDATION", "NodeLoc Client ID 格式不正确")
         values["nodeloc_oauth_client_id"] = value.strip()
     if "nodeloc_oauth_client_secret" in values:
@@ -55,12 +75,14 @@ def put_settings(body: SettingsIn, request: Request, db: Session = Depends(get_d
             fail(422, "VALIDATION", "NodeLoc Client Secret 格式不正确")
         if "*" in value:
             values.pop("nodeloc_oauth_client_secret")
-        elif not value.strip():
-            fail(422, "VALIDATION", "NodeLoc Client Secret 不能为空")
-    if values.get("nodeloc_oauth_enabled") is True:
-        client_id = values.get("nodeloc_oauth_client_id", settings_store.get("nodeloc_oauth_client_id", ""))
-        secret = values.get("nodeloc_oauth_client_secret", settings_store.get("nodeloc_oauth_client_secret", ""))
-        if not client_id or not secret:
+        else:
+            values["nodeloc_oauth_client_secret"] = value.strip()
+    if oauth_enabled:
+        client_id = values.get("nodeloc_oauth_client_id",
+                               settings_store.get("nodeloc_oauth_client_id", ""))
+        secret = values.get("nodeloc_oauth_client_secret",
+                            settings_store.get("nodeloc_oauth_client_secret", ""))
+        if not str(client_id or "").strip() or not str(secret or "").strip():
             fail(422, "VALIDATION", "启用 NodeLoc 登录前请填写 Client ID 和 Client Secret")
     for key, valid in (("tg_chat_id", notify.valid_admin_chat), ("tg_bot_username", notify.valid_username),
                        ("tg_bot_token", notify.valid_token)):
@@ -78,6 +100,15 @@ def put_settings(body: SettingsIn, request: Request, db: Session = Depends(get_d
             value = values[key]
             if type(value) is not int or not 0 <= value <= 100000:
                 fail(422, "VALIDATION", "注册限额必须是 0–100000 的整数（0 表示不限制）")
+    for key, low, high, label in (
+        ("mcp_refresh_limit", 1, 60, "MCP 每分钟刷新次数"),
+        ("mcp_refresh_interval", 3, 120, "MCP 同号刷新间隔（秒）"),
+        ("site_api_key_limit", 1, 50, "每个账号的 API Key 上限"),
+    ):
+        if key in values:
+            value = values[key]
+            if type(value) is not int or not low <= value <= high:
+                fail(422, "VALIDATION", f"{label}必须是 {low}–{high} 的整数")
     if "tg_sms_number_ids" in values:
         ids = values["tg_sms_number_ids"]
         if (not isinstance(ids, list) or len(ids) > 200
@@ -113,7 +144,16 @@ def stats(db: Session = Depends(get_db), _: Admin = Depends(current_admin)):
         Number.status == NumberStatus.active.value,
         or_(Number.expire_at.is_(None), Number.expire_at > storage_time(shanghai_now())),
     )
+    renewals_needed = db.query(Number).filter(
+        Number.owner_user_id.is_not(None), Number.expire_at.is_not(None),
+        or_(Number.expire_at <= storage_time(shanghai_now()),
+            (Number.user_expire_at.is_not(None)) & (Number.user_expire_at > Number.expire_at)),
+    ).count()
     return {"ok": True, "data": {
+        "site_users": db.query(User).count(),
+        "site_users_active": db.query(User).filter(User.status == "active").count(),
+        "api_keys": db.query(ApiKey).filter(ApiKey.revoked_at.is_(None)).count(),
+        "renewals_needed": renewals_needed,
         "accounts": db.query(Account).count(),
         "accounts_active": db.query(Account).filter(Account.status == "active").count(),
         "numbers": db.query(Number).count(),

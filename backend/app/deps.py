@@ -57,6 +57,27 @@ def current_user_ready(user: User = Depends(current_user)) -> User:
     return user
 
 
+def current_api_key(request: Request, db: Session = Depends(get_db)):
+    """MCP / 用户 API：Bearer 或 X-API-Key。返回 (ApiKey, User)。"""
+    from .services import api_keys
+
+    header = request.headers.get("authorization", "")
+    token = header[7:].strip() if header.lower().startswith("bearer ") else None
+    resolved = api_keys.resolve(db, token or request.headers.get("x-api-key"))
+    if resolved is None:
+        raise HTTPException(status_code=401, detail={
+            "code": "API_KEY_INVALID",
+            "message": "API Key 无效、已撤销或已过期",
+        }, headers={**NO_STORE, "WWW-Authenticate": 'Bearer realm="kaoqySMS MCP"'})
+    key, user = resolved
+    if not user.password_set:
+        raise HTTPException(status_code=403, detail={
+            "code": "PASSWORD_SETUP_REQUIRED",
+            "message": "请先在用户中心设置站点密码",
+        }, headers=NO_STORE)
+    return key, user
+
+
 def no_store(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
 

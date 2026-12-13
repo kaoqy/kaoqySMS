@@ -4,7 +4,7 @@
       <div>
         <p class="eyebrow exchange-index"><span aria-hidden="true" /> SIGNAL DESK / EXCHANGE</p>
         <h1 id="shop-title" class="display-type">号码兑换</h1>
-        <p>选择一个号码，使用兑换码将它加入你的私人工作台。无需在线付款，兑换不会延长现有有效期。</p>
+        <p>选择一个号码，使用兑换码将它加入你的私人工作台。无需在线付款；使用期按兑换码时长从兑换时开始计算，与运营商的号码服务期分开。</p>
       </div>
       <RouterLink :to="{ name: 'siteMe' }" class="btn exchange-link"><Icon name="inbox" :size="17" />我的工作台</RouterLink>
     </header>
@@ -18,7 +18,7 @@
           <div>
             <p class="eyebrow accent">AVAILABLE LINES</p>
             <h2 ref="catalogHeading" class="section-title" tabindex="-1">可兑换号码 <span class="shop-count mono">{{ total }}</span></h2>
-            <p class="sd-note">完整号码仅在兑换成功后显示。到期时间按本机时区显示。</p>
+            <p class="sd-note">完整号码仅在兑换成功后显示。可兑换库存由管理员维护，兑换后使用期按月计算。</p>
           </div>
           <div class="shop-tools">
             <div class="country-filter" role="group" aria-label="按国家或地区筛选">
@@ -41,7 +41,7 @@
             <h3 class="shop-phone mono">{{ formatPhone(line.phone_masked) || '—' }}</h3>
             <dl class="shop-facts">
               <div><dt>套餐</dt><dd class="mono">{{ line.package_id || '—' }}</dd></div>
-              <div><dt>号码到期</dt><dd><time v-if="line.expire_at" class="mono" :datetime="line.expire_at">{{ dateTime(line.expire_at, 'upstream') }}</time><span v-else class="faint">未知</span></dd></div>
+              <div><dt>计费</dt><dd>兑换后开始 · 按月</dd></div>
             </dl>
             <footer class="shop-card-foot">
               <span class="sd-note">兑换后显示完整号码</span>
@@ -69,19 +69,19 @@
         <p class="mono redeemed-phone">{{ formatPhone(result.phone_display) }}</p>
         <dl class="exchange-facts">
           <div><dt>兑换单号</dt><dd class="mono">{{ result.order_no }}</dd></div>
-          <div><dt>号码到期（本机时间）</dt><dd class="mono">{{ dateTime(result.expire_at, 'upstream') }}</dd></div>
+          <div><dt>使用期至（本机时间）</dt><dd class="mono">{{ result.expire_at ? dateTime(result.expire_at, 'upstream') : '长期' }}</dd></div>
         </dl>
       </div>
       <form v-else-if="selected" id="site-redeem" class="sd-stack sd-dialog-copy" @submit.prevent="redeem">
         <dl class="exchange-facts">
           <div><dt>待兑换号码</dt><dd class="mono">{{ formatPhone(selected.phone_masked) }}</dd></div>
-          <div><dt>号码到期（本机时间）</dt><dd class="mono">{{ dateTime(selected.expire_at, 'upstream') }}</dd></div>
+          <div><dt>使用期</dt><dd>从兑换时开始，按兑换码时长计算</dd></div>
         </dl>
         <div class="field">
           <label class="field-label" for="site-redeem-code">兑换码</label>
           <AppInput v-model="code" input-id="site-redeem-code" icon="ticket" mono described-by="site-redeem-note"
             :maxlength="64" :disabled="redeeming" required />
-          <p id="site-redeem-note" class="field-hint">成功兑换将使用此码的 1 次兑换机会。请勿分享未使用的码。</p>
+          <p id="site-redeem-note" class="field-hint">成功兑换将使用此码的 1 次兑换机会；兑换后使用期从当前时间起算。请勿分享未使用的码。</p>
         </div>
         <p v-if="redeemError" class="notice bad" role="alert"><Icon name="alert" :size="17" />{{ redeemError }}</p>
       </form>

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import secrets
 from datetime import datetime
+from threading import Lock
 
 from .expiry import as_shanghai, shanghai_now
 
@@ -29,30 +30,48 @@ def number_interval_seconds(*, night: bool, hot: bool, hot_min: int, idle_max: i
 
 
 class PollPlan:
-    """仅由串行 sweep 使用：首次发现号码也排期，不在同一轮全量抓取。"""
+    """仅由串行 sweep 使用：首次发现号码也排期，不在同一轮全量抓取。
+
+    前台/MCP 的即时刷新会在别的线程重排同一个号码的下一轮时间，所以内部状态加锁。
+    """
 
     def __init__(self) -> None:
         self.next_poll_at: dict[int, float] = {}
         self._hot: set[int] = set()
+        self._lock = Lock()
 
     def due(self, now: float, numbers: dict[int, bool], *, night: bool, hot_min: int,
             idle_max: int) -> list[int]:
-        for number_id in self.next_poll_at.keys() - numbers.keys():
-            del self.next_poll_at[number_id]
-        for number_id, hot in numbers.items():
-            new = number_id not in self.next_poll_at
-            if not new and not (hot and number_id not in self._hot):
-                continue
-            delay = number_interval_seconds(night=night, hot=hot, hot_min=hot_min, idle_max=idle_max)
-            if new:
-                # 亚秒粒度减少同拍；在首轮之后再查新号。
-                self.next_poll_at[number_id] = now + (1 + secrets.randbelow(delay * 1000)) / 1000
-            else:
-                self.next_poll_at[number_id] = min(self.next_poll_at[number_id], now + delay)
-        self._hot = {number_id for number_id, hot in numbers.items() if hot}
-        return sorted((n for n, when in self.next_poll_at.items() if when <= now),
-                      key=self.next_poll_at.__getitem__)
+        with self._lock:
+            for number_id in self.next_poll_at.keys() - numbers.keys():
+                del self.next_poll_at[number_id]
+            for number_id, hot in numbers.items():
+                new = number_id not in self.next_poll_at
+                if not new and not (hot and number_id not in self._hot):
+                    continue
+                delay = number_interval_seconds(night=night, hot=hot, hot_min=hot_min, idle_max=idle_max)
+                if new:
+                    # 亚秒粒度减少同拍；在首轮之后再查新号。
+                    self.next_poll_at[number_id] = now + (1 + secrets.randbelow(delay * 1000)) / 1000
+                else:
+                    self.next_poll_at[number_id] = min(self.next_poll_at[number_id], now + delay)
+            self._hot = {number_id for number_id, hot in numbers.items() if hot}
+            return sorted((n for n, when in self.next_poll_at.items() if when <= now),
+                          key=self.next_poll_at.__getitem__)
 
     def finished(self, number_id: int, now: float, *, night: bool, hot_min: int, idle_max: int) -> None:
-        self.next_poll_at[number_id] = now + number_interval_seconds(
-            night=night, hot=number_id in self._hot, hot_min=hot_min, idle_max=idle_max)
+        with self._lock:
+            self.next_poll_at[number_id] = now + number_interval_seconds(
+                night=night, hot=number_id in self._hot, hot_min=hot_min, idle_max=idle_max)
+
+    def restart(self, number_id: int, now: float, *, night: bool, hot_min: int, idle_max: int) -> None:
+        """手动刷新后从当前时刻重新开始计算该号码的后台轮询间隔。"""
+        with self._lock:
+            self.next_poll_at[number_id] = now + number_interval_seconds(
+                night=night, hot=True, hot_min=hot_min, idle_max=idle_max)
+            self._hot.add(number_id)
+
+    def clear(self) -> None:
+        with self._lock:
+            self.next_poll_at.clear()
+            self._hot.clear()

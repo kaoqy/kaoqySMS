@@ -116,6 +116,11 @@ const router = createRouter({
           meta: { title: '站点用户', subtitle: '独立站点账号、持有号码与会话状态' },
         },
         {
+          path: 'api-keys', name: 'apiKeys',
+          component: () => import('@/views/admin/ApiKeys.vue'),
+          meta: { title: 'API Key', subtitle: '站点用户的 MCP 凭据与号码范围' },
+        },
+        {
           path: 'proxies', name: 'proxies', component: () => import('@/views/admin/Proxies.vue'),
           meta: { title: 'SOCKS 代理', subtitle: '维护可信代理、测试连通并为上游账号指定出口' },
         },

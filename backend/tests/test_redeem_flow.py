@@ -116,7 +116,11 @@ def test_purchase_is_local_private_and_idempotent(admin_client, monkeypatch):
         assert db.query(Order).count() == orders_before
         db.add(Sms(number_id=number_id, owner_user_id=user.id, content="PRIVATE_ONLY", remote_id="new"))
     assert admin_client.get(f"/api/site/my/numbers/{number_id}/sms").json()["data"]["total"] == 1
+    # v0.1.6：前台“刷新”会绕过后台轮询即时抓取一次；这里用空实现验证路由与会话。
+    monkeypatch.setattr(sms, "fetch_and_store", lambda *args, **kwargs: 0)
     refreshed = admin_client.post(f"/api/site/my/numbers/{number_id}/refresh")
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["data"]["refreshed"] is True
     assert refreshed.json()["data"]["items"][0]["content"] == "PRIVATE_ONLY"
     assert "HISTORICAL_OPERATOR_ONLY" not in refreshed.text
     assert refreshed.headers["Cache-Control"] == "no-store"

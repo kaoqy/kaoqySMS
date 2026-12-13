@@ -48,6 +48,39 @@ def is_hot(number_id: int) -> bool:
         return number_id in _hot
 
 
+def restart_schedule(number_id: int) -> None:
+    """手动刷新后让该号码的后台轮询从当前时刻重新开始计算。"""
+    limits = {
+        "hot_min": settings_store.get_int("sms_poll_interval", 5),
+        "idle_max": settings_store.get_int("sms_poll_idle_interval", 60),
+    }
+    _plan.restart(number_id, time.monotonic(), night=shanghai_now().hour < 5, **limits)
+
+
+def request_refresh(db: Session, number: Number) -> dict:
+    """绕过后台轮询立即抓取一次；仍受上游节流，完成后重排该号码的后台计划。
+
+    返回 ``reason`` 供调用方区分限流/上游冷却/号码失效，不抛出上游异常。
+    """
+    number_id = number.id
+    if number.effective_status(shanghai_now()) != NumberStatus.active.value:
+        restart_schedule(number_id)
+        return {"refreshed": False, "added": 0, "reason": "inactive", "retry_after": 0}
+    wait = upstream_cooldown_remaining()
+    if wait:
+        restart_schedule(number_id)
+        return {"refreshed": False, "added": 0, "reason": "cooldown", "retry_after": wait}
+    with _poll_lock:
+        busy = number_id in _polling
+    if busy:
+        restart_schedule(number_id)
+        return {"refreshed": False, "added": 0, "reason": "busy", "retry_after": 3}
+    mark_access(number_id)
+    added = fetch_and_store(db, number)
+    restart_schedule(number_id)
+    return {"refreshed": True, "added": added, "reason": None, "retry_after": 0}
+
+
 def fetch_and_store(db: Session, number: Number, kite=None, notify_new: bool = True) -> int:
     """后台拉一次短信并入库；同一号码的抓取不重叠。"""
     number_id = number.id

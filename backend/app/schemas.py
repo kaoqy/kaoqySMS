@@ -56,6 +56,21 @@ class RedeemIn(BaseModel):
     number_id: str | int
 
 
+class NumberRenewIn(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+
+
+class ApiKeyIn(BaseModel):
+    name: str = Field(min_length=1, max_length=48)
+    number_ids: list[int] | None = Field(default=None, max_length=200)
+    expires_in_days: int | None = Field(default=None, ge=0, le=3650)
+
+
+class ApiKeyPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=48)
+    number_ids: list[int] | None = Field(default=None, max_length=200)
+
+
 class RedeemCreateIn(BaseModel):
     count: int = Field(default=1, ge=1, le=50)
     package_id: str | None = Field(default=None, max_length=64)
@@ -116,6 +131,11 @@ class RenewIn(BaseModel):
 class NumberPatch(BaseModel):
     is_public: bool | None = None
     label: str | None = None
+
+
+class EntitlementIn(BaseModel):
+    """管理员调整站点使用期：正数延长，负数缩短。"""
+    days: int = Field(ge=-3650, le=3650)
 
 
 class SettingsIn(BaseModel):

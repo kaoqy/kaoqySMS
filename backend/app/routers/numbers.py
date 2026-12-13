@@ -1,7 +1,7 @@
 """我的号码 / 短信。"""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import and_, or_
@@ -10,10 +10,10 @@ from sqlalchemy.orm import Session
 from ..db import begin_serial_write, get_db
 from ..deps import audit, current_admin
 from ..errors import fail
-from ..expiry import shanghai_now, storage_time
-from ..models import Account, Admin, Number, NumberStatus, Order, Sms
-from ..schemas import NumberPatch, RenewIn
-from ..services import account_ops, notify
+from ..expiry import as_shanghai, shanghai_now, storage_time
+from ..models import Account, Admin, Number, NumberStatus, Order, Sms, User
+from ..schemas import EntitlementIn, NumberPatch, RenewIn
+from ..services import account_ops, entitlements, notify
 from ..services import order as order_service
 from ..services import sms as sms_service
 from ..services.kitesim import ApiError
@@ -21,35 +21,40 @@ from ..services.kitesim import ApiError
 router = APIRouter()
 
 
-def _serialize(n: Number, now: datetime | None = None) -> dict:
+def _serialize(n: Number, now: datetime | None = None, owner_username: str | None = None) -> dict:
     now = now if now is not None else shanghai_now()
     expiry = n.validity(now)
     status = n.effective_status(now)
+    entitlement = entitlements.admin_fields(n, now)
+    needs = entitlement["needs_upstream_renewal"]
     return {
         "id": n.id, "account_id": n.account_id, "country_code": n.country_code,
-        "owner_user_id": n.owner_user_id,
+        "owner_user_id": n.owner_user_id, "owner_username": owner_username,
         "phone_number": n.phone_number, "phone_display": n.phone_display,
         "label": n.label, "status": status, "is_public": n.is_public,
         "public_slug": n.public_slug, "order_no": n.order_no, "order_id": n.order_id,
         "sms_count": n.sms_count,
+        # 管理员看到的 expire_at 仍然是上游 KiteSim 的真实服务期。
         **expiry,
+        **entitlement,
         "last_sms_at": n.last_sms_at.isoformat() if n.last_sms_at else None,
         "last_polled_at": n.last_polled_at.isoformat() if n.last_polled_at else None,
         "last_error": n.last_error,
         "renewable": status == NumberStatus.active.value and expiry["expire_at"] is not None,
-        "renewal_pending": (n.owner_user_id is not None and status == NumberStatus.active.value
-                            and expiry["remaining_seconds"] is not None
-                            and expiry["remaining_seconds"] <= 30 * 86400),
-        "renewal_hint": ("该号码已分配给用户，剩余不足 30 天；用户可持有时间可能超过上游号码剩余时间，请尽快续费。"
-                         if (n.owner_user_id is not None and status == NumberStatus.active.value
-                             and expiry["remaining_seconds"] is not None
-                             and expiry["remaining_seconds"] <= 30 * 86400) else None),
+        "renewal_pending": needs,
+        "renewal_hint": ("用户使用期已超过该号码在 KiteSim 的真实服务期，请尽快完成真实续费。"
+                         if needs else None),
+        "upstream_hint": ("该号码的上游服务期即将结束，请提前安排真实续费。"
+                          if (n.owner_user_id is not None and entitlement["upstream_expiring"]
+                              and not needs) else None),
     }
 
 
 @router.get("/numbers")
 def list_numbers(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=200),
                  status: str | None = None, public: bool | None = None,
+                 owner: str | None = Query(None, pattern="^(owned|free)$"),
+                 renewal: bool | None = None, q: str | None = Query(None, max_length=48),
                  db: Session = Depends(get_db), _: Admin = Depends(current_admin)):
     now = shanghai_now()
     query = db.query(Number)
@@ -64,9 +69,28 @@ def list_numbers(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=200)
         query = query.filter(Number.status == status)
     if public is not None:
         query = query.filter(Number.is_public.is_(public))
+    if owner == "owned":
+        query = query.filter(Number.owner_user_id.is_not(None))
+    elif owner == "free":
+        query = query.filter(Number.owner_user_id.is_(None))
+    if renewal:
+        # 用户使用期超过上游真实服务期，或上游已经到期：都需要管理员真实续费。
+        query = query.filter(Number.owner_user_id.is_not(None), Number.expire_at.is_not(None),
+                             or_(Number.expire_at <= storage_time(now),
+                                 and_(Number.user_expire_at.is_not(None),
+                                      Number.user_expire_at > Number.expire_at)))
+    if q and (term := q.strip()):
+        query = query.filter(or_(Number.phone_number.contains(term, autoescape=True),
+                                 Number.phone_display.contains(term, autoescape=True),
+                                 Number.label.contains(term, autoescape=True)))
     total = query.count()
     rows = query.order_by(Number.id.desc()).offset((page - 1) * size).limit(size).all()
-    return {"ok": True, "data": {"items": [_serialize(n, now) for n in rows],
+    owners = {}
+    owner_ids = {n.owner_user_id for n in rows if n.owner_user_id is not None}
+    if owner_ids:
+        owners = {uid: username for uid, username in
+                  db.query(User.id, User.username).filter(User.id.in_(owner_ids)).all()}
+    return {"ok": True, "data": {"items": [_serialize(n, now, owners.get(n.owner_user_id)) for n in rows],
                                  "total": total, "page": page, "size": size}}
 
 
@@ -76,7 +100,10 @@ def get_number(number_id: int, db: Session = Depends(get_db),
     n = db.get(Number, number_id)
     if not n:
         fail(404, "NOT_FOUND", "号码不存在")
-    data = _serialize(n)
+    owner = db.get(User, n.owner_user_id) if n.owner_user_id is not None else None
+    data = _serialize(n, owner_username=owner.username if owner else None)
+    data["owner"] = ({"id": owner.id, "username": owner.username, "email": owner.email,
+                      "status": owner.status} if owner else None)
     order = db.query(Order).filter(Order.order_no == n.order_no).first() if n.order_no else None
     data["order"] = {"order_no": order.order_no, "status": order.status,
                      "channel_amount": order.channel_amount,
@@ -231,3 +258,53 @@ def number_stats(number_id: int, db: Session = Depends(get_db),
     return {"ok": True, "data": {"sms_count": n.sms_count,
                                  "last_sms_at": n.last_sms_at.isoformat()
                                  if n.last_sms_at else None}}
+
+
+@router.post("/numbers/{number_id}/entitlement")
+def adjust_entitlement(number_id: int, body: EntitlementIn, request: Request,
+                       db: Session = Depends(get_db), admin: Admin = Depends(current_admin)):
+    """管理员调整站点用户使用期（正数延长，负数缩短，最多缩到当前时间）。"""
+    db.rollback()
+    begin_serial_write(db)
+    n = db.query(Number).filter(Number.id == number_id).with_for_update().first()
+    if n is None:
+        fail(404, "NOT_FOUND", "号码不存在")
+    if n.owner_user_id is None:
+        fail(409, "CONFLICT", "该号码尚未分配给站点用户")
+    now = shanghai_now()
+    if body.days > 0:
+        entitlements.extend(n, body.days, now)
+    else:
+        current = n.user_expire_at
+        if current is None:
+            fail(409, "CONFLICT", "该号码没有设置站点使用期")
+        target = as_shanghai(current) + timedelta(days=body.days)
+        floor = as_shanghai(now)
+        n.user_expire_at = storage_time(max(target, floor))
+    db.commit()
+    audit(db, actor=f"admin:{admin.username}", action="number_entitlement",
+          target_type="number", target_id=number_id, payload={"days": body.days},
+          ip=request.client.host if request.client else None)
+    return {"ok": True, "data": _serialize(n)}
+
+
+@router.post("/numbers/{number_id}/release")
+def release_from_user(number_id: int, request: Request, db: Session = Depends(get_db),
+                      admin: Admin = Depends(current_admin)):
+    """管理员收回号码：清除站点归属与使用期，号码仍保留在上游账号下。"""
+    db.rollback()
+    begin_serial_write(db)
+    n = db.query(Number).filter(Number.id == number_id).with_for_update().first()
+    if n is None:
+        fail(404, "NOT_FOUND", "号码不存在")
+    if n.owner_user_id is None:
+        fail(409, "CONFLICT", "该号码当前没有站点归属")
+    previous = n.owner_user_id
+    n.owner_user_id = None
+    n.user_expire_at = None
+    n.is_public = False
+    db.commit()
+    audit(db, actor=f"admin:{admin.username}", action="number_release_user",
+          target_type="number", target_id=number_id, payload={"previous_user_id": previous},
+          ip=request.client.host if request.client else None)
+    return {"ok": True, "data": {"released": number_id, "previous_user_id": previous}}

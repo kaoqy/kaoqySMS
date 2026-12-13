@@ -1,6 +1,15 @@
-# kaoqySMS — 项目规范（v0.1.5 增补）
+# kaoqySMS — 项目规范（v0.1.6 增补）
 
-> 下列增补是 v0.1.5 的当前规范；后文为历史 v0.1.0 基线，冲突时以增补、[API](docs/API.md)和[部署指南](docs/DEPLOY.md)为准。不得把发放自有号码理解成绕过上游规则、代收或转售。
+> 下列增补是 v0.1.6 的当前规范；后文为历史 v0.1.0 基线，冲突时以增补、[API](docs/API.md)和[部署指南](docs/DEPLOY.md)为准。不得把发放自有号码理解成绕过上游规则、代收或转售。
+
+## v0.1.6 增补
+
+- **双有效期**：`numbers.expire_at` 是 KiteSim 真实服务期，只允许出现在管理端接口与页面；`numbers.user_expire_at` 是站点用户按月计费的使用期，兑换时按兑换码 `duration_days` 从兑换时刻开始计算，续期时从「现在/原使用期较晚者」累加。前台 API（库存、我的号码、兑换结果、兑换记录、MCP）不得返回上游到期时间；库存筛选仍要求上游剩余大于 30 天。
+- **续期与提醒**：`POST /api/site/my/numbers/{id}/renew` 使用兑换码延长使用期，要求号码归属当前用户且上游仍生效；同一用户、号码、兑换码重放不重复扣次数。用户使用期超过上游服务期（或上游已到期）时，管理端 `needs_upstream_renewal=true`，并触发 Telegram 即时提醒与每日 09:10 汇总；用户续期从不自动到上游下单。
+- **MCP / API Key**：用户可创建 `ksms_` Key，仅哈希入库，绑定创建者与号码范围（`number_ids=null` 表示全部）。`/api/mcp` 使用 Bearer 或 `X-API-Key`，实现 MCP Streamable HTTP 的 `initialize`、`tools/list`、`tools/call`，工具只能读取授权号码与归属期短信，返回站点使用期而非上游日期。Key 撤销/过期/用户禁用后立即 401。
+- **即时刷新**：MCP 或前台刷新绕过后台轮询直接调用一次短信抓取，受 Key 维度与号码维度限流，并共享上游节流；完成后让该号码的后台轮询从当前时刻重新排期。`PollPlan` 的共享状态必须线程安全。
+- **后台管理**：站点用户详情与强制下线/解绑 OAuth，号码归属与待真实续费筛选，管理员调整使用期与收回号码，API Key 总览与撤销；概览展示站点用户、Key 与待续费数量。
+- **OAuth 可选配置**：未启用 `nodeloc_oauth_enabled` 时，空的 Issuer/Scopes/Client ID/Secret 不得阻止保存其它设置；显式启用时仍要求完整凭据。
 
 ## v0.1.5 增补
 

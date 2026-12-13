@@ -65,6 +65,15 @@ class Settings(BaseSettings):
     keepalive_window_start: str = "02:00"
     keepalive_window_end: str = "06:00"
 
+    # MCP / user API keys
+    mcp_enabled: bool = True
+    mcp_refresh_limit: int = 6
+    mcp_refresh_interval: int = 10
+    site_api_key_limit: int = 10
+
+    # 上游真实续费提醒
+    renewal_reminder_enabled: bool = True
+
     # NodeLoc OAuth2 / OpenID Connect
     nodeloc_oauth_enabled: bool = False
     nodeloc_oauth_issuer: str = "https://www.nodeloc.com"

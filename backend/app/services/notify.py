@@ -9,7 +9,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from threading import Lock
 
 import httpx
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -188,3 +188,48 @@ def daily_report(db: Session, day: date | None = None) -> bool:
     report.sent_at = utcnow()
     db.commit()
     return True
+
+
+def renewal_requested(phone: str, username: str, days: int, user_expire_at: str) -> bool:
+    """用户在前台续期后立即提醒管理员去 KiteSim 完成真实续费。"""
+    bot = shared_bot()
+    if not bot or not bot.admin_chat:
+        return False
+    text = ("<b>kaoqySMS · 用户已续期，请真实续费</b>\n"
+            f"号码：{html.escape((phone or '')[:32])}\n"
+            f"用户：{html.escape((username or '')[:32])}\n"
+            f"本次增加：{int(days)} 天\n"
+            f"站点使用期至：{html.escape((user_expire_at or '—')[:40])}\n"
+            "上游 KiteSim 的真实到期时间不会随用户续期改变，请在后台核对该号码并完成续费。")
+    return send_via(bot.token, bot.admin_chat, text)
+
+
+def upstream_renewal_report(db: Session) -> bool:
+    """每日汇总：用户使用期已超过上游真实服务期，或上游即将到期的号码。"""
+    if not settings_store.get_bool("renewal_reminder_enabled", True):
+        return False
+    bot = shared_bot()
+    if not bot or not bot.admin_chat:
+        return False
+    now = shanghai_now()
+    filters = (
+        Number.owner_user_id.is_not(None), Number.expire_at.is_not(None),
+        or_(Number.expire_at <= storage_time(now),
+            and_(Number.user_expire_at.is_not(None), Number.user_expire_at > Number.expire_at)),
+    )
+    total = db.query(Number.id).filter(*filters).count()
+    if not total:
+        return False
+    rows = (db.query(Number, User.username).join(User, User.id == Number.owner_user_id)
+            .filter(*filters).order_by(Number.expire_at).limit(15).all())
+    lines = []
+    for number, username in rows:
+        phone = html.escape(number.phone_display or number.phone_number)
+        lines.append(f"· #{number.id} {phone}（{html.escape(username or '')}）"
+                     f" 上游 {number.expire_at:%m-%d} / 使用期 "
+                     f"{(number.user_expire_at.strftime('%m-%d') if number.user_expire_at else '—')}")
+    tail = f"\n其余 {total - len(rows)} 个请到后台查看。" if total > len(rows) else ""
+    text = ("<b>kaoqySMS · 真实续费提醒</b>\n"
+            f"共有 {total} 个已分配号码需要核对上游服务期：\n" + "\n".join(lines) + tail +
+            "\n用户续期只在站点侧延长使用期，请到 KiteSim 完成真实续费。")
+    return send_via(bot.token, bot.admin_chat, text)

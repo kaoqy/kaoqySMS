@@ -4,7 +4,7 @@
       <div>
         <p class="eyebrow accent">SIGNAL DESK / PRIVATE</p>
         <h1 class="display-type">我的工作台</h1>
-        <p class="faint">管理已兑换的号码、私人短信与站点账号设置。</p>
+        <p class="faint">管理已兑换的号码、私人短信、Agent 接入与站点账号设置。</p>
         <p v-if="auth.email || auth.oauth" class="account-origin">
           <span v-if="auth.oauth" class="origin-chip"><Icon name="globe" :size="13" />NodeLoc</span>
           <span v-if="auth.email" class="mono">{{ auth.email }}</span>
@@ -42,6 +42,7 @@
             <template #default="{ items }"><RedemptionLedger :items="items" /></template>
             <template #empty><EmptyState title="还没有兑换记录" icon="receipt" hint="兑换成功后，记录会出现在这里。" /></template>
           </DeskList>
+          <SiteApiKeys v-else-if="tab === 'api'" />
           <SiteTelegramForm v-else-if="tab === 'telegram'" @fail="handleFailure" />
           <SitePasswordForm v-else @fail="handleFailure" />
         </template>
@@ -53,12 +54,13 @@
 
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import AppButton from '@/components/AppButton.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import Icon from '@/components/Icon.vue'
 import DeskList from '@/components/siteDesk/DeskList.vue'
 import RedemptionLedger from '@/components/siteDesk/RedemptionLedger.vue'
+import SiteApiKeys from '@/components/siteDesk/SiteApiKeys.vue'
 import SiteInbox from '@/components/siteDesk/SiteInbox.vue'
 import SiteNumbersLedger from '@/components/siteDesk/SiteNumbersLedger.vue'
 import SitePasswordForm from '@/components/siteDesk/SitePasswordForm.vue'
@@ -72,13 +74,16 @@ const tabs = [
   { value: 'numbers', label: '我的号码', icon: 'phone' },
   { value: 'inbox', label: '收到的短信', icon: 'inbox' },
   { value: 'records', label: '兑换记录', icon: 'receipt' },
+  { value: 'api', label: 'API / MCP', icon: 'key' },
   { value: 'telegram', label: 'Telegram 设置', icon: 'send' },
   { value: 'password', label: '修改密码', icon: 'shield' },
 ] as const
 type Tab = typeof tabs[number]['value']
 const auth = useSiteAuthStore()
-const tab = ref<Tab>('numbers')
-const focusedTab = ref<Tab>('numbers')
+const route = useRoute()
+const initialTab = tabs.some(item => item.value === route.query.tab) ? route.query.tab as Tab : 'numbers'
+const tab = ref<Tab>(initialTab)
+const focusedTab = ref<Tab>(initialTab)
 const tablist = ref<HTMLElement | null>(null)
 const inboxNumber = ref<SiteNumber | null>(null)
 const sessionInvalid = ref(false)

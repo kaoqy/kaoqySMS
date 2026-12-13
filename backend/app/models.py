@@ -211,7 +211,10 @@ class Number(Base):
     is_public: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     public_slug: Mapped[str] = mapped_column(String(24), unique=True, default=lambda: nanoid(12))
     label: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # 上游（KiteSim）真实服务期：只给管理员看，前台从不展示这个时间。
     expire_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # 站点用户按月计费的使用期：兑换/续期时独立计算，与上游到期时间分开。
+    user_expire_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     sms_count: Mapped[int] = mapped_column(Integer, default=0)
     last_sms_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -314,9 +317,32 @@ class UserRedemption(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("site_users.id"), index=True)
     code_id: Mapped[int] = mapped_column(ForeignKey("redeem_codes.id"), index=True)
-    number_id: Mapped[int | None] = mapped_column(ForeignKey("numbers.id"), nullable=True, unique=True)
+    number_id: Mapped[int | None] = mapped_column(ForeignKey("numbers.id"), nullable=True, index=True)
     order_no: Mapped[str] = mapped_column(String(32), unique=True, default=lambda: "SD-" + uuid.uuid4().hex[:24])
+    kind: Mapped[str] = mapped_column(String(16), default="redeem", server_default="redeem")
+    days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # 本次兑换/续期结束后的用户使用期快照；与上游 KiteSim 到期时间无关。
+    expire_after: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ApiKey(Base):
+    """站点用户创建的 MCP / API 凭据。只存 SHA-256，明文仅在创建时返回一次。"""
+
+    __tablename__ = "api_keys"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("site_users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(48))
+    prefix: Mapped[str] = mapped_column(String(16), default="")
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    # None 表示该用户名下全部号码（含以后新兑换的）；列表表示仅限这些号码。
+    number_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    request_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Setting(Base):

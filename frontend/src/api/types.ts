@@ -247,9 +247,20 @@ export interface AdminNumber {
   renewable: boolean
   /** 仍有效且距离到期不超过七天。 */
   expiring_soon: boolean
-  /** 已分配的私人号码剩余不足 30 天，需要管理员续费。 */
+  /** 用户使用期已超过上游真实服务期，需要管理员真实续费。 */
   renewal_pending?: boolean
   renewal_hint?: string | null
+  upstream_hint?: string | null
+  owner_username?: string | null
+  /** 站点用户按月计费的使用期；前台只展示它，管理员两条时间轴都能看到。 */
+  user_expire_at?: string | null
+  user_days_left?: number | null
+  user_remaining_seconds?: number | null
+  user_expired?: boolean
+  needs_upstream_renewal?: boolean
+  upstream_expiring?: boolean
+  service_state?: 'ok' | 'ended'
+  entitlement_configured?: boolean
 }
 
 export interface AdminSms extends PublicSms {
@@ -258,6 +269,7 @@ export interface AdminSms extends PublicSms {
 }
 
 export interface AdminNumberDetail extends AdminNumber {
+  owner: { id: number; username: string; email: string | null; status: string } | null
   order: {
     order_no: string
     status: string
@@ -280,6 +292,10 @@ export interface NumberStats {
 }
 
 export interface Stats {
+  site_users: number
+  site_users_active: number
+  api_keys: number
+  renewals_needed: number
   accounts: number
   accounts_active: number
   numbers: number
@@ -320,6 +336,55 @@ export interface SiteUserRow {
   numbers_count: number
   redemptions_count: number
   sms_count: number
+  api_keys_count?: number
+}
+
+export interface SiteUserNumber {
+  id: number
+  phone_number: string
+  phone_display: string
+  country_code: string
+  label: string | null
+  status: string
+  user_expire_at: string | null
+  user_days_left: number | null
+  user_expired: boolean
+  service_state: 'ok' | 'ended'
+  needs_upstream_renewal: boolean
+  upstream_expire_at: string | null
+  sms_count: number
+}
+
+export interface SiteUserKey {
+  id: number
+  name: string
+  prefix: string
+  all_numbers: boolean
+  created_at: string | null
+  last_used_at: string | null
+}
+
+export interface SiteUserDetail extends SiteUserRow {
+  numbers: SiteUserNumber[]
+  api_keys: SiteUserKey[]
+  needs_upstream_renewal: number
+}
+
+export interface AdminApiKey {
+  id: number
+  user_id: number
+  username: string | null
+  name: string
+  prefix: string
+  all_numbers: boolean
+  number_ids: number[] | null
+  numbers: { id: number; phone_display: string; country_code: string; label: string | null }[]
+  state: 'active' | 'revoked' | 'expired'
+  request_count: number
+  created_at: string | null
+  last_used_at: string | null
+  expires_at: string | null
+  revoked_at: string | null
 }
 
 export interface AdminMe {

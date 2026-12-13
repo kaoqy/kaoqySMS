@@ -43,6 +43,11 @@ DEFAULTS: dict[str, Any] = {
     "kitesim_min_interval_ms": env.kitesim_min_interval_ms,
     "kitesim_max_concurrency": env.kitesim_max_concurrency,
     "mail_admin_header": env.mail_admin_header,
+    "mcp_enabled": env.mcp_enabled,
+    "mcp_refresh_limit": env.mcp_refresh_limit,
+    "mcp_refresh_interval": env.mcp_refresh_interval,
+    "site_api_key_limit": env.site_api_key_limit,
+    "renewal_reminder_enabled": env.renewal_reminder_enabled,
 }
 
 SECRET_KEYS = {"tg_bot_token", "mail_admin_password", "nodeloc_oauth_client_secret"}

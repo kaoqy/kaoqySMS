@@ -78,6 +78,15 @@ def _expire_job() -> None:
         log.exception("expire 异常: %s", exc)
 
 
+def _renewal_reminder_job() -> None:
+    try:
+        with session_scope() as db:
+            if notify.upstream_renewal_report(db):
+                log.info("真实续费提醒已发送")
+    except Exception as exc:
+        log.error("renewal_reminder 异常 (%s)", type(exc).__name__)
+
+
 def _telegram_report_job() -> None:
     try:
         with session_scope() as db:
@@ -113,6 +122,8 @@ def start_scheduler() -> BackgroundScheduler | None:
         sched.add_job(_expire_job, 'interval', minutes=30, id="expire_sweep")
         sched.add_job(_telegram_report_job, 'cron', hour=9, minute=0, timezone=SHANGHAI,
                       id="telegram_daily_report", misfire_grace_time=1800)
+        sched.add_job(_renewal_reminder_job, 'cron', hour=9, minute=10, timezone=SHANGHAI,
+                      id="renewal_reminder", misfire_grace_time=1800)
         sched.start()
         _scheduler = sched
     log.info("scheduler started with %s jobs (%s)", len(sched.get_jobs()), settings.tz)
@@ -132,7 +143,9 @@ def list_jobs() -> list[dict]:
 
 def run_job(job_id: str) -> bool:
     mapping = {"order_watcher": _order_job,
-               "keepalive_dispatch": _keepalive_job, "expire_sweep": _expire_job}
+               "keepalive_dispatch": _keepalive_job, "expire_sweep": _expire_job,
+               "renewal_reminder": _renewal_reminder_job,
+               "telegram_daily_report": _telegram_report_job}
     fn = mapping.get(job_id)
     if not fn:
         return False

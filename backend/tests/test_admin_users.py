@@ -65,3 +65,22 @@ def test_registration_daily_and_hourly_limits(admin_client):
             "site_register_daily_limit": 0,
             "site_register_hourly_limit": 0,
         }})
+
+
+def test_user_detail_force_logout_and_oauth_unbind_guard(admin_client):
+    username = _register(admin_client)
+    assert admin_client.post("/api/site/login", json={"username": username,
+                                                      "password": PASSWORD}).status_code == 200
+    listing = admin_client.get("/api/admin/site-users", params={"q": username}).json()["data"]
+    row = next(item for item in listing["items"] if item["username"] == username)
+    detail = admin_client.get(f"/api/admin/site-users/{row['id']}")
+    assert detail.status_code == 200
+    data = detail.json()["data"]
+    assert data["numbers"] == [] and data["api_keys"] == []
+    assert data["needs_upstream_renewal"] == 0
+    assert data["api_keys_count"] == 0
+
+    assert admin_client.post(f"/api/admin/site-users/{row['id']}/unbind-oauth").status_code == 409
+    forced = admin_client.post(f"/api/admin/site-users/{row['id']}/logout")
+    assert forced.status_code == 200 and forced.json()["data"]["logged_out"] is True
+    assert admin_client.get("/api/site/me").status_code == 401

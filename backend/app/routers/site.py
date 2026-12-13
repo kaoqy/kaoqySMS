@@ -9,7 +9,7 @@ from datetime import datetime, time, timedelta, timezone
 from typing import NoReturn
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
@@ -26,7 +26,7 @@ from ..deps import (
     site_write_guard,
 )
 from ..errors import fail
-from ..expiry import SHANGHAI, expiry_iso, shanghai_now
+from ..expiry import SHANGHAI, shanghai_now
 from ..models import (
     Admin,
     AuditLog,
@@ -41,6 +41,7 @@ from ..models import (
 )
 from ..schemas import (
     CompletePasswordIn,
+    NumberRenewIn,
     RedeemIn,
     SiteLoginIn,
     SitePasswordIn,
@@ -49,7 +50,7 @@ from ..schemas import (
     TelegramVerifyIn,
 )
 from ..security import create_session_token, hash_password, mask_phone, verify_password
-from ..services import notify, oauth, redemptions, settings_store, sms
+from ..services import entitlements, notify, oauth, redemptions, settings_store, sms
 from ..traffic import RateLimiter
 
 router = APIRouter(dependencies=[Depends(no_store), Depends(site_write_guard)])
@@ -265,9 +266,11 @@ def available_numbers(country: str | None = Query(None, max_length=8), page: int
     total = query.count()
     rows = query.order_by(Number.id.desc()).offset((page - 1) * size).limit(size).all()
     # 管理员标签是任意文本，可能包含完整号码、邮箱等内部元数据；不发给尚未兑换的人。
+    # 上游真实到期时间只属于管理员，前台库存卡片不返回任何 KiteSim 日期。
     items = [{"id": n.public_slug, "phone_masked": mask_phone(n.phone_number), "country_code": n.country_code,
-              "package_id": n.package_id, "label": None, "expire_at": expiry_iso(n.expire_at)} for n in rows]
-    return {"ok": True, "data": {"items": items, "countries": countries, "total": total, "page": page, "size": size}}
+              "package_id": n.package_id, "label": None} for n in rows]
+    return {"ok": True, "data": {"items": items, "countries": countries, "total": total, "page": page,
+                                 "size": size, "billing": "monthly"}}
 
 
 @router.post("/redeem")
@@ -298,27 +301,85 @@ def my_numbers(page: int = Query(1, ge=1, le=1_000_000), size: int = Query(20, g
                                   "total": total, "page": page, "size": size}}
 
 
-@router.get("/my/numbers/{number_id}/sms")
-@router.post("/my/numbers/{number_id}/refresh")
-def my_sms(number_id: int, limit: int = Query(50, ge=1, le=200),
-           db: Session = Depends(get_db), user: User = Depends(current_user_ready)):
+def _owned_number(db: Session, user: User, number_id: int) -> Number:
     if not 0 < number_id < 2**63:
         _error(404, "NOT_FOUND", "号码不存在")
     number = db.query(Number).filter(Number.id == number_id, Number.owner_user_id == user.id).first()
     if number is None:
         _error(404, "NOT_FOUND", "号码不存在")
-    wait = _rate(f"site-inbox:{user.id}", 12)
+    return number
+
+
+def _require_entitlement(number: Number, now: datetime) -> None:
+    if not entitlements.is_active(number, now):
+        _error(403, "ENTITLEMENT_EXPIRED", "该号码的站点使用期已结束，请先在用户中心续期")
+
+
+def _inbox(db: Session, user: User, number: Number, limit: int, *, refreshed: bool = False,
+           added: int = 0) -> dict:
     now = shanghai_now()
-    if number.effective_status(now) == "active":
-        sms.mark_access(number_id)
-    query = db.query(Sms).filter(Sms.number_id == number_id, Sms.owner_user_id == user.id)
+    query = db.query(Sms).filter(Sms.number_id == number.id, Sms.owner_user_id == user.id)
     rows = query.order_by(Sms.id.desc()).limit(limit).all()
     total = max(len(rows), query.count())
     items = [{"id": row.id, "sender": row.sender, "content": row.content,
               "code": row.code, "send_time": row.send_time} for row in rows]
+    interval = max(5, settings_store.get_int("mcp_refresh_interval", 10))
     return {"ok": True, "data": {"number": redemptions.mine(number, total, now), "items": items,
                                   "total": total, "fetched_at": redemptions.utc_iso(utcnow()),
-                                  "next_refresh_after": max(10, wait)}}
+                                  "refreshed": refreshed, "added": added,
+                                  "next_refresh_after": interval}}
+
+
+@router.get("/my/numbers/{number_id}/sms")
+def my_sms(number_id: int, limit: int = Query(50, ge=1, le=200),
+           db: Session = Depends(get_db), user: User = Depends(current_user_ready)):
+    number = _owned_number(db, user, number_id)
+    now = shanghai_now()
+    _require_entitlement(number, now)
+    _rate(f"site-inbox:{user.id}", 12)
+    if number.effective_status(now) == "active":
+        sms.mark_access(number_id)
+    return _inbox(db, user, number, limit)
+
+
+@router.post("/my/numbers/{number_id}/refresh")
+def refresh_my_sms(number_id: int, limit: int = Query(50, ge=1, le=200),
+                   db: Session = Depends(get_db), user: User = Depends(current_user_ready)):
+    """直接向上游刷新一次；后台轮询计划同步重新开始计时。"""
+    number = _owned_number(db, user, number_id)
+    now = shanghai_now()
+    _require_entitlement(number, now)
+    _rate(f"site-inbox:{user.id}", 12)
+    interval = max(5, settings_store.get_int("mcp_refresh_interval", 10))
+    _rate(f"site-refresh:{user.id}:{number.id}", 1, interval)
+    result = sms.request_refresh(db, number)
+    if not result["refreshed"]:
+        if result["reason"] == "cooldown":
+            fail(429, "UPSTREAM_BUSY", "上游限流冷却中，请稍后重试",
+                 headers={**NO_STORE, "Retry-After": str(max(1, result["retry_after"]))})
+        if result["reason"] == "inactive":
+            _error(409, "NUMBER_INACTIVE", "该号码当前不在生效状态，无法刷新")
+        _error(409, "REFRESH_BUSY", "该号码正在刷新中，请稍后再试")
+    db.refresh(number)
+    return _inbox(db, user, number, limit, refreshed=True, added=result["added"])
+
+
+@router.post("/my/numbers/{number_id}/renew")
+def renew_number(number_id: int, body: NumberRenewIn, background: BackgroundTasks,
+                 db: Session = Depends(get_db), user: User = Depends(current_user_ready)):
+    """使用兑换码延长站点使用期；上游真实续费仍由管理员在后台完成。"""
+    _rate(f"site-renew-user:{user.id}", 10, 600)
+    try:
+        output = redemptions.renew(db, user_id=user.id, username=user.username,
+                                   code=body.code, number_id=number_id)
+    except IntegrityError:
+        _error(409, "CONFLICT", "号码状态已变化，请重试")
+    except OperationalError:
+        fail(503, "BUSY", "续期暂时不可用，请稍后重试", headers={**NO_STORE, "Retry-After": "2"})
+    sms.mark_access(number_id)
+    background.add_task(notify.renewal_requested, output["phone_display"], user.username,
+                        output["entitlement_days"], output.get("expire_at") or "")
+    return {"ok": True, "data": output}
 
 
 @router.get("/my/redemptions")

@@ -6,6 +6,9 @@
         <div class="sd-cell sd-primary-cell">
           <span class="sd-cell-label">兑换单号</span>
           <strong class="sd-name mono">{{ row.order_no }}</strong>
+          <span class="pill" :class="row.kind === 'renew' ? 'info' : 'mute'">
+            {{ row.kind === 'renew' ? `续期 +${row.days ?? '—'} 天` : '首次兑换' }}
+          </span>
           <span v-if="admin && 'username' in row" class="sd-note">用户：{{ row.username }}</span>
         </div>
         <div class="sd-cell"><span class="sd-cell-label">号码（脱敏）</span><span class="mono">{{ formatPhone(row.phone_masked ?? '') || '—' }}</span></div>
@@ -13,7 +16,7 @@
         <div class="sd-cell redemption-dates">
           <span class="sd-cell-label">时间（本机时区）</span>
           <span>兑换 <time v-if="row.created_at" class="mono" :datetime="row.created_at">{{ dateTime(row.created_at) }}</time><span v-else>—</span></span>
-          <span class="sd-note">号码到期 <time v-if="row.expire_at" class="mono" :datetime="row.expire_at">{{ dateTime(row.expire_at, 'upstream') }}</time><span v-else>未知</span></span>
+          <span class="sd-note">使用期至 <time v-if="row.expire_at" class="mono" :datetime="row.expire_at">{{ dateTime(row.expire_at, 'upstream') }}</time><span v-else>长期</span></span>
         </div>
       </li>
     </ul>

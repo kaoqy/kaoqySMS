@@ -31,7 +31,7 @@
         </p>
         <dl class="detail-metadata">
           <div>
-            <dt>有效期</dt>
+            <dt>上游服务期（KiteSim）</dt>
             <dd><DaysLeft :days-left="detail.days_left" :expire-at="detail.expire_at" :remaining-seconds="detail.remaining_seconds" :expired="detail.expired" :expiring-soon="detail.expiring_soon" /></dd>
             <dd v-if="detail.expire_at" class="faint mono secondary" :title="fullTime(detail.expire_at, 'upstream')">{{ shortTime(detail.expire_at, 'upstream') }} 到期</dd>
           </div>
@@ -54,6 +54,50 @@
             </dd>
           </div>
         </dl>
+        <section v-if="detail.owner_user_id" class="entitlement" aria-labelledby="site-entitlement-title">
+          <header class="entitlement-head">
+            <div>
+              <p class="eyebrow">SITE ENTITLEMENT</p>
+              <h3 id="site-entitlement-title" class="entitlement-title">站点使用期</h3>
+              <p class="faint">用户在前台看到的时间，与上方上游服务期分开计算。用户续期不会改变上游服务期。</p>
+            </div>
+            <div class="entitlement-actions">
+              <AppNumber v-model="adjustDays" :min="-3650" :max="3650" suffix="天" ariaLabel="调整站点使用期的天数" />
+              <AppButton size="sm" variant="outline" :loading="adjusting" :disabled="adjusting || releasing" @click="adjust">
+                <template #icon><Icon name="calendar" :size="14" /></template>调整使用期
+              </AppButton>
+              <AppButton size="sm" variant="ghost" :loading="releasing" :disabled="adjusting || releasing" @click="release">
+                <template #icon><Icon name="logout" :size="14" /></template>收回号码
+              </AppButton>
+            </div>
+          </header>
+          <dl class="entitlement-grid">
+            <div>
+              <dt>站点用户</dt>
+              <dd class="mono">{{ full?.owner?.username || `#${detail.owner_user_id}` }}</dd>
+              <dd v-if="full?.owner?.email" class="faint secondary">{{ full.owner.email }}</dd>
+            </div>
+            <div>
+              <dt>用户使用期</dt>
+              <dd><DaysLeft :days-left="detail.user_days_left" :expire-at="detail.user_expire_at" :remaining-seconds="detail.user_remaining_seconds" :expired="detail.user_expired" /></dd>
+              <dd v-if="detail.user_expire_at" class="faint mono secondary">{{ fullTime(detail.user_expire_at, 'upstream') }}</dd>
+              <dd v-else class="faint secondary">未设置</dd>
+            </div>
+            <div>
+              <dt>真实续费</dt>
+              <dd>
+                <span class="pill" :class="detail.needs_upstream_renewal ? 'warn' : 'ok'">
+                  {{ detail.needs_upstream_renewal ? '需要去 KiteSim 续费' : '服务期足够' }}
+                </span>
+              </dd>
+              <dd v-if="detail.upstream_expiring" class="faint secondary">上游即将到期</dd>
+            </div>
+            <div>
+              <dt>调整说明</dt>
+              <dd class="faint">正数延长、负数缩短；最短缩到当前时间，不触碰上游服务期。</dd>
+            </div>
+          </dl>
+        </section>
         <div class="detail-access">
           <div>
             <strong>前台访问</strong>
@@ -116,8 +160,9 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { useMessage } from 'naive-ui'
+import { useDialog, useMessage } from 'naive-ui'
 import AppButton from '@/components/AppButton.vue'
+import AppNumber from '@/components/AppNumber.vue'
 import AppSwitch from '@/components/AppSwitch.vue'
 import CopyButton from '@/components/CopyButton.vue'
 import DaysLeft from '@/components/DaysLeft.vue'
@@ -135,6 +180,7 @@ import { fullTime, shortTime } from '@/utils/time'
 
 const route = useRoute()
 const message = useMessage()
+const dialog = useDialog()
 const id = Number(route.params.id)
 const detail = ref<AdminNumber | null>(null)
 const full = ref<AdminNumberDetail | null>(null)
@@ -147,6 +193,9 @@ const polling = ref(false)
 const toggling = ref(false)
 const auto = ref(false)
 const showRenew = ref(false)
+const adjustDays = ref(30)
+const adjusting = ref(false)
+const releasing = ref(false)
 let timer: number | undefined
 let loadingInFlight = false
 let reloadAfter = false
@@ -230,6 +279,43 @@ async function poll() {
   }
 }
 
+async function adjust() {
+  if (!detail.value || adjusting.value || releasing.value || !adjustDays.value) return
+  adjusting.value = true
+  try {
+    const data = await apiPost<AdminNumber>(`/admin/numbers/${id}/entitlement`, { days: adjustDays.value })
+    detail.value = { ...detail.value, ...data }
+    if (full.value) full.value = { ...full.value, ...data }
+    message.success(adjustDays.value > 0 ? `已延长 ${adjustDays.value} 天` : `已缩短 ${Math.abs(adjustDays.value)} 天`)
+  } catch (err) {
+    message.error(err instanceof ApiError ? err.message : '调整使用期失败')
+  } finally {
+    adjusting.value = false
+  }
+}
+
+function release() {
+  if (!detail.value || adjusting.value || releasing.value) return
+  dialog.warning({
+    title: '收回这个号码？',
+    content: `${formatPhone(detail.value.phone_number, detail.value.phone_display)} 会从当前用户的工作台移除，站点使用期同时清空；上游号码本身不受影响。`,
+    positiveText: '收回号码',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      releasing.value = true
+      try {
+        await apiPost(`/admin/numbers/${id}/release`)
+        message.success('号码已收回')
+        await load()
+      } catch (err) {
+        message.error(err instanceof ApiError ? err.message : '收回失败')
+      } finally {
+        releasing.value = false
+      }
+    },
+  })
+}
+
 watch(auto, (on) => {
   if (timer !== undefined) window.clearInterval(timer)
   timer = on ? window.setInterval(() => {
@@ -295,6 +381,14 @@ onUnmounted(() => { if (timer !== undefined) window.clearInterval(timer) })
   font-size: var(--fs-13, 13px);
 }
 .detail-access p { margin-top: 3px; }
+.entitlement { border-bottom: 1px solid var(--line); padding: var(--detail-pad); display: grid; gap: 10px; }
+.entitlement-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 16px; }
+.entitlement-title { font-size: var(--fs-16, 16px); margin: 2px 0 3px; }
+.entitlement-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.entitlement-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 16px; margin: 0; }
+.entitlement-grid > div { min-width: 0; display: grid; gap: 3px; align-content: start; }
+.entitlement-grid dt { color: var(--ink-3); font-size: var(--fs-12, 12px); }
+.entitlement-grid dd { margin: 0; font-size: var(--fs-13, 13px); }
 .public-url a { color: var(--acc); text-decoration: underline; text-underline-offset: 3px; }
 .public-url svg { display: inline-block; vertical-align: middle; }
 .inbox { display: grid; gap: 12px; }
@@ -305,6 +399,9 @@ onUnmounted(() => { if (timer !== undefined) window.clearInterval(timer) })
 .poll-error svg { flex-shrink: 0; }
 .sms-error { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg, 12px); }
 
+@container (max-width: 760px) {
+  .entitlement-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @container (max-width: 620px) {
   .detail-metadata { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .detail-metadata > div:nth-child(odd) { border-left: 0; }

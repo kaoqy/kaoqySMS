@@ -9,7 +9,7 @@
         </div>
         <CopyButton :text="snapshot.number.phone_number" label="复制号码" variant="outline" />
       </div>
-      <p class="sd-note">只显示该号码归属期间收到的短信。短信由后台轮询，刷新只读取站点已收到的短信。请勿公开分享短信或验证码。</p>
+      <p class="sd-note">只显示该号码归属期间收到的短信。后台会持续轮询；点「刷新收件箱」会立即向上游查询一次。请勿公开分享短信或验证码。</p>
       <div v-if="error" class="notice" :class="limited ? 'warn' : 'bad'" :role="limited ? 'status' : 'alert'">
         <Icon :name="limited ? 'clock' : 'alert'" :size="17" /><span>{{ error }}</span>
       </div>
@@ -84,7 +84,11 @@ async function read(refresh: boolean) {
       limitedUntil.value = refreshDeadline(limitedUntil.value, err.retryAfter ?? 30, Date.now())
       limited.value = true
       error.value = '读取过于频繁，请等待倒计时结束后重试。'
-    } else if (err instanceof ApiError && [401, 403, 404, 410].includes(err.status)) {
+    } else if (err instanceof ApiError && err.status === 403) {
+      snapshot.value = null
+      unavailable.value = true
+      error.value = err.message
+    } else if (err instanceof ApiError && [401, 404, 410].includes(err.status)) {
       snapshot.value = null
       unavailable.value = true
       error.value = '该号码的收件箱当前不可访问。'

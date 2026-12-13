@@ -1,29 +1,52 @@
 # kaoqySMS · 信号簿
 
-[部署指南](docs/DEPLOY.md) · [API 文档](docs/API.md) · [v0.1.5 发行说明](docs/releases/v0.1.5.md)
+[部署指南](docs/DEPLOY.md) · [API 文档](docs/API.md) · [v0.1.6 发行说明](docs/releases/v0.1.6.md)
 
 自托管的号码管理与短信收件箱。只管理你有权使用、合法购买的号码；仅向获授权的站点用户分配号码。**公开是逐号开启的**，公开后访客无需登录即可看短信。不要公开包含个人信息或敏感验证码的号码，也不要用于规避第三方平台的风控或条款。
 
 ## 界面截图
 
-以下为实际页面截图，号码、短信和账号均为演示数据。
+以下为 v0.1.6 的实际页面截图，号码、短信和账号均为演示数据。
 
-### 公开号码目录
+### 号码兑换
 
-![公开号码目录：各记录显示各自的号码，北美号码用括号分隔区号](docs/screenshots/v0.1.4/public-directory.jpg)
+兑换目录不显示 KiteSim 的真实到期时间；兑换后的使用期按兑换码时长从兑换时开始计算。
 
-### 号码兑换与管理
+![号码兑换：卡片目录、脱敏号码与按月计费](docs/screenshots/v0.1.6/exchange.jpg)
 
-| 号码兑换（末四位隐藏） | 管理后台（公开与私有状态） |
+### Agent 接入
+
+在用户中心创建带号码范围的 API Key，把 MCP 端点交给 Agent；刷新受速率限制，并会重排该号码的后台轮询。
+
+![API / MCP 接入：端点、Key 范围与客户端配置](docs/screenshots/v0.1.6/me-api.jpg)
+
+### 管理后台
+
+号码清单把上游服务期和用户使用期分列，并标出需要去 KiteSim 真实续费的号码；详情页可调整使用期或收回号码。
+
+| 号码清单：双有效期与真实续费提醒 | 号码详情：站点使用期 |
 | --- | --- |
-| ![号码兑换目录](docs/screenshots/v0.1.4/exchange.jpg) | ![管理后台号码清单](docs/screenshots/v0.1.4/admin-numbers.jpg) |
+| ![管理后台号码清单](docs/screenshots/v0.1.6/admin-numbers.jpg) | ![号码详情：上游服务期与站点使用期分开](docs/screenshots/v0.1.6/admin-number-detail.jpg) |
 
 <details>
-<summary>查看手机短信收件箱 · 深色模式</summary>
+<summary>查看手机工作台与站点用户详情</summary>
 
-![手机短信收件箱：号码、有效期和演示短信](docs/screenshots/v0.1.4/mobile-inbox.jpg)
+用户工作台只展示站点使用期、续期入口与服务状态；管理端站点用户详情汇总持有号码、API Key 和账号操作。
+
+![手机工作台：使用期、续期与服务状态](docs/screenshots/v0.1.6/me-numbers-mobile.jpg)
+
+![站点用户详情：持有号码、API Key 与强制下线](docs/screenshots/v0.1.6/admin-site-user.jpg)
 
 </details>
+
+## v0.1.6 更新
+
+- **两条有效期各归其位**：`KiteSim` 的真实到期时间只出现在管理后台；站点用户看到的是兑换/续期得到的「使用期」，按兑换码时长从兑换时开始计算。前台可兑换库存仍只展示真实剩余大于 30 天的号码，但页面不再显示任何上游日期。
+- **用户续期与真实续费提醒**：用户可在「我的号码」用新的兑换码续期，只延长本站使用期。管理员号码清单会标出使用期已超过上游服务期的号码，每天 09:10 汇总提醒，用户续期时也会即时推送 Telegram；真实续费仍由管理员到 KiteSim 完成。
+- **MCP / Agent 接入**：用户中心新增「API / MCP」，可创建带号码范围的 API Key（全部或指定号码）。MCP 端点 `/api/mcp` 支持 `list_numbers`、`list_messages`、`get_latest_code`、`wait_for_code`、`refresh_number`；即时刷新绕过后台轮询直接抓取一次，受每分钟与同号间隔限制，并让该号码的后台排期重新计时。
+- **后台管理增强**：站点用户详情（持有号码、Key、强制下线、解除 OAuth 绑定）、号码归属/待真实续费筛选、管理员调整使用期与收回号码、API Key 总览与撤销、概览新增站点用户与待续费指标。
+- **修复**：未启用 NodeLoc 登录时，空的 OAuth 字段不再阻止保存其它设置。
+- **兼容 v0.1.5**：首次启动自动增加 `numbers.user_expire_at`、允许同一号码多次续期的兑换流水重建、`api_keys` 表；已分配号码一次性继承原到期时间，之后的续期与上游分开计算。
 
 ## v0.1.5 更新
 
@@ -46,9 +69,9 @@
 解压进入项目目录，在装有 Docker 的机器执行：
 
 ```bash
-docker build -t kaoqysms:0.1.5 .
+docker build -t kaoqysms:0.1.6 .
 docker run -d --name kaoqysms --restart unless-stopped \
-  -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" kaoqysms:0.1.5
+  -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" kaoqysms:0.1.6
 ```
 
 打开 [127.0.0.1:8000](http://127.0.0.1:8000)，按照 `/setup` 创建管理员。部署在远程服务器时，按[部署说明](docs/DEPLOY.md#2-反向代理)配置 HTTPS 和可信反代。
@@ -59,11 +82,11 @@ OAuth 需要先在 [NodeLoc 开放登录](https://www.nodeloc.com/oauth/apps)登
 
 ## 升级提醒
 
-从 v0.1.4 升级，**先备份 SQLite 和 `data/instance.json`**。首次启动会保留旧表和数据，自动补充 NodeLoc 字段与 OAuth 状态表；旧站点用户默认视为已设置密码，不会被强制改密。已有管理员、号码公开开关、兑换码和代理配置不变。
+从 v0.1.5 升级，**先备份 SQLite 和 `data/instance.json`**。首次启动会保留旧表和数据，自动增加用户使用期列、重建兑换流水以允许同一号码续期，并创建 API Key 表；已分配号码的使用期一次性继承原到期时间，随后两条时间轴分开计算。管理员、公开开关、兑换码、NodeLoc 配置和代理配置不变。
 
-若启用 NodeLoc 登录，请在变更后检查回调地址与实际访问域名完全一致；OAuth 只使用服务端保存的 Secret。已有密码登录仍作为备用入口，除非你主动禁用。
+升级后请检查「管理后台 → 我的号码」中的「待真实续费」筛选：用户续期只延长本站使用期，不会改变 KiteSim 的真实服务期，需要管理员到上游完成续费。MCP 默认启用，可在「设置 → MCP 与接口」关闭或调整刷新限制；站点用户的 Key 只在其名下号码范围内生效。
 
-已有 Telegram Bot Token 和管理员 Chat ID 可继续使用，但**旧版的全量短信和事件通知开关不再生效**。请在「管理后台 → 设置」中明确启用日报或填写要接收的私有号码 ID；用户需通过共享机器人重新验证私聊。未公开的号码只有在管理员备好号码、另行发放兑换码后才会被领取。
+已有 Telegram Bot Token 和管理员 Chat ID 可继续使用；真实续费提醒复用同一机器人，可在设置中关闭。未公开的号码只有在管理员备好号码、另行发放兑换码后才会被领取。
 
 ## 开发与发布
 
@@ -73,7 +96,7 @@ python -m pytest backend/tests
 (cd frontend && npm ci && npm run typecheck && npm test && npm run build)
 ```
 
-ZIP 包含[CI](.github/workflows/ci.yml)和[双架构镜像发布工作流](.github/workflows/docker-publish.yml)。需要正式发布时，在 `main` 对应提交打 `v0.1.5` 标签；CI 及镜像冒烟测试通过后才会更新 GHCR 与 GitHub Release。**源码 ZIP 本身不是已发布的 GHCR 镜像。**
+ZIP 包含[CI](.github/workflows/ci.yml)和[双架构镜像发布工作流](.github/workflows/docker-publish.yml)。需要正式发布时，在 `main` 对应提交打 `v0.1.6` 标签；CI 及镜像冒烟测试通过后才会更新 GHCR 与 GitHub Release。**源码 ZIP 本身不是已发布的 GHCR 镜像。**
 
 ## 许可证
 

@@ -15,6 +15,7 @@
         <a href="#settings-mail">邮箱服务</a>
         <a href="#settings-schedule">轮询与保活</a>
         <a href="#settings-upstream">上游参数</a>
+        <a href="#settings-mcp">MCP 与接口</a>
         <a href="#settings-password">管理员密码</a>
       </nav>
 
@@ -156,6 +157,23 @@
               <div class="settings-field"><span>最大并发</span><AppNumber v-model="f.kitesim_max_concurrency" :min="1" :max="8" ariaLabel="最大并发" /></div>
             </div>
           </DeskSettingsSection>
+
+          <DeskSettingsSection section-id="settings-mcp" index="07 / AGENT ACCESS" title="MCP 与接口" description="允许站点用户创建 API Key，让 Agent 通过 MCP 读取自己名下的号码和验证码。">
+            <div class="switch-field tg-switch">
+              <div><strong>启用 MCP 接入</strong><p class="faint hint">关闭后 <code class="mono">/api/mcp</code> 立即拒绝所有请求，用户 Key 保留但不可用。</p></div>
+              <AppSwitch v-model="f.mcp_enabled" ariaLabel="启用 MCP 接入" />
+            </div>
+            <div class="form-grid">
+              <div class="settings-field"><span>每个 Key 每分钟刷新</span><AppNumber v-model="f.mcp_refresh_limit" :min="1" :max="60" suffix="次" ariaLabel="MCP 每分钟刷新次数" /></div>
+              <div class="settings-field"><span>同一号码刷新间隔</span><AppNumber v-model="f.mcp_refresh_interval" :min="3" :max="120" suffix="秒" ariaLabel="同号刷新间隔（秒）" /></div>
+              <div class="settings-field"><span>每个用户 Key 上限</span><AppNumber v-model="f.site_api_key_limit" :min="1" :max="50" suffix="个" ariaLabel="每个用户 API Key 上限" /></div>
+            </div>
+            <p class="faint hint">即时刷新会直接请求上游一次，并让该号码的后台轮询从当前时刻重新计时；仍共享上游节流。</p>
+            <div class="switch-field">
+              <div><strong>每日真实续费提醒</strong><p class="faint hint">每天 09:10（上海时间）汇总用户使用期已超过上游服务期的号码；用户续期时也会即时提醒。</p></div>
+              <AppSwitch v-model="f.renewal_reminder_enabled" ariaLabel="发送每日真实续费提醒" />
+            </div>
+          </DeskSettingsSection>
         </fieldset>
         <footer class="save-bar">
           <p v-if="saveError" class="notice bad save-error" role="alert">{{ saveError }}</p>
@@ -171,7 +189,7 @@
     </template>
 
     <div class="settings-sheet">
-      <DeskSettingsSection section-id="settings-password" index="07 / SECURITY" title="管理员密码" description="单独提交密码修改，不会保存上方未提交的设置。">
+      <DeskSettingsSection section-id="settings-password" index="08 / SECURITY" title="管理员密码" description="单独提交密码修改，不会保存上方未提交的设置。">
         <form class="password-form" @submit.prevent="changePassword">
           <div class="form-grid">
             <div class="settings-field"><span>原密码</span><AppInput v-model="pwd.old" type="password" autocomplete="current-password" ariaLabel="原密码" :disabled="changingPwd" /></div>
@@ -230,6 +248,11 @@ interface SettingsForm {
   kitesim_pay_method_id: string
   kitesim_min_interval_ms: number
   kitesim_max_concurrency: number
+  mcp_enabled: boolean
+  mcp_refresh_limit: number
+  mcp_refresh_interval: number
+  site_api_key_limit: number
+  renewal_reminder_enabled: boolean
 }
 
 function emptySettings(): SettingsForm {
@@ -263,6 +286,11 @@ function emptySettings(): SettingsForm {
     kitesim_pay_method_id: '2',
     kitesim_min_interval_ms: 300,
     kitesim_max_concurrency: 2,
+    mcp_enabled: true,
+    mcp_refresh_limit: 6,
+    mcp_refresh_interval: 10,
+    site_api_key_limit: 10,
+    renewal_reminder_enabled: true,
   }
 }
 
@@ -381,6 +409,11 @@ function buildValues(): Record<string, unknown> {
     kitesim_pay_method_id: Number(f.value.kitesim_pay_method_id) || 2,
     kitesim_min_interval_ms: f.value.kitesim_min_interval_ms,
     kitesim_max_concurrency: f.value.kitesim_max_concurrency,
+    mcp_enabled: f.value.mcp_enabled,
+    mcp_refresh_limit: Math.max(1, Math.min(60, Number(f.value.mcp_refresh_limit) || 6)),
+    mcp_refresh_interval: Math.max(3, Math.min(120, Number(f.value.mcp_refresh_interval) || 10)),
+    site_api_key_limit: Math.max(1, Math.min(50, Number(f.value.site_api_key_limit) || 10)),
+    renewal_reminder_enabled: f.value.renewal_reminder_enabled,
   }
   const token = f.value.tg_bot_token.trim()
   if (token && !token.includes('*')) v.tg_bot_token = token
@@ -435,6 +468,12 @@ async function load() {
     next.kitesim_min_interval_ms = num(data, 'kitesim_min_interval_ms', 300)
     next.kitesim_max_concurrency = num(data, 'kitesim_max_concurrency', 2)
 
+    next.mcp_enabled = bool(data, 'mcp_enabled', true)
+    next.mcp_refresh_limit = num(data, 'mcp_refresh_limit', 6)
+    next.mcp_refresh_interval = num(data, 'mcp_refresh_interval', 10)
+    next.site_api_key_limit = num(data, 'site_api_key_limit', 10)
+    next.renewal_reminder_enabled = bool(data, 'renewal_reminder_enabled', true)
+
     f.value = { ...next }
     baseline.value = { ...next }
     snapshot.value = JSON.stringify(buildValues())
@@ -464,6 +503,7 @@ async function save() {
   const oauthSecret = f.value.nodeloc_oauth_client_secret.trim()
   const oauthRedirect = f.value.nodeloc_oauth_redirect_uri.trim()
   const oauthScopes = f.value.nodeloc_oauth_scopes.trim().split(/\s+/).filter(Boolean)
+  const oauthEnabled = f.value.nodeloc_oauth_enabled
   try {
     if (oauthIssuer && (new URL(oauthIssuer).protocol !== 'https:' || new URL(oauthIssuer).pathname !== '/')) throw new Error('issuer')
     if (oauthRedirect && !/^https?:\/\//.test(oauthRedirect)) throw new Error('redirect')
@@ -471,12 +511,15 @@ async function save() {
     saveError.value = 'NodeLoc Issuer 必须是 HTTPS 站点根地址，回调地址必须是完整的 HTTP(S) 地址。'
     return
   }
-  if (!oauthScopes.includes('openid') || oauthScopes.some(scope => !['openid', 'profile', 'email', 'nodeloc.tier'].includes(scope))) {
-    saveError.value = 'NodeLoc Scopes 必须包含 openid，且只能使用 openid、profile、email、nodeloc.tier。'
-    return
+  // 未启用 NodeLoc 登录时允许这些字段为空，否则关闭状态下的其它设置无法保存。
+  if (oauthEnabled || oauthScopes.length) {
+    if (!oauthScopes.includes('openid') || oauthScopes.some(scope => !['openid', 'profile', 'email', 'nodeloc.tier'].includes(scope))) {
+      saveError.value = 'NodeLoc Scopes 必须包含 openid，且只能使用 openid、profile、email、nodeloc.tier。'
+      return
+    }
   }
-  if (f.value.nodeloc_oauth_enabled && (!oauthClientId || (!oauthSecret && !secretsSet.value.nodeloc_oauth_client_secret))) {
-    saveError.value = '启用 NodeLoc 登录前请填写 Client ID 和 Client Secret。'
+  if (oauthEnabled && (!oauthIssuer || !oauthClientId || (!oauthSecret && !secretsSet.value.nodeloc_oauth_client_secret))) {
+    saveError.value = '启用 NodeLoc 登录前请填写 Issuer、Client ID 和 Client Secret。'
     return
   }
   if (name && !botUsernamePattern.test(name)) {

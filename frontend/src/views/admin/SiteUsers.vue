@@ -64,6 +64,7 @@
             <span class="pill" :class="user.status === 'active' ? 'ok' : 'mute'">
               <span class="dot" aria-hidden="true" />{{ user.status === 'active' ? '正常' : '已禁用' }}
             </span>
+            <AppButton size="sm" variant="ghost" :disabled="updating !== null" :aria-label="`查看站点用户 ${user.username} 的详情`" @click="openDetail(user)">详情</AppButton>
             <AppButton size="sm" variant="ghost" :loading="updating === user.id"
               :disabled="updating !== null" :aria-label="`${user.status === 'active' ? '禁用' : '启用'}站点用户 ${user.username}`"
               @click="toggle(user)">{{ user.status === 'active' ? '禁用' : '启用' }}</AppButton>
@@ -78,6 +79,74 @@
         </div>
       </nav>
     </template>
+
+    <AppModal v-model="showDetail" :title="detail ? `站点用户 · ${detail.username}` : '站点用户'" wide>
+      <DeskState v-if="detailLoading" kind="loading" icon="clock" title="正在读取用户资料…" />
+      <DeskState v-else-if="detailError" kind="error" title="无法读取用户资料" :hint="detailError">
+        <template #action><AppButton variant="outline" size="sm" @click="loadDetail()">重试</AppButton></template>
+      </DeskState>
+      <div v-else-if="detail" class="detail-stack">
+        <dl class="detail-facts">
+          <div><dt>账号</dt><dd class="mono">{{ detail.username }}</dd></div>
+          <div><dt>邮箱</dt><dd>{{ detail.email || '未同步' }}</dd></div>
+          <div><dt>来源</dt><dd>{{ detail.oauth ? 'NodeLoc 登录' : '站点注册' }} · {{ detail.password_set ? '已设密码' : '待设密码' }}</dd></div>
+          <div><dt>注册</dt><dd>{{ detail.created_at ? dateTime(detail.created_at) : '—' }}</dd></div>
+          <div><dt>最近登录</dt><dd>{{ detail.last_login_at ? dateTime(detail.last_login_at) : '—' }}</dd></div>
+          <div><dt>持有</dt><dd>{{ detail.numbers_count }} 个号码 · {{ detail.api_keys_count || 0 }} 个 Key · {{ detail.sms_count }} 条短信</dd></div>
+        </dl>
+
+        <section class="detail-section" aria-labelledby="detail-numbers-title">
+          <header class="detail-section-head">
+            <h3 id="detail-numbers-title">持有号码</h3>
+            <span v-if="detail.needs_upstream_renewal" class="pill warn">{{ detail.needs_upstream_renewal }} 个待真实续费</span>
+          </header>
+          <p v-if="!detail.numbers.length" class="faint">尚未持有号码。</p>
+          <ul v-else class="detail-number-list" role="list">
+            <li v-for="line in detail.numbers" :key="line.id" class="detail-number">
+              <div>
+                <RouterLink :to="`/admin/numbers/${line.id}`" class="mono detail-phone">{{ formatPhone(line.phone_number, line.phone_display) }}</RouterLink>
+                <span class="faint mono">#{{ line.id }} · {{ line.country_code }}</span>
+              </div>
+              <div class="detail-number-time">
+                <span class="faint">使用期</span>
+                <span v-if="line.user_expire_at" class="mono">{{ dateTime(line.user_expire_at) }}</span>
+                <span v-else class="faint">未设置</span>
+              </div>
+              <div class="detail-number-flags">
+                <span v-if="line.needs_upstream_renewal" class="pill warn">待真实续费</span>
+                <span v-else-if="line.service_state === 'ended'" class="pill bad">上游已结束</span>
+                <span v-else class="pill ok">服务正常</span>
+              </div>
+            </li>
+          </ul>
+        </section>
+
+        <section class="detail-section" aria-labelledby="detail-keys-title">
+          <header class="detail-section-head"><h3 id="detail-keys-title">API Key</h3></header>
+          <p v-if="!detail.api_keys.length" class="faint">尚未创建 API Key。</p>
+          <ul v-else class="detail-key-list" role="list">
+            <li v-for="key in detail.api_keys" :key="key.id">
+              <strong>{{ key.name }}</strong>
+              <code class="mono">{{ key.prefix }}</code>
+              <span class="faint">{{ key.all_numbers ? '全部号码' : '指定号码' }} · {{ key.last_used_at ? `最近 ${dateTime(key.last_used_at)}` : '尚未使用' }}</span>
+            </li>
+          </ul>
+        </section>
+
+        <div class="detail-actions">
+          <AppButton size="sm" variant="outline" :loading="acting === 'logout'" :disabled="!!acting" @click="forceLogout">
+            <template #icon><Icon name="logout" :size="14" /></template>强制下线
+          </AppButton>
+          <AppButton size="sm" variant="ghost" :loading="acting === 'unbind'" :disabled="!!acting || !detail.oauth || !detail.password_set" @click="unbindOauth">
+            <template #icon><Icon name="globe" :size="14" /></template>解除 NodeLoc 绑定
+          </AppButton>
+          <AppButton size="sm" :variant="detail.status === 'active' ? 'ghost' : 'primary'" :loading="updating === detail.id" :disabled="!!acting || updating !== null" @click="toggle(detail)">
+            {{ detail.status === 'active' ? '禁用账号' : '启用账号' }}
+          </AppButton>
+        </div>
+      </div>
+      <template #footer><AppButton variant="ghost" @click="showDetail = false">关闭</AppButton></template>
+    </AppModal>
   </section>
 </template>
 
@@ -86,11 +155,13 @@ import { computed, onMounted, ref } from 'vue'
 import { useDialog, useMessage } from 'naive-ui'
 import AppButton from '@/components/AppButton.vue'
 import AppInput from '@/components/AppInput.vue'
+import AppModal from '@/components/AppModal.vue'
 import DeskFilters from '@/components/admin/DeskFilters.vue'
 import DeskState from '@/components/admin/DeskState.vue'
 import Icon from '@/components/Icon.vue'
-import { apiGet, apiPatch, ApiError } from '@/api/client'
-import type { Paged, SiteUserRow } from '@/api/types'
+import { apiGet, apiPatch, apiPost, ApiError } from '@/api/client'
+import type { Paged, SiteUserDetail, SiteUserRow } from '@/api/types'
+import { formatPhone } from '@/utils/format'
 import { dateTime } from '@/utils/time'
 
 const message = useMessage()
@@ -105,6 +176,12 @@ const appliedQuery = ref('')
 const loading = ref(true)
 const error = ref('')
 const updating = ref<number | null>(null)
+const showDetail = ref(false)
+const detailId = ref<number | null>(null)
+const detail = ref<SiteUserDetail | null>(null)
+const detailLoading = ref(false)
+const detailError = ref('')
+const acting = ref<'' | 'logout' | 'unbind'>('')
 let request = 0
 
 const STATUS_FILTERS = [
@@ -161,7 +238,71 @@ async function updateStatus(user: SiteUserRow, next: 'active' | 'disabled') {
     message.error(errorText(err))
   } finally {
     updating.value = null
+    if (showDetail.value) void loadDetail()
   }
+}
+
+
+async function openDetail(user: SiteUserRow) {
+  showDetail.value = true
+  detailId.value = user.id
+  detail.value = null
+  detailError.value = ''
+  await loadDetail()
+}
+
+async function loadDetail() {
+  const id = detailId.value
+  if (!showDetail.value || !id) return
+  detailLoading.value = true
+  detailError.value = ''
+  try {
+    detail.value = await apiGet<SiteUserDetail>(`/admin/site-users/${id}`)
+  } catch (err) {
+    detailError.value = errorText(err)
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+async function runAction(action: 'logout' | 'unbind', requestFn: () => Promise<unknown>, success: string) {
+  if (!detail.value || acting.value) return
+  acting.value = action
+  try {
+    await requestFn()
+    message.success(success)
+    await Promise.all([load(page.value), loadDetail()])
+  } catch (err) {
+    message.error(errorText(err))
+  } finally {
+    acting.value = ''
+  }
+}
+
+function forceLogout() {
+  if (!detail.value) return
+  const id = detail.value.id
+  const username = detail.value.username
+  dialog.warning({
+    title: '强制下线？',
+    content: `${username} 的现有站点会话会立即失效，需要重新登录。`,
+    positiveText: '强制下线',
+    negativeText: '取消',
+    onPositiveClick: () => runAction('logout', () => apiPost(`/admin/site-users/${id}/logout`), '已强制下线'),
+  })
+}
+
+function unbindOauth() {
+  if (!detail.value) return
+  const id = detail.value.id
+  const username = detail.value.username
+  dialog.warning({
+    title: '解除 NodeLoc 绑定？',
+    content: `${username} 之后只能用站点密码登录。请确认该账号已设置密码。`,
+    positiveText: '解除绑定',
+    negativeText: '取消',
+    onPositiveClick: () => runAction('unbind', () => apiPost(`/admin/site-users/${id}/unbind-oauth`), '已解除绑定'),
+  })
 }
 
 function toggle(user: SiteUserRow) {
@@ -215,5 +356,27 @@ onMounted(() => { void load(1) })
   .user-row { grid-template-columns: minmax(0, 1fr); }
   .search-form { flex: 1 0 100%; }
 }
-@media (pointer: coarse) { .user-actions .btn { min-height: 44px; } }
+
+.detail-stack { display: grid; gap: 14px; min-width: 0; }
+.detail-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; margin: 0; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.detail-facts div { display: grid; gap: 2px; min-width: 0; }
+.detail-facts dt { color: var(--ink-3); font-size: var(--fs-12); }
+.detail-facts dd { margin: 0; font-size: var(--fs-13); overflow-wrap: anywhere; }
+.detail-section { display: grid; gap: 7px; }
+.detail-section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.detail-section-head h3 { font-size: var(--fs-15, 15px); }
+.detail-number-list, .detail-key-list { display: grid; border: 1px solid var(--line); border-radius: var(--r-sm); }
+.detail-number { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; padding: 9px 11px; overflow-wrap: anywhere; }
+.detail-number + .detail-number, .detail-key-list li + li { border-top: 1px solid var(--line); }
+.detail-number > div { display: grid; gap: 2px; min-width: 0; }
+.detail-phone { color: var(--acc); font-weight: 650; }
+.detail-number-time, .detail-number-flags { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.detail-key-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 8px 11px; font-size: var(--fs-13); }
+.detail-key-list code { color: var(--acc); }
+.detail-actions { display: flex; flex-wrap: wrap; gap: 7px; padding-top: 4px; border-top: 1px solid var(--line); }
+@container (max-width: 620px) {
+  .detail-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .detail-number { grid-template-columns: minmax(0, 1fr); }
+}
+@media (pointer: coarse) { .user-actions .btn, .detail-actions .btn { min-height: 44px; } }
 </style>

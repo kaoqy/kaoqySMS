@@ -18,6 +18,11 @@
       </header>
       <div class="registry-filters">
         <DeskFilters :model-value="status" :options="NUMBER_STATUS_FILTERS" label="按号码状态筛选" @update:model-value="setStatus" />
+        <DeskFilters :model-value="owner" :options="OWNER_FILTERS" label="按归属筛选" @update:model-value="setOwner" />
+        <div class="public-filter">
+          <AppSwitch v-model="renewalOnly" ariaLabel="仅显示需要真实续费的号码" @update:model-value="applyFilters" />
+          <span>待真实续费</span>
+        </div>
         <div class="public-filter">
           <AppSwitch v-model="publicOnly" ariaLabel="仅显示公开号码" @update:model-value="applyFilters" />
           <span>仅看公开</span>
@@ -44,7 +49,7 @@
 
       <template v-if="numbers.length">
         <div class="number-columns eyebrow" aria-hidden="true">
-          <span>号码 / 归属</span><span>有效期</span><span>短信</span><span>前台公开</span>
+          <span>号码 / 归属</span><span>上游服务期</span><span>用户使用期</span><span>短信</span><span>前台公开</span>
         </div>
         <ul class="number-list" role="list">
           <li v-for="n in numbers" :key="n.id" class="number-row" :class="{ expiring: n.expiring_soon }">
@@ -52,16 +57,29 @@
               <div class="identity-line">
                 <strong class="number-value mono">{{ formatPhone(n.phone_number, n.phone_display) }}</strong>
                 <StatusTag :status="n.status" />
-                <span v-if="n.renewal_pending" class="pill warn">pending · 待续费</span>
+                <span v-if="n.needs_upstream_renewal" class="pill warn">待真实续费</span>
+                <span v-else-if="n.upstream_expiring && n.owner_user_id" class="pill info">上游即将到期</span>
               </div>
               <p class="faint secondary">
                 <span class="mono">{{ n.country_code }}</span> · 号码 ID <span class="mono">#{{ n.id }}</span> · 账号 <span class="mono">#{{ n.account_id }}</span><template v-if="n.label"> · {{ n.label }}</template>
               </p>
+              <p v-if="n.owner_user_id" class="faint secondary">
+                用户：<strong class="mono">{{ n.owner_username || `#${n.owner_user_id}` }}</strong>
+              </p>
             </div>
             <div class="number-expiry">
-              <span class="cell-label">有效期</span>
+              <span class="cell-label">上游服务期</span>
               <DaysLeft :days-left="n.days_left" :expire-at="n.expire_at" :remaining-seconds="n.remaining_seconds" :expired="n.expired" :expiring-soon="n.expiring_soon" />
               <time v-if="n.expire_at" :datetime="n.expire_at" class="faint mono secondary" :title="fullTime(n.expire_at, 'upstream')">{{ shortTime(n.expire_at, 'upstream') }} 到期</time>
+            </div>
+            <div class="number-user-expiry">
+              <span class="cell-label">用户使用期</span>
+              <template v-if="n.owner_user_id">
+                <DaysLeft :days-left="n.user_days_left" :expire-at="n.user_expire_at" :remaining-seconds="n.user_remaining_seconds" :expired="n.user_expired" />
+                <time v-if="n.user_expire_at" :datetime="n.user_expire_at" class="faint mono secondary" :title="fullTime(n.user_expire_at, 'upstream')">{{ shortTime(n.user_expire_at, 'upstream') }}</time>
+                <span v-else class="faint secondary">未设置</span>
+              </template>
+              <span v-else class="faint secondary">未分配</span>
             </div>
             <div class="number-sms">
               <span class="cell-label">短信</span>
@@ -74,8 +92,11 @@
               <span v-if="n.owner_user_id != null" class="faint secondary">已兑换 · 私有</span>
               <NumberVisibility :model-value="n.is_public" :phone="formatPhone(n.phone_number, n.phone_display)" :available="n.status === 'active' && n.owner_user_id == null" :disabled="loading || toggling !== null" @update:model-value="(value) => toggle(n, value)" />
             </div>
-            <p v-if="n.renewal_pending" class="row-error row-warning">
+            <p v-if="n.needs_upstream_renewal" class="row-error row-warning">
               <Icon name="alert" :size="15" /> <span>{{ n.renewal_hint }}</span>
+            </p>
+            <p v-else-if="n.upstream_hint" class="row-error row-warning">
+              <Icon name="clock" :size="15" /> <span>{{ n.upstream_hint }}</span>
             </p>
             <p v-if="n.last_error" class="row-error">
               <Icon name="alert" :size="15" /> <span>最近错误：{{ n.last_error }}</span>
@@ -108,7 +129,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import { useMessage } from 'naive-ui'
 import AppButton from '@/components/AppButton.vue'
 import AppSwitch from '@/components/AppSwitch.vue'
@@ -124,17 +145,26 @@ import { apiGet, apiPatch, ApiError } from '@/api/client'
 import type { AdminNumber, Paged } from '@/api/types'
 import { formatPhone } from '@/utils/format'
 import { NUMBER_STATUS_FILTERS } from '@/utils/labels'
+
+const OWNER_FILTERS = [
+  { label: '全部归属', value: '' },
+  { label: '已分配', value: 'owned' },
+  { label: '未分配', value: 'free' },
+] as const
 import { fullTime, relativeTime, shortTime } from '@/utils/time'
 
+const route = useRoute()
 const message = useMessage()
 const numbers = ref<AdminNumber[]>([])
 const total = ref(0)
 const loading = ref(true)
 const error = ref('')
 const status = ref('')
+const owner = ref('')
 const publicOnly = ref(false)
+const renewalOnly = ref(route.query.renewal === '1')
 const toggling = ref<number | null>(null)
-const hasFilters = computed(() => !!status.value || publicOnly.value)
+const hasFilters = computed(() => !!status.value || !!owner.value || publicOnly.value || renewalOnly.value)
 const showRenew = ref(false)
 const renewTarget = ref<AdminNumber | null>(null)
 let requestVersion = 0
@@ -149,6 +179,8 @@ async function load() {
       size: 100,
       status: status.value || undefined,
       public: publicOnly.value ? true : undefined,
+      owner: owner.value || undefined,
+      renewal: renewalOnly.value ? true : undefined,
     })
     if (version !== requestVersion) return
     numbers.value = data.items
@@ -171,9 +203,17 @@ function setStatus(value: string) {
   applyFilters()
 }
 
+function setOwner(value: string) {
+  if (value === owner.value) return
+  owner.value = value
+  applyFilters()
+}
+
 function clearFilters() {
   status.value = ''
+  owner.value = ''
   publicOnly.value = false
+  renewalOnly.value = false
   applyFilters()
 }
 
@@ -210,7 +250,7 @@ onMounted(load)
 <style scoped>
 .number-registry { container-type: inline-size; min-width: 0; }
 .registry-sheet {
-  --ledger-cols: minmax(0, 2.2fr) minmax(0, 1.35fr) minmax(0, .85fr) minmax(0, 1fr);
+  --ledger-cols: minmax(0, 2fr) minmax(0, 1.05fr) minmax(0, 1.05fr) minmax(0, .62fr) minmax(0, .9fr);
   --ledger-pad: clamp(14px, 2.3vw, 24px);
   min-width: 0;
   background: var(--surface);
@@ -252,7 +292,7 @@ onMounted(load)
 .number-row { padding-block: 13px; overflow-wrap: anywhere; }
 .number-row + .number-row { border-top: 1px solid var(--line); }
 .number-row.expiring { border-inline-start: 2px solid var(--warn); padding-inline-start: calc(var(--ledger-pad) - 2px); }
-.number-identity, .number-expiry, .number-sms, .number-public { min-width: 0; }
+.number-identity, .number-expiry, .number-user-expiry, .number-sms, .number-public { min-width: 0; }
 .number-value {
   color: var(--ink-1);
   font-size: var(--fs-16, 16px);

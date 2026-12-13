@@ -22,7 +22,6 @@ export interface AvailableSiteNumber {
   country_code: string
   package_id: string | null
   label: null
-  expire_at: string | null
 }
 
 export interface AvailableSiteNumbers extends Paged<AvailableSiteNumber> {
@@ -32,10 +31,13 @@ export interface AvailableSiteNumbers extends Paged<AvailableSiteNumber> {
 export interface SiteRedeemResult {
   number_id: number
   phone_display: string
+  /** 站点使用期，不是 KiteSim 的真实到期时间。 */
   expire_at: string | null
+  entitlement_days: number
   sms_count: number
   order_no: string
   already_redeemed?: boolean
+  already_renewed?: boolean
 }
 
 /** These rows and their SMS snapshots are returned only to their site owner. */
@@ -52,6 +54,9 @@ export interface SiteNumber {
   remaining_seconds: number | null
   expired: boolean
   expiring_soon: boolean
+  service_state: 'ok' | 'ended'
+  entitlement_active: boolean
+  renewable: boolean
 }
 
 export interface SiteSmsSnapshot {
@@ -59,12 +64,16 @@ export interface SiteSmsSnapshot {
   items: PublicSms[]
   total: number
   fetched_at: string
+  refreshed?: boolean
+  added?: number
   next_refresh_after: number
 }
 
 export interface SiteRedemption {
   id: number
   order_no: string
+  kind: 'redeem' | 'renew'
+  days: number | null
   code_masked: string | null
   phone_masked: string | null
   created_at: string | null
@@ -118,4 +127,42 @@ export interface UpdateRedeemCode {
   disabled?: boolean
   max_uses?: number
   expires_at?: string | null
+}
+
+
+export interface ApiKeyNumber {
+  id: number
+  phone_display: string
+  country_code: string
+  label: string | null
+}
+
+export interface SiteApiKey {
+  id: number
+  name: string
+  prefix: string
+  all_numbers: boolean
+  number_ids: number[] | null
+  numbers: ApiKeyNumber[]
+  state: 'active' | 'revoked' | 'expired'
+  request_count: number
+  created_at: string | null
+  last_used_at: string | null
+  expires_at: string | null
+  revoked_at: string | null
+}
+
+export interface SiteApiKeyCreated extends SiteApiKey {
+  /** 明文只在创建时返回一次。 */
+  key: string
+}
+
+export interface SiteApiKeysData {
+  items: SiteApiKey[]
+  numbers: ApiKeyNumber[]
+  endpoint: string
+  key_limit: number
+  mcp_enabled: boolean
+  refresh_limit_per_minute: number
+  refresh_interval_seconds: number
 }

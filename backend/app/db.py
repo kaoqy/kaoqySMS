@@ -45,11 +45,59 @@ _ADDITIONS = {
         "avatar_url": "TEXT DEFAULT NULL",
     },
     "accounts": {"proxy_id": "INTEGER DEFAULT NULL REFERENCES proxies(id)"},
-    "numbers": {"owner_user_id": "INTEGER DEFAULT NULL REFERENCES site_users(id)"},
+    "numbers": {
+        "owner_user_id": "INTEGER DEFAULT NULL REFERENCES site_users(id)",
+        "user_expire_at": "DATETIME DEFAULT NULL",
+    },
     "sms": {"owner_user_id": "INTEGER DEFAULT NULL REFERENCES site_users(id)",
             "owner_pushed_at": "TIMESTAMP DEFAULT NULL",
             "was_public": "BOOLEAN NOT NULL DEFAULT FALSE"},
 }
+
+# v0.1.6 起同一号码可以多次续期，因此 user_redemptions.number_id 不再唯一。
+# SQLite 不能直接删除表内的 UNIQUE 约束，只能在确认存在旧唯一索引时重建一次。
+_REDEMPTIONS_V2 = (
+    "CREATE TABLE user_redemptions_v016 ("
+    " id INTEGER NOT NULL,"
+    " user_id INTEGER NOT NULL,"
+    " code_id INTEGER NOT NULL,"
+    " number_id INTEGER,"
+    " order_no VARCHAR(32) NOT NULL,"
+    " kind VARCHAR(16) NOT NULL DEFAULT 'redeem',"
+    " days INTEGER,"
+    " expire_after DATETIME,"
+    " created_at DATETIME NOT NULL,"
+    " PRIMARY KEY (id),"
+    " UNIQUE (order_no),"
+    " FOREIGN KEY(user_id) REFERENCES site_users (id),"
+    " FOREIGN KEY(code_id) REFERENCES redeem_codes (id),"
+    " FOREIGN KEY(number_id) REFERENCES numbers (id)"
+    ")"
+)
+
+
+def _redemption_number_unique(conn) -> bool:
+    for index in conn.exec_driver_sql("PRAGMA index_list('user_redemptions')").fetchall():
+        if not index[2]:
+            continue
+        columns = [row[2] for row in conn.exec_driver_sql(f"PRAGMA index_info('{index[1]}')")]
+        if columns == ["number_id"]:
+            return True
+    return False
+
+
+def _migrate_redemptions(conn) -> None:
+    if not _redemption_number_unique(conn):
+        return
+    conn.exec_driver_sql(_REDEMPTIONS_V2)
+    conn.exec_driver_sql(
+        "INSERT INTO user_redemptions_v016 (id, user_id, code_id, number_id, order_no,"
+        " kind, days, expire_after, created_at)"
+        " SELECT id, user_id, code_id, number_id, order_no, 'redeem', NULL, NULL, created_at"
+        " FROM user_redemptions"
+    )
+    conn.exec_driver_sql("DROP TABLE user_redemptions")
+    conn.exec_driver_sql("ALTER TABLE user_redemptions_v016 RENAME TO user_redemptions")
 
 
 def init_db(bind: Engine | None = None) -> None:
@@ -62,11 +110,13 @@ def init_db(bind: Engine | None = None) -> None:
             conn.exec_driver_sql("BEGIN IMMEDIATE")
         Base.metadata.create_all(bind=conn)
         inspector = inspect(conn)
+        added: set[tuple[str, str]] = set()
         for table, additions in _ADDITIONS.items():
             existing = {column["name"] for column in inspector.get_columns(table)}
             for name, ddl in additions.items():
                 if name not in existing:
                     conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+                    added.add((table, name))
                     if table == "sms" and name == "was_public":
                         conn.exec_driver_sql("UPDATE sms SET was_public=TRUE WHERE number_id IN "
                                              "(SELECT id FROM numbers WHERE is_public=TRUE)")
@@ -77,6 +127,20 @@ def init_db(bind: Engine | None = None) -> None:
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_site_users_oauth_identity "
             "ON site_users (oauth_issuer, oauth_subject)"
         )
+        if conn.dialect.name == "sqlite":
+            _migrate_redemptions(conn)
+        conn.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_user_redemptions_user_id ON user_redemptions (user_id)")
+        conn.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_user_redemptions_code_id ON user_redemptions (code_id)")
+        conn.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_user_redemptions_number_id ON user_redemptions (number_id)")
+        if ("numbers", "user_expire_at") in added:
+            # 旧版本用户的使用期就是当时的号码到期时间；一次性继承，之后两条时间轴分开计算。
+            conn.exec_driver_sql(
+                "UPDATE numbers SET user_expire_at = expire_at"
+                " WHERE owner_user_id IS NOT NULL AND expire_at IS NOT NULL"
+            )
 
 
 def begin_serial_write(db: Session) -> None:

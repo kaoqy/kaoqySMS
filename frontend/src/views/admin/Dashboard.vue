@@ -46,7 +46,7 @@
               <span>{{ job.next_run ? relativeTime(job.next_run) : '未调度' }}</span>
               <time v-if="job.next_run" :datetime="job.next_run" class="mono faint secondary">{{ shortTime(job.next_run) }}</time>
             </div>
-            <span v-if="job.id === 'sms_poller' || job.id === 'telegram_daily_report'" class="faint secondary">{{ job.id === 'sms_poller' ? '自动错峰' : '上海 09:00' }}</span>
+            <span v-if="['sms_poller', 'telegram_daily_report', 'renewal_reminder'].includes(job.id)" class="faint secondary">{{ job.id === 'sms_poller' ? '自动错峰' : job.id === 'renewal_reminder' ? '上海 09:10' : '上海 09:00' }}</span>
             <AppButton v-else
               variant="ghost"
               size="sm"
@@ -126,6 +126,14 @@ const metrics = computed(() => {
   return [
     { label: '正常账号', value: s?.accounts_active, unit: '个', note: s ? `共 ${formatInt(s.accounts)} 个账号` : '账号池' },
     { label: '生效号码', value: s?.numbers_active, unit: '个', note: s ? `共 ${formatInt(s.numbers)} 个 · 已公开 ${formatInt(s.numbers_public)} 个` : '已购号码' },
+    {
+      label: '站点用户', value: s?.site_users_active, unit: '人',
+      note: s ? `共 ${formatInt(s.site_users)} 个 · ${formatInt(s.api_keys)} 个 API Key` : '已注册站点账号',
+    },
+    {
+      label: '待真实续费', value: s?.renewals_needed, unit: '个',
+      note: '用户使用期已超过上游服务期，需要到 KiteSim 续费',
+    },
     { label: '累计短信', value: s?.sms, unit: '条', note: '本地已接收并保存' },
     {
       label: '已支付订单', value: s?.orders_paid, unit: '笔',
@@ -140,6 +148,7 @@ const jobLabels: Partial<Record<string, string>> = {
   keepalive_dispatch: '账号保活',
   expire_sweep: '到期检查',
   telegram_daily_report: 'Telegram 日报',
+  renewal_reminder: '真实续费提醒',
 }
 
 const shortcuts: { to: string; label: string; icon: IconName }[] = [
@@ -147,6 +156,7 @@ const shortcuts: { to: string; label: string; icon: IconName }[] = [
   { to: '/admin/accounts', label: '账号池', icon: 'users' },
   { to: '/admin/numbers', label: '我的号码', icon: 'phone' },
   { to: '/admin/orders', label: '订单', icon: 'receipt' },
+  { to: '/admin/numbers?renewal=1', label: '待真实续费', icon: 'alert' },
 ]
 
 function errorText(reason: unknown) {
@@ -220,7 +230,7 @@ onMounted(load)
 
 .metrics-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   margin: 0;
 }
 
@@ -231,6 +241,8 @@ onMounted(load)
 }
 
 .metric + .metric { border-left: 1px solid var(--line); }
+.metric:nth-child(3n + 1) { border-left: 0; }
+.metric:nth-child(n + 4) { border-top: 1px solid var(--line); }
 .metric dt { color: var(--ink-2); font-weight: 600; }
 .metric dd { margin: 0; }
 .metric .metric-value {
