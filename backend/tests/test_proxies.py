@@ -135,7 +135,7 @@ def test_proxy_crud_pages_and_never_returns_credentials(admin_client):
 
 
 @pytest.mark.parametrize("invalid", [
-    {"scheme": "http"}, {"host": "socks5://localhost"}, {"host": "localhost:1080"},
+    {"scheme": "socks4"}, {"host": "socks5://localhost"}, {"host": "localhost:1080"},
     {"host": "localhost@proxy.test"}, {"host": "host/path"}, {"host": "255.256.1.1"},
     {"port": 0}, {"port": 65536}, {"port": "1080"}, {"port": True},
     {"username": USER}, {"password": PASSWORD}, {"username": USER, "password": ""},

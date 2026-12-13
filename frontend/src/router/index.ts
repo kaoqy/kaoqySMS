@@ -23,8 +23,9 @@ const router = createRouter({
           meta: { title: '号码详情' },
         },
         {
+          // 兑换目录公开可浏览；只有确认兑换时才要求登录。
           path: 'shop', name: 'siteShop', component: () => import('@/views/site/Shop.vue'),
-          meta: { title: '号码兑换', site: true },
+          meta: { title: '号码兑换' },
         },
         {
           path: 'me', name: 'siteMe', component: () => import('@/views/site/Me.vue'),

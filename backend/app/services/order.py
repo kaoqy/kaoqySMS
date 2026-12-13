@@ -344,7 +344,7 @@ def check_paid(db: Session, order_no: str) -> dict:
     order.number_id = number.id
     db.commit()
 
-    sms_service.mark_access(number.id)  # 激活后交给后台错峰抓取。
+    sms_service.restart_schedule(number.id)  # 激活后交给私有轮询队列。
 
     return _paid_payload(order, number, detail)
 

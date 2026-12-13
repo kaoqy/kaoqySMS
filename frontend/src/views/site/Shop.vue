@@ -6,7 +6,9 @@
         <h1 id="shop-title" class="display-type">号码兑换</h1>
         <p>选择一个号码，使用兑换码将它加入你的私人工作台。无需在线付款；使用期按兑换码时长从兑换时开始计算，与运营商的号码服务期分开。</p>
       </div>
-      <RouterLink :to="{ name: 'siteMe' }" class="btn exchange-link"><Icon name="inbox" :size="17" />我的工作台</RouterLink>
+      <RouterLink :to="{ name: auth.username ? 'siteMe' : 'siteLogin', query: auth.username ? undefined : { next: '/shop' } }" class="btn exchange-link">
+        <Icon :name="auth.username ? 'inbox' : 'lock'" :size="17" />{{ auth.username ? '我的工作台' : '登录后兑换' }}
+      </RouterLink>
     </header>
 
     <SiteSessionNotice v-if="sessionInvalid" next="/shop" @recovered="sessionInvalid = false" />
@@ -18,7 +20,7 @@
           <div>
             <p class="eyebrow accent">AVAILABLE LINES</p>
             <h2 ref="catalogHeading" class="section-title" tabindex="-1">可兑换号码 <span class="shop-count mono">{{ total }}</span></h2>
-            <p class="sd-note">完整号码仅在兑换成功后显示。可兑换库存由管理员维护，兑换后使用期按月计算。</p>
+            <p class="sd-note">完整号码仅在兑换成功后显示；使用期从兑换时开始，按兑换码时长计算。</p>
           </div>
           <div class="shop-tools">
             <div class="country-filter" role="group" aria-label="按国家或地区筛选">
@@ -33,20 +35,23 @@
       </template>
       <template #default="{ items }">
         <div class="shop-grid">
-          <article v-for="line in items" :key="line.id" class="shop-card">
+          <article v-for="(line, index) in items" :key="line.id" class="shop-card">
             <header class="shop-card-head">
-              <span class="country-badge mono"><Icon name="signal" :size="14" />{{ line.country_code || '—' }}</span>
-              <span class="sd-note">号码已脱敏</span>
+              <span class="country-badge mono"><Icon name="signal" :size="13" />{{ line.country_code || '—' }}</span>
+              <span class="shop-index mono">{{ String(index + 1).padStart(2, '0') }}</span>
             </header>
             <h3 class="shop-phone mono">{{ formatPhone(line.phone_masked) || '—' }}</h3>
+            <div class="shop-meta">
+              <span class="shop-chip">{{ line.package_id || '标准套餐' }}</span>
+              <span class="shop-chip accent">按月计费</span>
+            </div>
             <dl class="shop-facts">
-              <div><dt>套餐</dt><dd class="mono">{{ line.package_id || '—' }}</dd></div>
-              <div><dt>计费</dt><dd>兑换后开始 · 按月</dd></div>
+              <div><dt>号码状态</dt><dd>可用 · 已脱敏</dd></div>
+              <div><dt>使用期</dt><dd>兑换后开始</dd></div>
             </dl>
             <footer class="shop-card-foot">
-              <span class="sd-note">兑换后显示完整号码</span>
               <AppButton variant="outline" size="sm" aria-haspopup="dialog" :aria-label="`兑换号码 ${formatPhone(line.phone_masked)}`" @click="choose(line)">
-                <template #icon><Icon name="ticket" :size="15" /></template>兑换号码
+                <template #icon><Icon name="ticket" :size="15" /></template>{{ auth.username ? '兑换号码' : '登录后兑换' }}
               </AppButton>
             </footer>
           </article>
@@ -95,8 +100,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { RouterLink, useRouter } from 'vue-router'
 import AppButton from '@/components/AppButton.vue'
 import AppInput from '@/components/AppInput.vue'
 import AppModal from '@/components/AppModal.vue'
@@ -111,6 +116,7 @@ import { formatPhone } from '@/utils/format'
 import { dateTime } from '@/utils/time'
 
 const auth = useSiteAuthStore()
+const router = useRouter()
 const country = ref('')
 const countries = ref<string[]>([])
 const total = ref(0)
@@ -148,6 +154,14 @@ function handleSessionFailure(error: unknown): boolean {
 }
 function choose(line: AvailableSiteNumber) {
   if (redeeming.value || sessionInvalid.value) return
+  if (!auth.username) {
+    void router.push({ name: 'siteLogin', query: { next: '/shop' } })
+    return
+  }
+  if (auth.needsPassword) {
+    void router.push({ name: 'siteSetPassword', query: { next: '/shop' } })
+    return
+  }
   resetDialog()
   selected.value = line
 }
@@ -175,7 +189,12 @@ async function redeem() {
     await nextTick()
     resultNotice.value?.focus()
   } catch (err) {
-    if (!live || handleSessionFailure(err)) return
+    if (!live) return
+    if (err instanceof ApiError && err.status === 401) {
+      void router.push({ name: 'siteLogin', query: { next: '/shop' } })
+      return
+    }
+    if (handleSessionFailure(err)) return
     // Use the controlled site error, never echo the code from input or internal failures.
     redeemError.value = err instanceof ApiError && err.status >= 400 && err.status < 500
       ? err.message.split(submittedCode).join('••••')
@@ -188,6 +207,7 @@ watch(() => auth.username, (username, previous) => {
     resetDialog()
   }
 })
+onMounted(() => { void auth.me(false) })
 onBeforeUnmount(() => { live = false; resetDialog() })
 </script>
 
@@ -214,22 +234,29 @@ onBeforeUnmount(() => { live = false; resetDialog() })
 }
 .country-chip:hover { border-color: var(--acc); color: var(--acc); }
 .country-chip.active { border-color: var(--acc); color: var(--acc); background: var(--acc-soft); }
-.shop-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr)); gap: 12px; }
+.shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 268px), 1fr)); gap: 13px; }
 .shop-card {
-  display: grid; gap: 10px; min-width: 0; padding: 15px;
+  position: relative; display: grid; gap: 8px; min-width: 0; padding: 16px;
   border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface);
-  transition: border-color var(--t), transform var(--t);
+  box-shadow: 0 1px 0 var(--line); transition: border-color var(--t), box-shadow var(--t), transform var(--t);
 }
-.shop-card:hover { border-color: var(--acc-line); }
+.shop-card:hover { border-color: var(--acc); box-shadow: var(--sh-2, 0 8px 22px -18px rgba(21, 41, 33, .55)); transform: translateY(-1px); }
+.shop-index { color: var(--ink-3); font-size: var(--fs-11); letter-spacing: .08em; }
+.shop-meta { display: flex; flex-wrap: wrap; gap: 5px; }
+.shop-chip {
+  padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px;
+  color: var(--ink-2); font-size: var(--fs-11); font-weight: 600;
+}
+.shop-chip.accent { border-color: var(--acc-line); color: var(--acc); background: var(--acc-soft); }
 .shop-card-head, .shop-card-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }
 .country-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: var(--r-xs); color: var(--acc); background: var(--acc-soft); font-size: var(--fs-11); font-weight: 650; }
 .shop-phone { font-size: clamp(1.12rem, 2.2vw, 1.4rem); line-height: 1.25; letter-spacing: -.035em; overflow-wrap: anywhere; }
-.shop-facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 12px; margin: 0; padding-block: 10px; border-block: 1px solid var(--line); }
+.shop-facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 12px; margin: 0; padding-block: 9px; border-block: 1px solid var(--line); }
 .shop-facts > div { display: grid; gap: 3px; min-width: 0; }
 .shop-facts dt { color: var(--ink-3); font-size: var(--fs-11); }
 .shop-facts dd { margin: 0; font-size: var(--fs-12); overflow-wrap: anywhere; }
-.shop-card-foot { margin-top: 1px; }
-.shop-card-foot .sd-note { font-size: var(--fs-11); }
+.shop-card-foot { margin-top: 1px; justify-content: flex-end; }
+.shop-card-foot .btn { width: 100%; justify-content: center; }
 .exchange-facts { display: grid; gap: 6px; padding-block: var(--sp-2); border-block: 1px solid var(--line); }
 .exchange-facts > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
 .exchange-facts dt { color: var(--ink-3); }

@@ -33,7 +33,7 @@ def _serialize(n: Number, now: datetime | None = None, owner_username: str | Non
         "phone_number": n.phone_number, "phone_display": n.phone_display,
         "label": n.label, "status": status, "is_public": n.is_public,
         "public_slug": n.public_slug, "order_no": n.order_no, "order_id": n.order_id,
-        "sms_count": n.sms_count,
+        "sms_count": n.sms_count, "poll_count": n.poll_count or 0,
         # 管理员看到的 expire_at 仍然是上游 KiteSim 的真实服务期。
         **expiry,
         **entitlement,
@@ -139,6 +139,10 @@ def _patch_number(number_id: int, body: NumberPatch, db: Session, actor: str):
         if body.is_public and not n.is_public:
             db.query(Sms).filter(Sms.number_id == n.id, Sms.was_public.is_(False)).update(
                 {Sms.was_public: True}, synchronize_session=False)
+            # 公开号码不参与后台轮询，移除可能残留的排期。
+            sms_service.forget_schedule(n.id)
+        elif not body.is_public and n.is_public and n.owner_user_id is None:
+            sms_service.restart_schedule(n.id)
         n.is_public = body.is_public
     if body.label is not None:
         n.label = body.label
@@ -169,7 +173,6 @@ def number_sms(number_id: int, limit: int = Query(100, ge=1, le=300),
     n = db.get(Number, number_id)
     if not n:
         fail(404, "NOT_FOUND", "号码不存在")
-    sms_service.mark_access(n.id)
     rows = (db.query(Sms).filter(Sms.number_id == n.id)
             .order_by(Sms.id.desc()).limit(limit).all())
     return {"ok": True, "data": {
@@ -188,12 +191,17 @@ def poll_sms(number_id: int, request: Request, db: Session = Depends(get_db),
     if not n:
         fail(404, "NOT_FOUND", "号码不存在")
     if n.effective_status(shanghai_now()) != NumberStatus.active.value:
-        fail(409, "CONFLICT", "只有生效中的号码可加入后台轮询")
-    sms_service.mark_access(n.id)
+        fail(409, "CONFLICT", "只有生效中的号码可以立即查询")
+    result = sms_service.request_refresh(db, n)
+    if not result["refreshed"] and result["reason"] == "cooldown":
+        fail(429, "UPSTREAM_BUSY", "上游限流冷却中，请稍后重试",
+             headers={"Retry-After": str(max(1, result["retry_after"]))})
     audit(db, actor=f"admin:{admin.username}", action="sms_poll",
-          target_type="number", target_id=number_id, payload={"queued": True},
+          target_type="number", target_id=number_id,
+          payload={"refreshed": result["refreshed"], "added": result["added"]},
           ip=request.client.host if request.client else None)
-    return {"ok": True, "data": {"added": 0, "queued": True}}
+    return {"ok": True, "data": {"added": result["added"], "queued": result["refreshed"],
+                                 "reason": result["reason"]}}
 
 
 @router.get("/numbers/{number_id}/renew-options")

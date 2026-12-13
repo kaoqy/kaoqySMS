@@ -1,4 +1,4 @@
-"""免登录公开接口：只读已入库短信，按 IP 限流。"""
+"""免登录公开接口：访客请求时按需刷新一次，其余时间只读缓存。"""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -14,13 +14,12 @@ from ..models import Number, NumberStatus, Sms
 from ..security import rate_limiter
 from ..services import settings_store
 from ..services import sms as sms_service
-from ..traffic import RefreshCache
 
 router = APIRouter()
 _WINDOW_SECONDS = 60
 _MAX_SMS = 200
-_CACHE_SECONDS = 5
-_cache: RefreshCache[tuple[int, str], tuple[list[dict], int, str]] = RefreshCache(_CACHE_SECONDS)
+# 公开号码两次上游查询的最小间隔；管理员可调高，但不会低于 40 秒。
+_PUBLIC_MIN_INTERVAL = 40
 _NO_STORE = {"Cache-Control": "no-store"}
 
 
@@ -56,8 +55,13 @@ def _serialize(number: Number, now: datetime) -> dict:
         "phone_number": number.phone_number, "phone_display": number.phone_display,
         "label": number.label, "sms_count": number.sms_count,
         "last_sms_at": last_sms.isoformat() if last_sms is not None else None,
+        "poll_count": number.poll_count or 0,
         **number.validity(now),
     }
+
+
+def public_refresh_interval() -> int:
+    return max(_PUBLIC_MIN_INTERVAL, settings_store.get_int("public_refresh_interval", _PUBLIC_MIN_INTERVAL))
 
 
 @router.get("/health")
@@ -77,7 +81,7 @@ def list_numbers(request: Request, response: Response, db: Session = Depends(get
     now = shanghai_now()
     items = [_serialize(n, now) for n in rows if n.effective_status(now) == NumberStatus.active.value]
     return {"ok": True, "data": {"items": items, "updated_at": now.isoformat(),
-                                  "next_refresh_after": 2}}
+                                  "next_refresh_after": public_refresh_interval()}}
 
 
 @router.get("/numbers/{slug}")
@@ -87,12 +91,12 @@ def number_detail(slug: str, response: Response, db: Session = Depends(get_db)):
     return {"ok": True, "data": _serialize(n, now)}
 
 
-def read_sms(db: Session, number_id: int, limit: int) -> tuple[list[dict], int, str]:
+def read_sms(db: Session, number_id: int, limit: int) -> tuple[list[dict], int]:
     query = db.query(Sms).filter(Sms.number_id == number_id)
     rows = query.order_by(Sms.id.desc()).limit(limit).all()
     return ([{"id": s.id, "sender": s.sender, "content": s.content,
               "code": s.code, "send_time": s.send_time} for s in rows],
-            max(len(rows), query.count()), datetime.now(timezone.utc).isoformat())
+            max(len(rows), query.count()))
 
 
 @router.get("/numbers/{slug}/sms")
@@ -102,18 +106,29 @@ def number_sms(slug: str, request: Request, response: Response,
     quota_wait = _rate_check(request, "public", quota, f"刷新太快了，每分钟最多 {quota} 次")
     number, _ = _find(db, slug)
     number_id = number.id
-    sms_service.mark_access(number_id)
-    (items, total, fetched_at), cached = _cache.get(
-        (number_id, slug), lambda: read_sms(db, number_id, _MAX_SMS))
-    # 并发读取或等待缓存期间也可能取消公开／过期；从最新行复核权限。
+    interval = public_refresh_interval()
+    # 公开号码不进入后台轮询；只在这里按最小间隔查询一次上游，其余请求读缓存。
+    try:
+        refresh = sms_service.public_refresh(db, number, interval)
+    except Exception:
+        # 上游异常时仍然返回已入库短信，不把访客请求变成 500。
+        db.rollback()
+        refresh = {"refreshed": False, "added": 0, "reason": "error", "retry_after": interval}
+    # 并发读取或等待刷新期间也可能取消公开／过期；从最新行复核权限。
     db.rollback()
     number, now = _find(db, slug)
     if number.id != number_id:
         _not_found()
+    items, total = read_sms(db, number_id, _MAX_SMS)
+    fetched_at = datetime.now(timezone.utc).isoformat()
     response.headers["Cache-Control"] = "no-store"
     return {"ok": True, "data": {
         "number": {"slug": number.public_slug, "phone_display": number.phone_display,
+                   "poll_count": number.poll_count or 0,
                    **number.validity(now)},
-        "items": items[:limit], "total": total, "cached": cached, "fetched_at": fetched_at,
-        "next_refresh_after": max(10, (_WINDOW_SECONDS + quota - 1) // quota, quota_wait),
+        "items": items[:limit], "total": total,
+        "cached": not refresh["refreshed"], "refreshed": refresh["refreshed"],
+        "fetched_at": fetched_at,
+        "next_refresh_after": max(10, (_WINDOW_SECONDS + quota - 1) // quota, quota_wait,
+                                  refresh["retry_after"]),
     }}

@@ -29,7 +29,8 @@ def test_change_password_requires_old(admin_client):
 def test_settings_roundtrip(admin_client):
     resp = admin_client.get("/api/admin/settings")
     assert resp.status_code == 200
-    assert "sms_poll_interval" in resp.json()["data"]
+    assert "sms_dense_min" in resp.json()["data"]
+    assert "public_refresh_interval" in resp.json()["data"]
 
     bad = admin_client.put("/api/admin/settings", json={"values": {"nope_key": 1}})
     assert bad.status_code == 422

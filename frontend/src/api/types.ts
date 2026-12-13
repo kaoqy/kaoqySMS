@@ -236,6 +236,7 @@ export interface AdminNumber {
   order_no: string | null
   order_id: number | null
   sms_count: number
+  poll_count?: number
   expire_at: string | null
   last_sms_at: string | null
   last_polled_at: string | null
@@ -292,6 +293,7 @@ export interface NumberStats {
 }
 
 export interface Stats {
+  public_polls: number
   site_users: number
   site_users_active: number
   api_keys: number

@@ -30,7 +30,7 @@ class ProxyPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: ProxyName | None = None
-    scheme: Literal["socks5"] | None = None
+    scheme: Literal["socks5", "http", "https"] | None = None
     host: ProxyHost | None = None
     port: ProxyPort | None = None
     username: SecretStr | None = None
@@ -41,7 +41,7 @@ class ProxyPatch(BaseModel):
 
 class ProxyCreate(ProxyPatch):
     name: ProxyName
-    scheme: Literal["socks5"] = "socks5"
+    scheme: Literal["socks5", "http", "https"] = "socks5"
     host: ProxyHost
     port: ProxyPort
     status: ProxyStatus = "active"

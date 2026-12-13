@@ -1,8 +1,16 @@
-"""Import SOCKS5 endpoints from an admin-supplied subscription document.
+"""Parse an airport-style proxy subscription into usable SOCKS5/HTTP endpoints.
 
-The URL is fetched server-side, but only the admin can submit it.  The parser
-accepts the common plain-text and base64 forms used by proxy subscriptions;
-credentials are encrypted before they reach the database and are never echoed.
+The URL is fetched server-side and only an admin can submit it.  The parser
+accepts the formats commonly returned by subscription providers:
+
+* base64-encoded URI lists (``socks5://``, ``http://``, ``https://``, ``socks://``);
+* Clash / mihomo YAML with a ``proxies:`` list;
+* plain ``scheme://user:pass@host:port#name`` lines;
+* ``host:port[:user:pass]`` lines (defaults to SOCKS5).
+
+Only SOCKS5 and HTTP(S) proxies can be used by the upstream client, so other
+protocols (ss/vmess/trojan/hysteria/...) are counted and skipped.  Credentials
+are encrypted before they reach the database and are never echoed.
 """
 from __future__ import annotations
 
@@ -22,6 +30,14 @@ from .proxy_config import ProxyConfigError, validated_host
 MAX_BYTES = 512 * 1024
 MAX_IMPORTS = 200
 _SUB_URL = re.compile(r"^https?://", re.IGNORECASE)
+_SUPPORTED = {"socks5", "socks5h", "socks", "http", "https"}
+_COLON_LINE = re.compile(r"^[A-Za-z0-9._-]+:\d{1,5}(?::[^:\s]+){0,2}$")
+_CLASH_TYPE = {
+    "socks5": "socks5", "socks": "socks5", "socks5h": "socks5",
+    "http": "http", "https": "http",
+}
+_UNSUPPORTED = {"ss", "ssr", "vmess", "vless", "trojan", "hysteria", "hysteria2",
+                "tuic", "wireguard", "snell", "anytls", "ssh", "mieru", "juicity"}
 
 
 class SubscriptionError(ValueError):
@@ -35,6 +51,11 @@ class ParsedProxy:
     username: str | None = None
     password: str | None = None
     name: str = ""
+    scheme: str = "socks5"
+
+    @property
+    def key(self) -> tuple[str, int, str | None, str]:
+        return (self.host.lower(), self.port, self.username, self.scheme)
 
 
 def validate_url(url: str) -> str:
@@ -51,8 +72,8 @@ def fetch_subscription(url: str) -> str:
     try:
         with httpx.Client(timeout=12, follow_redirects=False, trust_env=False) as client:
             response = client.get(url, headers={
-                "Accept": "text/plain, application/octet-stream, */*",
-                "User-Agent": "kaoqySMS/0.1.6 proxy-subscription",
+                "Accept": "text/plain, application/yaml, text/yaml, application/octet-stream, */*",
+                "User-Agent": "kaoqySMS/0.1.7 proxy-subscription",
             })
     except httpx.HTTPError:
         raise SubscriptionError("无法连接订阅地址") from None
@@ -87,9 +108,15 @@ def _decode_base64(text: str) -> str | None:
     return decoded if "://" in decoded or ":" in decoded else None
 
 
+def _scheme(value: str) -> str:
+    scheme = value.lower()
+    return "socks5" if scheme in ("socks", "socks5", "socks5h") else "http"
+
+
 def _from_uri(line: str) -> ParsedProxy | None:
     parts = urlsplit(line)
-    if parts.scheme.lower() not in ("socks5", "socks5h"):
+    scheme = parts.scheme.lower()
+    if scheme not in _SUPPORTED:
         return None
     try:
         port = parts.port
@@ -100,7 +127,8 @@ def _from_uri(line: str) -> ParsedProxy | None:
     name = unquote(parts.fragment).strip()
     return ParsedProxy(parts.hostname, port,
                        unquote(parts.username) if parts.username is not None else None,
-                       unquote(parts.password) if parts.password is not None else None, name)
+                       unquote(parts.password) if parts.password is not None else None,
+                       name, _scheme(scheme))
 
 
 def _from_colon(line: str) -> ParsedProxy | None:
@@ -126,67 +154,193 @@ def _from_colon(line: str) -> ParsedProxy | None:
     return ParsedProxy(host, port_value, username or None, password or None)
 
 
-def parse_subscription(text: str, *, prefix: str = "") -> list[ParsedProxy]:
+def _scalar(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value
+
+
+def _flow_map(text: str) -> dict[str, str]:
+    """Parse a limited Clash flow mapping ``{name: a, type: socks5, port: 1080}``."""
+    text = text.strip().lstrip("{").rstrip("}")
+    values: dict[str, str] = {}
+    key = ""
+    buf = ""
+    quote = ""
+    for char in text:
+        if quote:
+            buf += char
+            if char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+            buf += char
+        elif char == ":" and not key:
+            key = _scalar(buf)
+            buf = ""
+        elif char == ",":
+            if key:
+                values[key] = _scalar(buf)
+            key, buf = "", ""
+        else:
+            buf += char
+    if key:
+        values[key] = _scalar(buf)
+    return values
+
+
+def _clash_proxies(text: str) -> list[dict[str, str]]:
+    """Minimal parser for the ``proxies:`` list used by Clash/mihomo configs."""
+    if not re.search(r"(?m)^\s*proxies\s*:", text):
+        return []
+    entries: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
+    in_proxies = False
+    base_indent = 0
+
+    def flush() -> None:
+        nonlocal current
+        if current:
+            entries.append(current)
+        current = None
+
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if not in_proxies:
+            if re.match(r"(?m)^\s*proxies\s*:", line):
+                in_proxies = True
+                base_indent = indent
+            continue
+        if indent <= base_indent and not stripped.startswith("-"):
+            # Another top-level key ends the proxies block.
+            break
+        if stripped.startswith("-"):
+            flush()
+            current = {}
+            remainder = stripped[1:].strip()
+            if remainder.startswith("{"):
+                current.update(_flow_map(remainder))
+                flush()
+                continue
+            if ":" in remainder:
+                key, value = remainder.split(":", 1)
+                current[_scalar(key).lower()] = _scalar(value)
+            continue
+        if current is not None and ":" in stripped:
+            key, value = stripped.split(":", 1)
+            current[_scalar(key).lower()] = _scalar(value)
+    flush()
+    return entries
+
+
+def _from_clash(entry: dict[str, str]) -> ParsedProxy | None:
+    kind = (entry.get("type") or "").strip().lower()
+    scheme = _CLASH_TYPE.get(kind)
+    if scheme is None:
+        return None
+    host = (entry.get("server") or "").strip()
+    port_text = (entry.get("port") or "").strip()
+    if not host or not port_text.isdigit():
+        return None
+    port = int(port_text)
+    if not 1 <= port <= 65535:
+        return None
+    return ParsedProxy(host, port,
+                       (entry.get("username") or "").strip() or None,
+                       (entry.get("password") or "").strip() or None,
+                       (entry.get("name") or "").strip(), scheme)
+
+
+def parse_subscription_detail(text: str, *, prefix: str = "") -> tuple[list[ParsedProxy], int]:
+    """返回 (可用代理, 明确跳过的非 SOCKS/HTTP 线路数)。"""
     decoded = _decode_base64(text)
     source = decoded if decoded is not None else text
     parsed: list[ParsedProxy] = []
-    seen: set[tuple[str, int, str | None]] = set()
+    seen: set[tuple[str, int, str | None, str]] = set()
+    unsupported = 0
+
+    def add(item: ParsedProxy | None) -> None:
+        if item is None:
+            return
+        if item.key in seen:
+            return
+        seen.add(item.key)
+        label = item.name or f"{prefix.strip()} {item.host}:{item.port}".strip()
+        parsed.append(ParsedProxy(item.host, item.port, item.username, item.password,
+                                  label[:80], item.scheme))
+
+    for entry in _clash_proxies(source):
+        kind = (entry.get("type") or "").strip().lower()
+        if kind in _UNSUPPORTED:
+            unsupported += 1
+            continue
+        add(_from_clash(entry))
+
     for raw in source.splitlines():
         line = raw.strip()
         if not line or line.startswith("#") or line.startswith("//"):
             continue
-        if "socks5://" in line.lower() or "socks5h://" in line.lower():
-            item = _from_uri(line)
-        elif "@" in line:
+        if re.match(r"^[a-z0-9+.-]+://", line, re.IGNORECASE):
+            scheme = line.split("://", 1)[0].lower()
+            if scheme in _UNSUPPORTED:
+                unsupported += 1
+                continue
+            add(_from_uri(line))
+        elif "@" in line and " " not in line:
             auth, endpoint = line.rsplit("@", 1)
             if ":" not in auth or ":" not in endpoint:
                 continue
             username, password = auth.split(":", 1)
             host, port = endpoint.rsplit(":", 1)
             try:
-                item = ParsedProxy(host, int(port), username, password)
+                add(ParsedProxy(host, int(port), username, password))
             except ValueError:
-                item = None
-        else:
-            item = _from_colon(line)
-        if item is None:
-            continue
-        key = (item.host.lower(), item.port, item.username)
-        if key in seen:
-            continue
-        seen.add(key)
-        label = item.name or f"{prefix.strip()} {item.host}:{item.port}".strip()
-        parsed.append(ParsedProxy(item.host, item.port, item.username, item.password, label[:80]))
+                continue
+        elif _COLON_LINE.match(line):
+            add(_from_colon(line))
         if len(parsed) >= MAX_IMPORTS:
             break
-    return parsed
+    return parsed[:MAX_IMPORTS], unsupported
+
+
+def parse_subscription(text: str, *, prefix: str = "") -> list[ParsedProxy]:
+    return parse_subscription_detail(text, prefix=prefix)[0]
 
 
 def import_subscription(db: Session, url: str, *, prefix: str = "") -> dict:
     url = validate_url(url)
     text = fetch_subscription(url)
-    items = parse_subscription(text, prefix=prefix)
+    items, unsupported = parse_subscription_detail(text, prefix=prefix)
     if not items:
-        raise SubscriptionError("订阅中没有可识别的 SOCKS5 代理")
-    existing = {(row.host.lower(), row.port, row.username) for row in db.query(Proxy).all()}
+        raise SubscriptionError("订阅中没有可用的 SOCKS5 或 HTTP 代理")
+    existing = {(row.host.lower(), row.port, row.username, row.scheme)
+                for row in db.query(Proxy).all()}
     imported = skipped = invalid = 0
     for item in items:
-        key = (item.host.lower(), item.port, item.username)
-        if key in existing:
+        if item.key in existing:
             skipped += 1
             continue
         try:
-            host = validated_host("socks5", item.host, item.port, item.username, item.password)
-            proxy = Proxy(name=item.name or f"订阅 {host}:{item.port}", scheme="socks5",
+            host = validated_host(item.scheme, item.host, item.port, item.username, item.password)
+            proxy = Proxy(name=item.name or f"订阅 {host}:{item.port}", scheme=item.scheme,
                           host=host, port=item.port, username=item.username,
                           password_enc=encrypt(item.password) if item.password else None,
-                          status="active", note="从 SOCKS 订阅导入")
+                          status="active",
+                          note=f"从订阅导入 · {item.scheme.upper()}")
             db.add(proxy)
             db.flush()
         except (ProxyConfigError, ValueError):
             invalid += 1
             continue
-        existing.add(key)
+        existing.add(item.key)
         imported += 1
     db.commit()
-    return {"imported": imported, "skipped": skipped + invalid, "total": len(items)}
+    return {"imported": imported, "skipped": skipped + invalid + unsupported,
+            "total": len(items) + unsupported, "unsupported": unsupported,
+            "socks5": sum(1 for i in items if i.scheme == "socks5"),
+            "http": sum(1 for i in items if i.scheme == "http")}

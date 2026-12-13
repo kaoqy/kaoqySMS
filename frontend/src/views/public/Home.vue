@@ -19,6 +19,33 @@
       <div><dt>目录更新</dt><dd class="mono at" :title="updatedAt ? fullTime(updatedAt) : undefined">{{ dateTime(updatedAt) }}</dd></div>
     </dl>
 
+    <section v-if="mine.length" id="my-numbers" class="my-lines" aria-labelledby="my-lines-title">
+      <header class="ledger-head my-head">
+        <div>
+          <p class="eyebrow accent">MY LINES</p>
+          <h2 id="my-lines-title" class="section-title">我的私有号码 <span class="mono result-count">{{ mine.length }}</span></h2>
+          <p class="my-note">只对你可见；点「进入收件箱」查看归属期间的短信。</p>
+        </div>
+        <RouterLink to="/me" class="btn btn-outline btn-sm">用户中心 <Icon name="arrowRight" :size="14" /></RouterLink>
+      </header>
+      <div class="my-grid">
+        <article v-for="line in mine" :key="line.id" class="my-card">
+          <header><span class="country">{{ line.country_code || '—' }}</span><span class="faint mono">#{{ line.id }}</span></header>
+          <h3 class="mono">{{ formatPhone(line.phone_number, line.phone_display) }}</h3>
+          <p v-if="line.label" class="faint my-label">{{ line.label }}</p>
+          <div class="my-expiry">
+            <DaysLeft :days-left="line.days_left" :expire-at="line.expire_at" :remaining-seconds="line.remaining_seconds"
+              :expired="line.expired || !line.entitlement_active" />
+            <span class="faint"><strong class="mono">{{ line.sms_count }}</strong> 条短信</span>
+          </div>
+          <footer>
+            <CopyButton :text="line.phone_number" label="复制号码" size="sm" />
+            <RouterLink :to="{ name: 'siteMe' }" class="btn btn-outline btn-sm">进入收件箱</RouterLink>
+          </footer>
+        </article>
+      </div>
+    </section>
+
     <section id="number-ledger" ref="ledger" tabindex="-1" aria-labelledby="ledger-title">
       <header class="ledger-head">
         <div>
@@ -91,10 +118,14 @@ import RefreshButton from '@/components/RefreshButton.vue'
 import SignalArtwork from '@/components/SignalArtwork.vue'
 import { apiGet, ApiError } from '@/api/client'
 import type { PublicNumber, PublicNumbersResponse } from '@/api/types'
+import type { SiteNumber } from '@/api/siteTypes'
+import { useSiteAuthStore } from '@/stores/siteAuth'
 import { formatPhone } from '@/utils/format'
 import { dateTime, fullTime, relativeTime } from '@/utils/time'
 import { useRefreshGate } from '@/utils/useRefreshGate'
 
+const site = useSiteAuthStore()
+const mine = ref<SiteNumber[]>([])
 const numbers = ref<PublicNumber[]>([])
 const updatedAt = ref<string | null>(null)
 const loaded = ref(false)
@@ -130,8 +161,16 @@ async function load(initial = false) {
     else error.value = err instanceof ApiError ? err.message : '暂时无法读取目录，请刷新重试。'
   } finally { end() }
 }
+async function loadMine() {
+  if (!site.username || site.needsPassword) { mine.value = []; return }
+  try {
+    const data = await apiGet<{ items: SiteNumber[] }>('/site/my/numbers', { size: 50 })
+    mine.value = data.items
+  } catch { mine.value = [] }
+}
 watch([seconds, inFlight], ([wait, loading]) => { if (!attempted.value && !wait && !loading) void load() })
-onMounted(() => { void load(true) })
+watch(() => site.username, () => { void loadMine() })
+onMounted(async () => { await site.me(false); await Promise.all([load(true), loadMine()]) })
 </script>
 
 <style scoped>
@@ -181,6 +220,18 @@ h1 { font-size: clamp(2.1rem, 5vw, 4.15rem); margin: 14px 0 12px; }
 .line-actions .btn { white-space: nowrap; }
 .read-link { color: var(--acc); }
 .mobile-field { display: none; }
+.my-lines { display: grid; gap: 12px; }
+.my-head { margin-bottom: 0; }
+.my-note { color: var(--ink-3); font-size: var(--fs-12); margin-top: 4px; }
+.my-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 258px), 1fr)); gap: 12px; }
+.my-card {
+  display: grid; gap: 9px; padding: 15px; min-width: 0;
+  border: 1px solid var(--acc-line); border-radius: var(--r-lg); background: var(--acc-soft-2);
+}
+.my-card header, .my-card footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }
+.my-card h3 { font-size: clamp(1.06rem, 2vw, 1.3rem); letter-spacing: -.03em; overflow-wrap: anywhere; }
+.my-label { font-size: var(--fs-12); overflow-wrap: anywhere; }
+.my-expiry { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; padding-block: 8px; border-block: 1px solid var(--acc-line); font-size: var(--fs-12); }
 @media (max-width: 800px) {
   .columns { display: none; }
   .number-line { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 10px; }

@@ -216,6 +216,10 @@ class Number(Base):
     # 站点用户按月计费的使用期：兑换/续期时独立计算，与上游到期时间分开。
     user_expire_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     sms_count: Mapped[int] = mapped_column(Integer, default=0)
+    # 累计向上游查询次数（公开按需刷新 + 私有后台轮询 + 手动刷新）。
+    poll_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # 连续未取到新短信的轮询次数，用于把空闲号码的间隔推到窗口上限，减少流量。
+    idle_polls: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     last_sms_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)

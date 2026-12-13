@@ -1,6 +1,14 @@
-# kaoqySMS — 项目规范（v0.1.6 增补）
+# kaoqySMS — 项目规范（v0.1.7 增补）
 
-> 下列增补是 v0.1.6 的当前规范；后文为历史 v0.1.0 基线，冲突时以增补、[API](docs/API.md)和[部署指南](docs/DEPLOY.md)为准。不得把发放自有号码理解成绕过上游规则、代收或转售。
+> 下列增补是 v0.1.7 的当前规范；后文为历史 v0.1.0 基线，冲突时以增补、[API](docs/API.md)和[部署指南](docs/DEPLOY.md)为准。不得把发放自有号码理解成绕过上游规则、代收或转售。
+
+## v0.1.7 增补
+
+- **公开号码按需刷新**：`is_public=True` 且未分配的号码不得进入后台轮询队列。公开短信接口在访客请求时按 `public_refresh_interval`（默认 40 秒，最低 40）最多查询一次上游；间隔内或查询进行中返回已入库缓存，并保证并发不重复查询。`numbers.poll_count` 记录累计上游查询次数。
+- **私有号码密度**：后台只轮询 `owner_user_id IS NOT NULL` 的号码。高密度窗口 `sms_dense_start`–`sms_dense_end`（默认 6–23 点）使用 `sms_dense_min`–`sms_dense_max`（25–40 秒），其余时间使用 `sms_sparse_min`–`sms_sparse_max`（35–60 秒）；连续 `sms_idle_after` 轮没有新短信后按 `sms_idle_factor` 放宽，最高到窗口上限的倍数。
+- **代理**：`proxies.scheme` 支持 `socks5`/`http`/`https`。订阅导入必须解析机场常见格式（Clash YAML `proxies:`、Base64 URI 列表、纯文本），导入 SOCKS5 与 HTTP(S)，跳过并统计 ss/vmess/trojan 等不支持的协议。
+- **前台**：`GET /api/site/available-numbers` 免登录；`/shop` 可匿名浏览，兑换时才要求登录。公开目录在登录且持有私有号码时单列「我的私有号码」分组。
+- **OAuth 回调**：新增 `public_base_url`（站点公开地址），回调地址按“显式 redirect_uri → public_base_url → X-Forwarded-Proto/Host → request.base_url”生成，修复反代后的回调不符。
 
 ## v0.1.6 增补
 

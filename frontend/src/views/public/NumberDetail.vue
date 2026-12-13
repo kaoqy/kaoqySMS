@@ -38,7 +38,7 @@
               <RefreshButton :wait-seconds="seconds" :loading="inFlight" label="刷新短信" @refresh="loadSms" />
             </div>
           </header>
-          <p id="refresh-note" class="auto-note">短信由后台统一轮询，页面只读取已收到的短信。<span v-if="auto">通常每 {{ pollEvery }} 秒读取一次，页面隐藏时暂停。</span></p>
+          <p id="refresh-note" class="auto-note">公开号码按需查询上游（最快每 40 秒一次），其余时间读取已缓存短信。<span v-if="auto">通常每 {{ pollEvery }} 秒读取一次，页面隐藏时暂停。</span></p>
           <p v-if="limited" role="status" class="notice warn">
             <Icon name="clock" :size="16" />触发刷新频率限制。{{ auto ? '倒计时结束后会自动重试。' : '倒计时结束后可手动重试。' }}
           </p>

@@ -102,6 +102,15 @@
                 <p class="field-hint">至少包含 <code class="mono">openid</code>；获取邮箱需加入 <code class="mono">email</code>。</p>
               </div>
               <div class="settings-field form-wide">
+                <label class="field-label" for="settings-site-base">站点公开地址（推荐填写）</label>
+                <AppInput v-model="f.public_base_url" input-id="settings-site-base" mono
+                  placeholder="https://sms.example.com" ariaLabel="站点公开地址" described-by="settings-site-base-hint" />
+                <p id="settings-site-base-hint" class="field-hint">
+                  用于生成 OAuth 回调、邮件链接等对外地址。反向代理后若后台显示 http://127.0.0.1，
+                  填这里即可消除「回调地址不符」。留空则使用当前请求地址。
+                </p>
+              </div>
+              <div class="settings-field form-wide">
                 <label class="field-label" for="settings-oauth-redirect">回调地址（可选）</label>
                 <AppInput v-model="f.nodeloc_oauth_redirect_uri" input-id="settings-oauth-redirect" mono
                   placeholder="留空时使用当前站点的 /api/site/oauth/nodeloc/callback" ariaLabel="NodeLoc OAuth 回调地址" />
@@ -131,12 +140,31 @@
           </DeskSettingsSection>
 
           <DeskSettingsSection section-id="settings-schedule" index="05 / SCHEDULER" title="轮询与保活" description="设置后台查询间隔、每日保活和前台访问限流。">
+            <fieldset class="nested-fields">
+              <legend>私有号码轮询密度（上海时间）</legend>
+              <div class="form-grid">
+                <div class="settings-field"><span>高密度开始小时</span><AppNumber v-model="f.sms_dense_start" :min="0" :max="23" suffix="点" ariaLabel="高密度开始小时" /></div>
+                <div class="settings-field"><span>高密度结束小时</span><AppNumber v-model="f.sms_dense_end" :min="0" :max="24" suffix="点" ariaLabel="高密度结束小时" /></div>
+                <div class="settings-field"><span>高密度最短间隔</span><AppNumber v-model="f.sms_dense_min" :min="5" :max="600" suffix="秒" ariaLabel="高密度最短间隔（秒）" /></div>
+                <div class="settings-field"><span>高密度最长间隔</span><AppNumber v-model="f.sms_dense_max" :min="5" :max="900" suffix="秒" ariaLabel="高密度最长间隔（秒）" /></div>
+                <div class="settings-field"><span>低密度最短间隔</span><AppNumber v-model="f.sms_sparse_min" :min="5" :max="3600" suffix="秒" ariaLabel="低密度最短间隔（秒）" /></div>
+                <div class="settings-field"><span>低密度最长间隔</span><AppNumber v-model="f.sms_sparse_max" :min="5" :max="3600" suffix="秒" ariaLabel="低密度最长间隔（秒）" /></div>
+                <div class="settings-field"><span>空闲放宽倍数</span><AppNumber v-model="f.sms_idle_factor" :min="1" :max="4" suffix="倍" ariaLabel="空闲放宽倍数" /></div>
+                <div class="settings-field"><span>连续空闲阈值</span><AppNumber v-model="f.sms_idle_after" :min="1" :max="50" suffix="轮" ariaLabel="连续空闲放宽阈值" /></div>
+              </div>
+              <p class="faint hint">高密度时段内每个私有号码随机间隔 25–40 秒；其余时间 35–60 秒。连续多轮没有新短信的号码会逐步放宽，最高为窗口上限的倍数，空闲号码自动省流量。</p>
+            </fieldset>
+            <fieldset class="nested-fields">
+              <legend>公开号码按需刷新</legend>
+              <div class="form-grid">
+                <div class="settings-field"><span>最小查询间隔</span><AppNumber v-model="f.public_refresh_interval" :min="40" :max="3600" suffix="秒" ariaLabel="公开号码最小查询间隔（秒）" /></div>
+                <div class="settings-field"><span>订单轮询</span><AppNumber v-model="f.order_poll_interval" :min="10" :max="600" suffix="秒" ariaLabel="订单轮询间隔（秒）" /></div>
+              </div>
+              <p class="faint hint">公开号码不进入后台轮询队列：访客打开收件箱时才查询一次上游，间隔内与查询进行中都直接返回缓存。最低 40 秒。</p>
+            </fieldset>
             <div class="form-grid">
-              <div class="settings-field"><span>高频号码最快间隔</span><AppNumber v-model="f.sms_poll_interval" :min="5" :max="60" suffix="秒" ariaLabel="高频号码最快间隔（秒）" /></div>
-              <div class="settings-field"><span>订单轮询</span><AppNumber v-model="f.order_poll_interval" :min="10" :max="600" suffix="秒" ariaLabel="订单轮询间隔（秒）" /></div>
               <div class="settings-field"><span>前台限流</span><AppNumber v-model="f.public_rate_limit" :min="1" :max="60" suffix="次/分" ariaLabel="前台限流（次/分）" /></div>
             </div>
-            <p class="faint hint">后台按上海时间错峰扫描：白天 10–30 秒，00:00–05:00 为 30–60 秒。高频间隔是单号下限，不改变扫描周期。</p>
             <div class="switch-field"><span>启用每日保活</span><AppSwitch v-model="f.keepalive_enabled" ariaLabel="启用每日保活" /></div>
             <fieldset class="nested-fields">
               <legend>保活窗口 · UTC</legend>
@@ -237,7 +265,16 @@ interface SettingsForm {
   mail_base: string
   mail_admin_password: string
   mail_domain: string
-  sms_poll_interval: number
+  sms_dense_start: number
+  sms_dense_end: number
+  sms_dense_min: number
+  sms_dense_max: number
+  sms_sparse_min: number
+  sms_sparse_max: number
+  sms_idle_factor: number
+  sms_idle_after: number
+  public_refresh_interval: number
+  public_base_url: string
   order_poll_interval: number
   public_rate_limit: number
   keepalive_enabled: boolean
@@ -275,7 +312,16 @@ function emptySettings(): SettingsForm {
     mail_base: '',
     mail_admin_password: '',
     mail_domain: '',
-    sms_poll_interval: 5,
+    sms_dense_start: 6,
+    sms_dense_end: 23,
+    sms_dense_min: 25,
+    sms_dense_max: 40,
+    sms_sparse_min: 35,
+    sms_sparse_max: 60,
+    sms_idle_factor: 2,
+    sms_idle_after: 3,
+    public_refresh_interval: 40,
+    public_base_url: '',
     order_poll_interval: 10,
     public_rate_limit: 6,
     keepalive_enabled: true,
@@ -312,9 +358,14 @@ const snapshot = ref('')
 const secretsSet = ref({ mail_admin_password: false, nodeloc_oauth_client_secret: false })
 const savedBotTokenMask = ref('')
 const pwd = ref({ old: '', next: '' })
-const oauthCallback = computed(() => typeof window === 'undefined'
-  ? '/api/site/oauth/nodeloc/callback'
-  : `${window.location.origin}/api/site/oauth/nodeloc/callback`)
+const oauthCallback = computed(() => {
+  const base = f.value.public_base_url.trim()
+  if (base) return `${base.replace(/\/$/, '')}/api/site/oauth/nodeloc/callback`
+  if (f.value.nodeloc_oauth_redirect_uri) return f.value.nodeloc_oauth_redirect_uri
+  return typeof window === 'undefined'
+    ? '/api/site/oauth/nodeloc/callback'
+    : `${window.location.origin}/api/site/oauth/nodeloc/callback`
+})
 
 function parseSmsNumberIds(text: string): number[] | null {
   const ids = new Set<number>()
@@ -398,7 +449,16 @@ function buildValues(): Record<string, unknown> {
     mail_provider: f.value.mail_provider,
     mail_base: f.value.mail_base,
     mail_domain: f.value.mail_domain,
-    sms_poll_interval: f.value.sms_poll_interval,
+    sms_dense_start: f.value.sms_dense_start,
+    sms_dense_end: f.value.sms_dense_end,
+    sms_dense_min: f.value.sms_dense_min,
+    sms_dense_max: f.value.sms_dense_max,
+    sms_sparse_min: f.value.sms_sparse_min,
+    sms_sparse_max: f.value.sms_sparse_max,
+    sms_idle_factor: f.value.sms_idle_factor,
+    sms_idle_after: f.value.sms_idle_after,
+    public_refresh_interval: Math.max(40, Number(f.value.public_refresh_interval) || 40),
+    public_base_url: f.value.public_base_url.trim(),
     order_poll_interval: f.value.order_poll_interval,
     public_rate_limit: f.value.public_rate_limit,
     keepalive_enabled: f.value.keepalive_enabled,
@@ -455,7 +515,16 @@ async function load() {
     secretsSet.value.mail_admin_password = str(data, 'mail_admin_password', '') !== ''
     next.mail_domain = str(data, 'mail_domain', '')
 
-    next.sms_poll_interval = Math.max(5, Math.min(60, num(data, 'sms_poll_interval', 5)))
+    next.sms_dense_start = num(data, 'sms_dense_start', 6)
+    next.sms_dense_end = num(data, 'sms_dense_end', 23)
+    next.sms_dense_min = num(data, 'sms_dense_min', 25)
+    next.sms_dense_max = num(data, 'sms_dense_max', 40)
+    next.sms_sparse_min = num(data, 'sms_sparse_min', 35)
+    next.sms_sparse_max = num(data, 'sms_sparse_max', 60)
+    next.sms_idle_factor = num(data, 'sms_idle_factor', 2)
+    next.sms_idle_after = num(data, 'sms_idle_after', 3)
+    next.public_refresh_interval = num(data, 'public_refresh_interval', 40)
+    next.public_base_url = str(data, 'public_base_url', '')
     next.order_poll_interval = num(data, 'order_poll_interval', 10)
     next.public_rate_limit = num(data, 'public_rate_limit', 6)
     next.keepalive_enabled = bool(data, 'keepalive_enabled', true)
@@ -504,6 +573,11 @@ async function save() {
   const oauthRedirect = f.value.nodeloc_oauth_redirect_uri.trim()
   const oauthScopes = f.value.nodeloc_oauth_scopes.trim().split(/\s+/).filter(Boolean)
   const oauthEnabled = f.value.nodeloc_oauth_enabled
+  const publicBase = f.value.public_base_url.trim()
+  if (publicBase && !/^https?:\/\/[^/]+$/i.test(publicBase)) {
+    saveError.value = '站点公开地址应为 http(s)://域名[:端口]，不要带路径。'
+    return
+  }
   try {
     if (oauthIssuer && (new URL(oauthIssuer).protocol !== 'https:' || new URL(oauthIssuer).pathname !== '/')) throw new Error('issuer')
     if (oauthRedirect && !/^https?:\/\//.test(oauthRedirect)) throw new Error('redirect')

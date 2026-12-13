@@ -57,11 +57,12 @@ def admin_client(client):
 @pytest.fixture(autouse=True)
 def _reset_state(monkeypatch):
     from backend.app.routers import public
-    from backend.app.traffic import RateLimiter, RefreshCache
+    from backend.app.traffic import RateLimiter
 
     settings_store.invalidate()
     monkeypatch.setattr(public, "rate_limiter", RateLimiter())
-    monkeypatch.setattr(public, "_cache", RefreshCache(5))
+    from backend.app.services import sms as sms_service
+    sms_service.reset_public_throttle()
     yield
     settings_store.invalidate()
 

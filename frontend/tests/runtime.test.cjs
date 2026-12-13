@@ -125,8 +125,10 @@ test('new route components compile and resolve with the expected role guards', a
     assert.equal(router.currentRoute.value.name, name)
     assert.equal(doc.title, `${title} · kaoqySMS`)
   }
-  await go('/shop', 'siteLogin', '站点登录')
-  assert.equal(router.currentRoute.value.query.next, '/shop')
+  // 兑换目录公开可浏览；兑换动作在页面内再要求登录。
+  await go('/shop', 'siteShop', '号码兑换')
+  await go('/me', 'siteLogin', '站点登录')
+  assert.equal(router.currentRoute.value.query.next, '/me')
   await go('/register', 'siteRegister', '注册站点账号')
   site.active = true
   await go('/login', 'siteMe', '我的后台')

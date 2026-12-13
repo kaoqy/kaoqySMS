@@ -9,7 +9,7 @@ import httpx
 from ..models import Proxy
 from ..security import decrypt
 
-PROXY_SCHEME = "socks5"
+PROXY_SCHEMES = {"socks5", "http", "https"}
 _HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.IGNORECASE | re.ASCII)
 
 
@@ -50,8 +50,8 @@ def _valid_credential(value: str) -> bool:
 
 def validated_host(scheme: str, host: str, port: int,
                    username: str | None, password: str | None) -> str:
-    if scheme != PROXY_SCHEME:
-        raise ProxyConfigError("只支持 SOCKS5 代理")
+    if scheme not in PROXY_SCHEMES:
+        raise ProxyConfigError("只支持 SOCKS5 或 HTTP(S) 代理")
     normalized = normalize_host(host)
     if type(port) is not int or not 1 <= port <= 65535:
         raise ProxyConfigError("代理端口须为 1–65535 之间的整数")
@@ -80,7 +80,8 @@ def http_proxy(proxy: Proxy) -> httpx.Proxy:
     authority = f"[{host}]" if ":" in host else host
     # Keep credentials out of URLs, including in failures and HTTP request logs.
     auth = (proxy.username, password) if proxy.username is not None and password is not None else None
+    scheme = proxy.scheme if proxy.scheme in PROXY_SCHEMES else "socks5"
     try:
-        return httpx.Proxy(f"{PROXY_SCHEME}://{authority}:{proxy.port}", auth=auth)
+        return httpx.Proxy(f"{scheme}://{authority}:{proxy.port}", auth=auth)
     except (ValueError, httpx.InvalidURL):
         raise ProxyConfigError("代理地址无效，请检查主机和端口") from None

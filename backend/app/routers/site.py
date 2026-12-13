@@ -115,7 +115,7 @@ def nodeloc_oauth_start(request: Request, next: str = "/me", db: Session = Depen
     if config is None:
         _error(404, "OAUTH_DISABLED", "管理员尚未启用 NodeLoc 登录")
     _rate(f"oauth-start:{_ip(request)}", 20, 600)
-    redirect_uri = oauth.redirect_uri(config, str(request.base_url))
+    redirect_uri = oauth.redirect_uri(config, oauth.request_base(request))
     state, verifier, nonce = oauth.begin(db, config, redirect_uri, next)
     response = RedirectResponse(oauth.authorization_url(config, redirect_uri, state, verifier, nonce),
                                 status_code=302)
@@ -254,9 +254,11 @@ def change_password(body: SitePasswordIn, response: Response, db: Session = Depe
 
 
 @router.get("/available-numbers")
-def available_numbers(country: str | None = Query(None, max_length=8), page: int = Query(1, ge=1, le=1_000_000),
-                      size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db),
-                      _: User = Depends(current_user_ready)):
+def available_numbers(request: Request, country: str | None = Query(None, max_length=8),
+                      page: int = Query(1, ge=1, le=1_000_000),
+                      size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db)):
+    """兑换目录不要求登录；只返回脱敏信息，兑换时再校验站点会话。"""
+    _rate(f"site-shop:{_ip(request)}", 60)
     filters = redemptions.pool_filter(shanghai_now(), 30)
     countries = [c for (c,) in (db.query(Number.country_code).filter(*filters)
                                 .distinct().order_by(Number.country_code).all())]
@@ -284,7 +286,6 @@ def redeem(body: RedeemIn, request: Request, db: Session = Depends(get_db), user
         _error(409, "CONFLICT", "号码状态已变化，请重新选择")
     except OperationalError:
         fail(503, "BUSY", "兑换暂时不可用，请稍后重试", headers={**NO_STORE, "Retry-After": "2"})
-    sms.mark_access(output["number_id"])
     return {"ok": True, "data": output}
 
 
@@ -338,8 +339,7 @@ def my_sms(number_id: int, limit: int = Query(50, ge=1, le=200),
     _require_entitlement(number, now)
     _rate(f"site-inbox:{user.id}", 12)
     if number.effective_status(now) == "active":
-        sms.mark_access(number_id)
-    return _inbox(db, user, number, limit)
+        return _inbox(db, user, number, limit)
 
 
 @router.post("/my/numbers/{number_id}/refresh")
@@ -376,7 +376,6 @@ def renew_number(number_id: int, body: NumberRenewIn, background: BackgroundTask
         _error(409, "CONFLICT", "号码状态已变化，请重试")
     except OperationalError:
         fail(503, "BUSY", "续期暂时不可用，请稍后重试", headers={**NO_STORE, "Retry-After": "2"})
-    sms.mark_access(number_id)
     background.add_task(notify.renewal_requested, output["phone_display"], user.username,
                         output["entitlement_days"], output.get("expire_at") or "")
     return {"ok": True, "data": output}

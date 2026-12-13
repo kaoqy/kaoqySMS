@@ -2,9 +2,9 @@
   <section class="proxy-sheet" aria-labelledby="proxy-title" :aria-busy="loading">
     <header class="proxy-head">
       <div>
-        <p class="eyebrow">SOCKS5 / KITESIM</p>
+        <p class="eyebrow">PROXY / KITESIM</p>
         <h2 id="proxy-title" ref="proxyTitle" class="section-title" tabindex="-1">代理清单</h2>
-        <p class="faint intro">在账号详情中绑定代理。绑定后连接失败时不会改为直连。</p>
+        <p class="faint intro">SOCKS5 或 HTTP(S) 出口；在账号详情中绑定。连接失败时不会改为直连。</p>
       </div>
       <div class="proxy-actions">
         <AppButton size="sm" variant="outline" :loading="loading" @click="load(page)">
@@ -23,14 +23,14 @@
       <template #action><AppButton size="sm" variant="outline" @click="load(page)">重试</AppButton></template>
     </DeskState>
     <DeskState v-else-if="loading && !rows.length" kind="loading" icon="clock" title="正在读取代理…" />
-    <DeskState v-else-if="!rows.length" icon="server" title="尚无代理" hint="新增并测试一个受信任的 SOCKS5 代理，再到账号详情中绑定。" />
+    <DeskState v-else-if="!rows.length" icon="server" title="尚无代理" hint="新增或订阅导入 SOCKS5 / HTTP(S) 代理，再到账号详情中绑定。" />
     <template v-else>
       <div class="proxy-columns eyebrow" aria-hidden="true"><span>代理 / 地址</span><span>状态 / 认证</span><span>操作</span></div>
       <ul class="proxy-list" role="list">
         <li v-for="proxy in rows" :key="proxy.id" class="proxy-row">
           <div class="identity">
             <h3>{{ proxy.name }} <span class="faint mono ref-id">#{{ proxy.id }}</span></h3>
-            <p class="faint mono endpoint">{{ proxyEndpoint(proxy) }}</p>
+            <p class="faint mono endpoint"><span class="scheme-tag">{{ proxySchemeLabel(proxy) }}</span> {{ proxyEndpoint(proxy) }}</p>
             <p v-if="proxy.note" class="faint row-note">{{ proxy.note }}</p>
           </div>
           <div class="proxy-meta">
@@ -63,12 +63,29 @@
     </template>
   </section>
 
-  <AppModal :model-value="showEditor" :close-on-backdrop="!saving" :title="editing ? '编辑 SOCKS5 代理' : '新增 SOCKS5 代理'"
+  <AppModal :model-value="showEditor" :close-on-backdrop="!saving" :title="editing ? '编辑代理' : '新增代理'"
     subtitle="请只填写受信任的代理地址。" @update:model-value="(open) => { if (!saving) showEditor = open }">
     <form v-if="showEditor" class="proxy-form" @submit.prevent="save">
       <div class="form-field">
         <label for="proxy-name">名称</label>
         <AppInput v-model="draft.name" input-id="proxy-name" placeholder="例如：工作室出口" :maxlength="80" required :disabled="saving" />
+      </div>
+      <div class="field-grid">
+        <div class="form-field">
+          <label for="proxy-scheme">协议</label>
+          <select id="proxy-scheme" v-model="draft.scheme" class="proxy-select" :disabled="saving">
+            <option value="socks5">SOCKS5</option>
+            <option value="http">HTTP</option>
+            <option value="https">HTTPS</option>
+          </select>
+        </div>
+        <div class="form-field">
+          <label for="proxy-status">状态</label>
+          <select id="proxy-status" v-model="draft.status" class="proxy-select" :disabled="saving">
+            <option value="active">启用</option>
+            <option value="disabled">停用</option>
+          </select>
+        </div>
       </div>
       <div class="field-grid endpoint-grid">
         <div class="form-field">
@@ -81,13 +98,6 @@
         </div>
       </div>
       <div class="field-grid">
-        <div class="form-field">
-          <label for="proxy-status">状态</label>
-          <select id="proxy-status" v-model="draft.status" class="proxy-select" :disabled="saving">
-            <option value="active">启用</option>
-            <option value="disabled">停用</option>
-          </select>
-        </div>
         <div class="form-field">
           <label for="proxy-auth">认证</label>
           <select id="proxy-auth" v-model="draft.auth" class="proxy-select" :disabled="saving">
@@ -120,7 +130,7 @@
     </form>
   </AppModal>
 
-  <AppModal :model-value="showSubscription" title="从 SOCKS 订阅导入" subtitle="粘贴订阅地址，服务端解析后加入代理清单。"
+  <AppModal :model-value="showSubscription" title="从订阅导入代理" subtitle="粘贴机场／代理服务商订阅地址，服务端解析 SOCKS5 与 HTTP(S) 线路。"
     :close-on-backdrop="!importing" @update:model-value="(open) => { if (!importing) showSubscription = open }">
     <form class="proxy-form" @submit.prevent="importSubscription">
       <div class="form-field">
@@ -128,7 +138,11 @@
         <AppInput v-model="subscriptionUrl" input-id="proxy-subscription-url" type="text" mono
           placeholder="https://example.com/subscribe?token=…" :maxlength="2048" required :disabled="importing" />
       </div>
-      <p class="faint form-hint">支持每行一个 <code class="mono">socks5://user:pass@host:port#名称</code>，也支持 Base64 编码的订阅内容；重复代理会跳过。订阅 URL 可能含凭据，请只使用可信地址。</p>
+      <p class="faint form-hint">
+        支持 Clash / mihomo YAML、Base64 与纯文本订阅，解析其中的 <code class="mono">socks5://</code>、
+        <code class="mono">http://</code>、<code class="mono">https://</code> 线路；ss / vmess / trojan 等协议会跳过。
+        重复代理自动跳过。订阅 URL 可能含凭据，请只使用可信地址。
+      </p>
       <p v-if="subscriptionError" class="notice bad" role="alert">{{ subscriptionError }}</p>
       <div class="proxy-actions form-actions">
         <AppButton :disabled="importing" @click="showSubscription = false">取消</AppButton>
@@ -157,7 +171,7 @@ import AppModal from '@/components/AppModal.vue'
 import DeskState from '@/components/admin/DeskState.vue'
 import Icon from '@/components/Icon.vue'
 import { apiDelete, apiGet, apiPatch, apiPost, ApiError } from '@/api/client'
-import { type AdminProxy, type ProxyStatus, type ProxySubscriptionResult, type ProxyTestResult, proxyEndpoint } from '@/api/proxyTypes'
+import { type AdminProxy, type ProxyStatus, type ProxySubscriptionResult, type ProxyTestResult, proxyEndpoint, proxySchemeLabel } from '@/api/proxyTypes'
 import type { Paged } from '@/api/types'
 
 const message = useMessage()
@@ -188,7 +202,8 @@ let listVersion = 0
 type AuthMode = 'keep' | 'none' | 'replace'
 function makeDraft(proxy?: AdminProxy) {
   return {
-    name: proxy?.name ?? '', host: proxy?.host ?? '', port: proxy ? String(proxy.port) : '',
+    name: proxy?.name ?? '', scheme: proxy?.scheme ?? 'socks5',
+    host: proxy?.host ?? '', port: proxy ? String(proxy.port) : '',
     status: (proxy?.status ?? 'active') as ProxyStatus, note: proxy?.note ?? '',
     auth: (proxy?.has_auth ? 'keep' : 'none') as AuthMode, username: '', password: '',
   }
@@ -243,7 +258,10 @@ async function importSubscription() {
   try {
     const result = await apiPost<ProxySubscriptionResult>('/admin/proxies/subscription', { url })
     showSubscription.value = false
-    message.success(`已导入 ${result.imported} 个代理，跳过 ${result.skipped} 个`)
+    const parts = [`已导入 ${result.imported} 个代理`]
+    if (result.skipped) parts.push(`跳过 ${result.skipped} 个`)
+    if (result.unsupported) parts.push(`其中 ${result.unsupported} 个协议不受支持`)
+    message.success(parts.join('，'))
     await load(1)
   } catch (err) {
     subscriptionError.value = errorText(err, '订阅解析失败，请检查地址和内容。')
@@ -282,6 +300,7 @@ async function save() {
   const note = entry.note.trim() || null
   const request = {
     ...(!target || target.name !== name ? { name } : {}),
+    ...(!target || target.scheme !== entry.scheme ? { scheme: entry.scheme } : {}),
     ...(!target || target.host !== host ? { host } : {}),
     ...(!target || target.port !== port ? { port } : {}),
     ...(!target || target.status !== entry.status ? { status: entry.status } : {}),
@@ -367,6 +386,7 @@ onMounted(() => { void load(1) })
 .identity h3 { font-size: var(--fs-15, 15px); }
 .ref-id { margin-inline-start: 4px; font-weight: 400; }
 .auth-state, .endpoint, .row-note { margin-top: 4px; }
+.scheme-tag { display: inline-block; margin-right: 5px; padding: 1px 5px; border-radius: var(--r-xs); background: var(--acc-soft); color: var(--acc); font-size: var(--fs-10); font-weight: 700; letter-spacing: .04em; }
 .intro, .proxy-meta, .endpoint, .row-note, .ref-id, .proxy-pager, .form-hint { font-size: var(--fs-13, 13px); }
 .test-result { grid-column: 1 / -1; }
 .proxy-form { display: grid; gap: 12px; }

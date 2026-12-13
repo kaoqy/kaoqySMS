@@ -102,8 +102,39 @@ def load_config() -> OAuthConfig | None:
     return OAuthConfig(issuer, client_id, client_secret, scopes, redirect)
 
 
+def normalize_public_base(value: str) -> str:
+    text = (value or "").strip().rstrip("/")
+    if not text:
+        return ""
+    parts = urlsplit(text)
+    if (parts.scheme not in ("http", "https") or not parts.hostname or parts.username
+            or parts.password or parts.query or parts.fragment
+            or parts.path not in ("", "/")):
+        raise ValueError("站点公开地址必须是 http(s) 站点根地址")
+    return text
+
+
 def redirect_uri(config: OAuthConfig, request_base: str) -> str:
-    return config.redirect_uri or f"{request_base.rstrip('/')}/api/site/oauth/nodeloc/callback"
+    """回调地址优先级：显式配置 > 站点公开地址 > 反向代理头 > 请求地址。
+
+    反代后 ``request.base_url`` 常是 http://127.0.0.1:8000，与 NodeLoc 应用里登记的
+    https 域名不一致；优先使用管理员填写的公开地址即可消除 mismatch。
+    """
+    if config.redirect_uri:
+        return config.redirect_uri
+    configured = normalize_public_base(str(settings_store.get("public_base_url", "") or ""))
+    base = configured or request_base
+    return f"{base.rstrip('/')}/api/site/oauth/nodeloc/callback"
+
+
+def request_base(request) -> str:
+    """在反向代理后尽量还原对外地址；未配置公开地址时使用。"""
+    headers = request.headers
+    proto = (headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    host = (headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    if proto in ("http", "https") and host:
+        return f"{proto}://{host}"
+    return str(request.base_url)
 
 
 def _pkce(verifier: str) -> str:

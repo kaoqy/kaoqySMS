@@ -91,6 +91,7 @@
               <span class="cell-label">前台公开</span>
               <span v-if="n.owner_user_id != null" class="faint secondary">已兑换 · 私有</span>
               <NumberVisibility :model-value="n.is_public" :phone="formatPhone(n.phone_number, n.phone_display)" :available="n.status === 'active' && n.owner_user_id == null" :disabled="loading || toggling !== null" @update:model-value="(value) => toggle(n, value)" />
+              <span class="faint secondary poll-count">查询 <strong class="mono">{{ n.poll_count || 0 }}</strong> 次</span>
             </div>
             <p v-if="n.needs_upstream_renewal" class="row-error row-warning">
               <Icon name="alert" :size="15" /> <span>{{ n.renewal_hint }}</span>
@@ -300,6 +301,7 @@ onMounted(load)
   line-height: 1.3;
 }
 .secondary { display: block; margin-top: 3px; font-size: var(--fs-12, 12px); }
+.poll-count { font-size: var(--fs-11, 11px); }
 .cell-label {
   display: block;
   width: 1px;
@@ -324,7 +326,8 @@ onMounted(load)
   .registry-sheet { --ledger-cols: repeat(3, minmax(0, 1fr)); }
   .number-columns { display: none; }
   .number-identity { grid-column: 1 / -1; }
-  .cell-label {
+  .poll-count { font-size: var(--fs-11, 11px); }
+.cell-label {
     position: static;
     width: auto;
     height: auto;
@@ -341,7 +344,8 @@ onMounted(load)
 @container (max-width: 460px) {
   .registry-sheet { --ledger-cols: minmax(0, 1.4fr) minmax(0, 1fr); }
   .number-public { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .number-public .cell-label { margin: 0; }
+  .number-public .poll-count { font-size: var(--fs-11, 11px); }
+.cell-label { margin: 0; }
   .number-actions { padding-top: 8px; border-top: 1px solid var(--line); }
 }
 

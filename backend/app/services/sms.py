@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 import time
-from collections import OrderedDict
 from datetime import timezone
 from threading import Lock
 
@@ -13,48 +12,28 @@ from sqlalchemy.orm import Session
 from ..db import begin_serial_write
 from ..expiry import is_expired, parse_upstream_time, service_expiry, shanghai_now, storage_time
 from ..models import Account, Number, NumberStatus, Sms, UserRedemption
-from ..schedule import PollPlan
-from . import account_ops, notify, settings_store
+from ..schedule import PollPlan, windows_from_settings
+from . import account_ops, notify
 from .kitesim import ApiError, upstream_cooldown_remaining
 
 log = logging.getLogger("kaoqysms.sms")
 
-_HOT_TTL = 900.0
-_hot: OrderedDict[int, float] = OrderedDict()  # number_id -> last access monotonic
-_hot_lock = Lock()
 _poll_lock = Lock()
 _polling: set[int] = set()
 _sweep_lock = Lock()
 _plan = PollPlan()
-_SWEEP_BUDGET = 8  # 只处理最早到期的一小批，避免启动/冷却后全量扎堆。
-
-
-def _prune_hot(now: float) -> None:
-    while _hot and now - next(iter(_hot.values())) >= _HOT_TTL:
-        _hot.popitem(last=False)
-
-
-def mark_access(number_id: int) -> None:
-    with _hot_lock:
-        now = time.monotonic()
-        _prune_hot(now)
-        _hot[number_id] = now
-        _hot.move_to_end(number_id)
-
-
-def is_hot(number_id: int) -> bool:
-    with _hot_lock:
-        _prune_hot(time.monotonic())
-        return number_id in _hot
+_SWEEP_MIN_BUDGET = 4
+_SWEEP_MAX_BUDGET = 32  # 单轮上限；仍被全局上游节流器封顶，避免冷却后全量扎堆。
 
 
 def restart_schedule(number_id: int) -> None:
     """手动刷新后让该号码的后台轮询从当前时刻重新开始计算。"""
-    limits = {
-        "hot_min": settings_store.get_int("sms_poll_interval", 5),
-        "idle_max": settings_store.get_int("sms_poll_idle_interval", 60),
-    }
-    _plan.restart(number_id, time.monotonic(), night=shanghai_now().hour < 5, **limits)
+    _plan.restart(number_id, time.monotonic(), windows_from_settings())
+
+
+def forget_schedule(number_id: int) -> None:
+    """号码不再需要后台轮询（例如转为公开）时移除排期。"""
+    _plan.drop(number_id)
 
 
 def request_refresh(db: Session, number: Number) -> dict:
@@ -75,10 +54,48 @@ def request_refresh(db: Session, number: Number) -> dict:
     if busy:
         restart_schedule(number_id)
         return {"refreshed": False, "added": 0, "reason": "busy", "retry_after": 3}
-    mark_access(number_id)
     added = fetch_and_store(db, number)
     restart_schedule(number_id)
     return {"refreshed": True, "added": added, "reason": None, "retry_after": 0}
+
+
+_public_guard = Lock()
+_public_inflight: set[int] = set()
+_public_last: dict[int, float] = {}
+
+
+def public_refresh(db: Session, number: Number, interval: int) -> dict:
+    """公开号码按需刷新：同一号码至少间隔 ``interval`` 秒才访问上游。
+
+    返回 ``refreshed`` 表示本次是否真的查询了上游；查询进行中或未到间隔时
+    调用方应直接返回已入库的缓存结果。
+    """
+    number_id = number.id
+    interval = max(1, int(interval))
+    now = time.monotonic()
+    with _public_guard:
+        if number_id in _public_inflight:
+            return {"refreshed": False, "added": 0, "reason": "busy", "retry_after": interval}
+        last = _public_last.get(number_id)
+        if last is not None and now - last < interval:
+            return {"refreshed": False, "added": 0, "reason": "cached",
+                    "retry_after": max(1, int(interval - (now - last) + 0.999))}
+        _public_inflight.add(number_id)
+        # 先占位，失败也不会在同一窗口内反复打上游。
+        _public_last[number_id] = now
+    try:
+        added = fetch_and_store(db, number, notify_new=False)
+    finally:
+        with _public_guard:
+            _public_inflight.discard(number_id)
+    return {"refreshed": True, "added": added, "reason": None, "retry_after": interval}
+
+
+def reset_public_throttle() -> None:
+    """测试/维护用：清空公开号码的刷新节流。"""
+    with _public_guard:
+        _public_inflight.clear()
+        _public_last.clear()
 
 
 def fetch_and_store(db: Session, number: Number, kite=None, notify_new: bool = True) -> int:
@@ -166,6 +183,9 @@ def _fetch_and_store(db: Session, number: Number, kite, notify_new: bool) -> int
 
     number.last_polled_at = account_ops.utcnow()
     number.last_error = None
+    # 只统计真正发出并成功解析的上游查询，便于后台观察轮询成本。
+    number.poll_count = (number.poll_count or 0) + 1
+    number.idle_polls = 0 if added else min(50, (number.idle_polls or 0) + 1)
     if added:
         number.sms_count = (number.sms_count or 0) + len(added)
         number.last_sms_at = account_ops.utcnow()
@@ -180,43 +200,52 @@ def _fetch_and_store(db: Session, number: Number, kite, notify_new: bool) -> int
     return len(added)
 
 
-def poll_hot(db: Session) -> int:
-    """按号码错峰，只串行抓取已到期的一小批；仍使用同一全局上游节流器。"""
+def poll_private(db: Session) -> int:
+    """只为已分配的私有号码排期；公开号码完全按需刷新，不占后台配额。"""
     if not _sweep_lock.acquire(blocking=False):
         return 0
     try:
         now = shanghai_now()
-        eligible = (db.query(Number.id)
-                    .filter(Number.status == NumberStatus.active.value, Number.order_id.is_not(None),
+        eligible = (db.query(Number.id, Number.idle_polls)
+                    .filter(Number.status == NumberStatus.active.value,
+                            Number.order_id.is_not(None),
+                            Number.owner_user_id.is_not(None),
                             or_(Number.expire_at.is_(None), Number.expire_at > storage_time(now)))
                     .all())
         db.rollback()  # 不在上游 I/O 期间持有候选列表的读快照。
         clock = time.monotonic()
-        with _hot_lock:
-            _prune_hot(clock)
-            numbers = {number_id: number_id in _hot for (number_id,) in eligible}
-        limits = {
-            "hot_min": settings_store.get_int("sms_poll_interval", 5),
-            "idle_max": settings_store.get_int("sms_poll_idle_interval", 60),
-        }
-        due = _plan.due(clock, numbers, night=now.hour < 5, **limits)
+        windows = windows_from_settings()
+        numbers = {number_id: min(50, idle or 0) for number_id, idle in eligible}
+        due = _plan.due(clock, numbers, windows, at=now)
+        # 号码越多，单轮处理越多，但仍受上限与上游节流保护。
+        budget = min(_SWEEP_MAX_BUDGET, max(_SWEEP_MIN_BUDGET, len(numbers) // 2))
         total = 0
-        for number_id in due[:_SWEEP_BUDGET]:
+        for number_id in due[:budget]:
             if upstream_cooldown_remaining():
                 break
             try:
                 number = db.get(Number, number_id, populate_existing=True)
-                if number is not None:
+                if number is not None and number.owner_user_id is not None:
                     total += fetch_and_store(db, number)
             except Exception as exc:
                 db.rollback()
                 log.warning("轮询异常 number=%s (%s)", number_id, type(exc).__name__)
             finally:
                 db.rollback()
-                _plan.finished(number_id, time.monotonic(), night=shanghai_now().hour < 5, **limits)
+                idle = _idle_polls(db, number_id)
+                _plan.finished(number_id, time.monotonic(), windows, at=shanghai_now(), idle_polls=idle)
         return total
     finally:
         _sweep_lock.release()
+
+
+def _idle_polls(db: Session, number_id: int) -> int:
+    value = (db.query(Number.idle_polls).filter(Number.id == number_id).scalar())
+    return min(50, value or 0)
+
+
+# 兼容旧调用点与外部脚本。
+poll_hot = poll_private
 
 
 def expire_stale(db: Session) -> int:

@@ -32,11 +32,13 @@ POST /api/public/setup
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/public/health` | 健康检查 |
-| GET | `/api/public/numbers` | 公开号码列表（60 次/分/IP） |
-| GET | `/api/public/numbers/{slug}` | 号码详情（与列表条目同结构） |
-| GET | `/api/public/numbers/{slug}/sms?limit=50` | 短信（默认 **6 次/分/IP**，计入缓存命中；5 秒服务端缓存） |
+| GET | `/api/public/numbers` | 公开号码列表（60 次/分/IP），只读库 |
+| GET | `/api/public/numbers/{slug}` | 号码详情（与列表条目同结构），只读库 |
+| GET | `/api/public/numbers/{slug}/sms?limit=50` | 短信（默认 **6 次/分/IP**）；按需刷新上游，同一号码最短 40 秒一次 |
 
-只返回已公开、未分配且有效的号码；**所有页面请求只读本地数据库，绝不当场抓取短信**。达到已知截止时间或取消公开后，详情及短信接口返回 404；未知到期时间不等于过期。公开号码相关响应使用 `Cache-Control: no-store`，不影响服务端内部缓存。被限流时响应为 HTTP `429 RATE_LIMITED`，`Retry-After` 头给出等待秒数。
+只返回已公开、未分配且有效的号码。列表与详情只读本地数据库；**短信接口在需要时当场向上游查询一次**，两次查询至少间隔 `public_refresh_interval`（默认 40 秒，最低 40），间隔内或查询正在进行时直接返回已入库缓存，因此并发访客不会重复请求上游。达到已知截止时间或取消公开后，详情及短信接口返回 404；未知到期时间不等于过期。公开号码相关响应使用 `Cache-Control: no-store`。被限流时响应为 HTTP `429 RATE_LIMITED`，`Retry-After` 头给出等待秒数。
+
+公开号码不进入后台轮询队列；号码记录中的 `poll_count` 累计其上游查询次数，管理端可查看。
 
 `/api/public/numbers` 响应：
 
@@ -56,7 +58,8 @@ POST /api/public/setup
   "expired":false,"expiring_soon":true},
  "items":[{"id":8231,"sender":"+14165550100","content":"Your code is 48213",
            "code":"48213","send_time":"2026-12-12 09:31:02"}],
- "total":12,"cached":false,"fetched_at":"2026-12-12T01:32:00+00:00","next_refresh_after":10}}
+ "total":12,"cached":false,"refreshed":true,"fetched_at":"2026-12-12T01:32:00+00:00",
+ "next_refresh_after":40}}
 ```
 
 `total` 是全部已存条数；`items` 受 `limit` 限制。短信详情的 `next_refresh_after` 至少 10 秒，结合 IP 剩余配额计算，与上游冷却无关；公开目录列表使用独立的 60 次/分限额，建议间隔可低至 2 秒。`fetched_at` 是本地读取时刻（缓存命中时保留快照时刻），不代表上游送达。
@@ -147,7 +150,7 @@ POST /api/public/setup
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/admin/numbers?page=&size=&status=&public=&owner=&renewal=&q=` | 列表；`owner=owned\|free`，`renewal=true` 仅返回用户使用期超过上游或上游已到期的号码 |
+| GET | `/api/admin/numbers?page=&size=&status=&public=&owner=&renewal=&q=` | 列表；每条含 `poll_count`（累计上游查询次数）；`owner=owned\|free`，`renewal=true` 仅返回用户使用期超过上游或上游已到期的号码 |
 | GET | `/api/admin/numbers/{id}` | 详情（含订单 + 短信预览） |
 | PATCH | `/api/admin/numbers/{id}` | `{is_public?,label?}` |
 | DELETE | `/api/admin/numbers/{id}` | 释放（仅 expired/released） |
@@ -210,7 +213,9 @@ POST /api/public/setup
 `site_register_daily_limit`、`site_register_hourly_limit`、`nodeloc_oauth_enabled`、
 `nodeloc_oauth_issuer`、`nodeloc_oauth_client_id`、`nodeloc_oauth_client_secret`、
 `nodeloc_oauth_scopes`、`nodeloc_oauth_redirect_uri`、`mcp_enabled`、`mcp_refresh_limit`、
-`mcp_refresh_interval`、`site_api_key_limit`、`renewal_reminder_enabled`。未启用
+`mcp_refresh_interval`、`site_api_key_limit`、`renewal_reminder_enabled`、`public_base_url`、
+`sms_dense_start`、`sms_dense_end`、`sms_dense_min`、`sms_dense_max`、`sms_sparse_min`、
+`sms_sparse_max`、`sms_idle_factor`、`sms_idle_after`、`public_refresh_interval`。未启用
 `nodeloc_oauth_enabled` 时，OAuth 的 Issuer/Scopes/Client ID/Secret 允许留空，以便保存其它设置；
 显式启用时才要求完整凭据。
 
@@ -228,7 +233,7 @@ POST /api/public/setup
 | GET | `/api/site/oauth/nodeloc/start?next=/me` | 302 跳转 NodeLoc 授权页；生成一次性 state、nonce 与 PKCE，`next` 只接受 `/me` 或 `/shop` |
 | GET | `/api/site/oauth/nodeloc/callback` | NodeLoc 回调：服务端交换授权码、验证 ID Token，设置站点 Cookie 后 303 到 `/set-password` 或 `next`；失败重定向 `/login?oauth_error=...` |
 | POST | `/api/site/complete-password` | 首次 OAuth 用户 `{new_password}`；设密后 `password_set=true`，轮换站点会话 |
-| GET | `/api/site/available-numbers?country=&page=&size=` | 仅未分配、未公开、仍生效且**上游真实剩余大于 30 天**的号码；返回 `id`（不透明 slug）、`phone_masked`、`country_code`、`package_id` 与分页、`countries`。**不返回任何 KiteSim 到期时间**；隐藏末四位、无完整号码 |
+| GET | `/api/site/available-numbers?country=&page=&size=` | **无需登录**；仅未分配、未公开、仍生效且**上游真实剩余大于 30 天**的号码；返回 `id`（不透明 slug）、`phone_masked`、`country_code`、`package_id` 与分页、`countries`。**不返回任何 KiteSim 到期时间**；隐藏末四位、无完整号码 |
 | POST | `/api/site/redeem` | `{code,number_id}`（兑换清单 `id`），一次事务分配预付号码；成功返回 `number_id,phone_display,expire_at,entitlement_days,sms_count,order_no,already_redeemed`。这里的 `expire_at` 是**站点使用期**，不是上游到期时间；不下上游订单 |
 | POST | `/api/site/my/numbers/{id}/renew` | `{code}`，用新兑换码延长同上号码的站点使用期；返回 `expire_at,entitlement_days,already_renewed`。上游服务已结束返回 409 `UPSTREAM_INACTIVE`；同码重放不重复延长 |
 | GET | `/api/site/my/numbers` | 仅该用户的号码，返回完整号码、`status`、站点使用期（`expire_at,days_left,remaining_seconds,expired,expiring_soon`）、`entitlement_active`、`service_state`（`ok`/`ended`）、`renewable` 和归属期短信数；不含上游日期 |
@@ -254,10 +259,10 @@ POST /api/public/setup
 | POST | `/api/admin/site-users/{id}/unbind-oauth` | 解除 NodeLoc 绑定；未设置站点密码的账号返回 409 |
 | GET | `/api/admin/api-keys?q=&state=&page=&size=` | 全部用户 API Key；只返回前缀、号码范围与使用计数 |
 | DELETE | `/api/admin/api-keys/{id}` | 管理员撤销任意用户的 Key |
-| GET / POST | `/api/admin/proxies` | SOCKS5 清单 / 创建（`name,host,port,username?,password?,status?,note?`），响应仅含 `has_auth`，不返回凭据 |
+| GET / POST | `/api/admin/proxies` | 代理清单 / 创建（`name,scheme,host,port,username?,password?,status?,note?`）；`scheme` 支持 `socks5`/`http`/`https`，响应仅含 `has_auth`，不返回凭据 |
 | PATCH / DELETE | `/api/admin/proxies/{id}` | 更新 / 删除，已绑定的代理必须先解绑 |
 | POST | `/api/admin/proxies/{id}/test` | 连接固定的已配置 KiteSim HTTPS 来源，不发账号凭据、不跟随跳转 |
-| POST | `/api/admin/proxies/subscription` | `{url,prefix?}`，服务端抓取并解析 SOCKS5 订阅；返回 `{imported,skipped,total}`，重复线路跳过，响应不含凭据 |
+| POST | `/api/admin/proxies/subscription` | `{url,prefix?}`，服务端抓取并解析机场订阅（Clash YAML、Base64、纯文本），导入 SOCKS5 与 HTTP(S)；返回 `{imported,skipped,total,unsupported,socks5,http}`，重复线路跳过，响应不含凭据 |
 | GET / PATCH | `/api/admin/accounts/{id}/proxy` | 查询 / 修改绑定，`{proxy_id:null}` 表示解绑 |
 
 `site_register_daily_limit` / `site_register_hourly_limit`（0 为不限制）和 `nodeloc_oauth_*` 可在设置接口写入；OAuth 的 Client Secret 与其它敏感配置在读取时打码、写库时加密。兑换码期限字段 `duration_days` 仅供运营记录，不覆盖号码上游期限；`expires_at` 不带时区时按上海时间。Telegram 设置字段为 `tg_enabled`、`tg_bot_token`、`tg_bot_username`、`tg_chat_id`、`tg_daily_report` 与 `tg_sms_number_ids`。号码白名单默认为空，无论名单如何配置都不发送公开号码短信。

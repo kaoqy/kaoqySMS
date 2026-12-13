@@ -134,6 +134,10 @@ const metrics = computed(() => {
       label: '待真实续费', value: s?.renewals_needed, unit: '个',
       note: '用户使用期已超过上游服务期，需要到 KiteSim 续费',
     },
+    {
+      label: '公开号码查询', value: s?.public_polls, unit: '次',
+      note: '公开号码按需刷新累计次数，不占用后台轮询队列',
+    },
     { label: '累计短信', value: s?.sms, unit: '条', note: '本地已接收并保存' },
     {
       label: '已支付订单', value: s?.orders_paid, unit: '笔',

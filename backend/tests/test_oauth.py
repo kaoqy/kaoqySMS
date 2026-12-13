@@ -87,7 +87,11 @@ def test_callback_creates_user_and_blocks_features_until_password(oauth_admin, m
     assert me["username"] == "alice"
     assert me["email"] == profile["email"]
     assert me["password_set"] is False and me["oauth"] is True
-    blocked = oauth_admin.get("/api/site/available-numbers")
+    # v0.1.7 起兑换目录公开（脱敏），未设密码也能浏览
+    catalog = oauth_admin.get("/api/site/available-numbers")
+    assert catalog.status_code == 200
+    # 但兑换本身仍要求先设密码
+    blocked = oauth_admin.post("/api/site/redeem", json={"code": "NOPE", "number_id": 0})
     assert blocked.status_code == 403
     assert blocked.json()["error"]["code"] == "PASSWORD_SETUP_REQUIRED"
 

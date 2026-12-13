@@ -48,6 +48,8 @@ _ADDITIONS = {
     "numbers": {
         "owner_user_id": "INTEGER DEFAULT NULL REFERENCES site_users(id)",
         "user_expire_at": "DATETIME DEFAULT NULL",
+        "poll_count": "INTEGER NOT NULL DEFAULT 0",
+        "idle_polls": "INTEGER NOT NULL DEFAULT 0",
     },
     "sms": {"owner_user_id": "INTEGER DEFAULT NULL REFERENCES site_users(id)",
             "owner_pushed_at": "TIMESTAMP DEFAULT NULL",

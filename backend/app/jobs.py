@@ -32,7 +32,7 @@ def _queue_sms(sched: BackgroundScheduler) -> None:
 def _sms_job(sched: BackgroundScheduler) -> None:
     try:
         with session_scope() as db:
-            added = sms_service.poll_hot(db)
+            added = sms_service.poll_private(db)
             log.debug("短信轮询结束，新增 %s 条", added)
             if added:
                 log.info("短信轮询新增 %s 条", added)

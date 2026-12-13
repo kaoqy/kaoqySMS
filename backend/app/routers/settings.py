@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from .. import jobs
@@ -52,6 +52,7 @@ def put_settings(body: SettingsIn, request: Request, db: Session = Depends(get_d
         ("nodeloc_oauth_issuer", oauth.normalize_issuer),
         ("nodeloc_oauth_redirect_uri", oauth.normalize_redirect),
         ("nodeloc_oauth_scopes", oauth.normalize_scopes),
+        ("public_base_url", oauth.normalize_public_base),
     ):
         if key in values:
             if not isinstance(values[key], str):
@@ -64,6 +65,11 @@ def put_settings(body: SettingsIn, request: Request, db: Session = Depends(get_d
                 values[key] = normalizer(values[key])
             except ValueError as exc:
                 fail(422, "VALIDATION", str(exc))
+    if "public_base_url" in values:
+        value = values["public_base_url"]
+        if not isinstance(value, str):
+            fail(422, "VALIDATION", "站点公开地址必须是字符串")
+        values["public_base_url"] = oauth.normalize_public_base(value)
     if "nodeloc_oauth_client_id" in values:
         value = values["nodeloc_oauth_client_id"]
         if not isinstance(value, str) or len(value.strip()) > 128 or "*" in value:
@@ -104,11 +110,26 @@ def put_settings(body: SettingsIn, request: Request, db: Session = Depends(get_d
         ("mcp_refresh_limit", 1, 60, "MCP 每分钟刷新次数"),
         ("mcp_refresh_interval", 3, 120, "MCP 同号刷新间隔（秒）"),
         ("site_api_key_limit", 1, 50, "每个账号的 API Key 上限"),
+        ("sms_dense_start", 0, 23, "高密度开始小时"),
+        ("sms_dense_end", 0, 24, "高密度结束小时"),
+        ("sms_dense_min", 5, 600, "高密度最小间隔"),
+        ("sms_dense_max", 5, 900, "高密度最大间隔"),
+        ("sms_sparse_min", 5, 3600, "低密度最小间隔"),
+        ("sms_sparse_max", 5, 3600, "低密度最大间隔"),
+        ("sms_idle_factor", 1, 4, "空闲放宽倍数"),
+        ("sms_idle_after", 1, 50, "空闲放宽阈值"),
+        ("public_refresh_interval", 40, 3600, "公开号码刷新间隔"),
     ):
         if key in values:
             value = values[key]
             if type(value) is not int or not low <= value <= high:
                 fail(422, "VALIDATION", f"{label}必须是 {low}–{high} 的整数")
+    if values.get("sms_dense_max", 0) and values.get("sms_dense_min", 0) \
+            and values["sms_dense_max"] < values["sms_dense_min"]:
+        fail(422, "VALIDATION", "高密度最大间隔不能小于最小间隔")
+    if values.get("sms_sparse_max", 0) and values.get("sms_sparse_min", 0) \
+            and values["sms_sparse_max"] < values["sms_sparse_min"]:
+        fail(422, "VALIDATION", "低密度最大间隔不能小于最小间隔")
     if "tg_sms_number_ids" in values:
         ids = values["tg_sms_number_ids"]
         if (not isinstance(ids, list) or len(ids) > 200
@@ -144,6 +165,8 @@ def stats(db: Session = Depends(get_db), _: Admin = Depends(current_admin)):
         Number.status == NumberStatus.active.value,
         or_(Number.expire_at.is_(None), Number.expire_at > storage_time(shanghai_now())),
     )
+    public_polls = (db.query(func.coalesce(func.sum(Number.poll_count), 0))
+                    .filter(Number.is_public.is_(True)).scalar()) or 0
     renewals_needed = db.query(Number).filter(
         Number.owner_user_id.is_not(None), Number.expire_at.is_not(None),
         or_(Number.expire_at <= storage_time(shanghai_now()),
@@ -153,6 +176,7 @@ def stats(db: Session = Depends(get_db), _: Admin = Depends(current_admin)):
         "site_users": db.query(User).count(),
         "site_users_active": db.query(User).filter(User.status == "active").count(),
         "api_keys": db.query(ApiKey).filter(ApiKey.revoked_at.is_(None)).count(),
+        "public_polls": int(public_polls),
         "renewals_needed": renewals_needed,
         "accounts": db.query(Account).count(),
         "accounts_active": db.query(Account).filter(Account.status == "active").count(),
