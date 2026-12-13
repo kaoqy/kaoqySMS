@@ -1,5 +1,7 @@
 # kaoqySMS 全量改造提示词（给实现 Agent）
 
+> **v0.1.5 增补**：在 A–F 完成后增加 NodeLoc OAuth2/OIDC（后台配置、同步用户名/邮箱、首次强制设密）、管理员站点用户列表、每日/每小时注册限额、代理 SOCKS 订阅 URL 导入；选号与前台商店改用新台账/卡片布局；兑换池只展示到期时间大于 30 天的号码，私有号码不足 30 天在管理端显示续费 pending 提示。以 `PROMPT.md` 的 v0.1.5 增补和 `docs/API.md` 为准。
+
 > 使用方式：把本文档作为任务提示词交给实现 Agent（需有本仓库写权限）。按阶段顺序执行，每阶段结束跑对应测试。
 > 项目根目录：`/home/dsh/Documents/KiteSim/kaoqySMS`
 > 技术栈：FastAPI + SQLAlchemy(SQLite WAL) + APScheduler + Vue3/Pinia/VueRouter + Vite。

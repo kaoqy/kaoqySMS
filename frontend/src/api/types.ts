@@ -247,6 +247,9 @@ export interface AdminNumber {
   renewable: boolean
   /** 仍有效且距离到期不超过七天。 */
   expiring_soon: boolean
+  /** 已分配的私人号码剩余不足 30 天，需要管理员续费。 */
+  renewal_pending?: boolean
+  renewal_hint?: string | null
 }
 
 export interface AdminSms extends PublicSms {
@@ -302,6 +305,21 @@ export interface AuditLog {
   payload: unknown
   ip: string | null
   created_at: string | null
+}
+
+export interface SiteUserRow {
+  id: number
+  username: string
+  email: string | null
+  status: 'active' | 'disabled' | string
+  password_set: boolean
+  oauth: boolean
+  avatar_url: string | null
+  created_at: string | null
+  last_login_at: string | null
+  numbers_count: number
+  redemptions_count: number
+  sms_count: number
 }
 
 export interface AdminMe {

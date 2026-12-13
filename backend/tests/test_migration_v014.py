@@ -44,10 +44,38 @@ def test_upgrade_existing_database_without_rewriting_data(tmp_path):
         with sqlite3.connect(path) as connection:
             assert connection.execute("SELECT email, proxy_id FROM accounts").fetchall() == [("legacy@example.test", None)]
             for table in ("site_users", "redeem_codes", "user_redemptions", "proxies",
-                          "telegram_bindings", "telegram_challenges", "telegram_reports"):
+                          "telegram_bindings", "telegram_challenges", "telegram_reports",
+                          "oauth_states"):
                 assert connection.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?",
                                           (table,)).fetchone() == (table,)
             assert ("ix_numbers_owner_user_id",) in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'").fetchall()
+    finally:
+        engine.dispose()
+
+
+def test_upgrade_existing_site_users_gets_oauth_columns(tmp_path):
+    path = tmp_path / "legacy-site.db"
+    with sqlite3.connect(path) as connection:
+        connection.executescript("""
+          CREATE TABLE site_users (
+            id INTEGER PRIMARY KEY, username TEXT, email TEXT, password_hash TEXT,
+            status TEXT, auth_version INTEGER, created_at DATETIME, last_login_at DATETIME
+          );
+          INSERT INTO site_users (id, username, email, password_hash, status, auth_version)
+          VALUES (1, 'legacy-user', 'legacy-user@example.test', 'existing-hash', 'active', 0);
+        """)
+    engine = _make_engine(f"sqlite:///{path}")
+    try:
+        init_db(engine)
+        with Session(engine) as db:
+            from backend.app.models import User
+            user = db.get(User, 1)
+            assert user.password_set is True
+            assert user.oauth_issuer is None and user.oauth_subject is None
+            assert user.password_hash == "existing-hash"
+        with sqlite3.connect(path) as connection:
+            assert ("uq_site_users_oauth_identity",) in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='index'").fetchall()
     finally:
         engine.dispose()

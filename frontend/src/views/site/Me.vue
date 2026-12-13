@@ -5,6 +5,10 @@
         <p class="eyebrow accent">SIGNAL DESK / PRIVATE</p>
         <h1 class="display-type">我的工作台</h1>
         <p class="faint">管理已兑换的号码、私人短信与站点账号设置。</p>
+        <p v-if="auth.email || auth.oauth" class="account-origin">
+          <span v-if="auth.oauth" class="origin-chip"><Icon name="globe" :size="13" />NodeLoc</span>
+          <span v-if="auth.email" class="mono">{{ auth.email }}</span>
+        </p>
       </div>
       <div class="sd-actions">
         <span v-if="auth.username && !sessionInvalid" class="sd-flag"><Icon name="lock" :size="14" />{{ auth.username }}</span>
@@ -120,4 +124,6 @@ watch(() => auth.username, (username, previous) => {
 .private-tabs button:hover, .private-tabs button[aria-selected='true'] { color: var(--acc); background: var(--acc-soft-2); }
 .private-tabs button[aria-selected='true'] { border-bottom-color: currentColor; font-weight: var(--fw-bold); }
 .desk-tabpanel { min-width: 0; }
+.account-origin { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; color: var(--ink-3); font-size: var(--fs-12); overflow-wrap: anywhere; }
+.origin-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: var(--r-xs); color: var(--acc); background: var(--acc-soft); font-weight: 600; }
 </style>

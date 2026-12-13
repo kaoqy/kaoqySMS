@@ -52,6 +52,7 @@
               <div class="identity-line">
                 <strong class="number-value mono">{{ formatPhone(n.phone_number, n.phone_display) }}</strong>
                 <StatusTag :status="n.status" />
+                <span v-if="n.renewal_pending" class="pill warn">pending · 待续费</span>
               </div>
               <p class="faint secondary">
                 <span class="mono">{{ n.country_code }}</span> · 号码 ID <span class="mono">#{{ n.id }}</span> · 账号 <span class="mono">#{{ n.account_id }}</span><template v-if="n.label"> · {{ n.label }}</template>
@@ -73,6 +74,9 @@
               <span v-if="n.owner_user_id != null" class="faint secondary">已兑换 · 私有</span>
               <NumberVisibility :model-value="n.is_public" :phone="formatPhone(n.phone_number, n.phone_display)" :available="n.status === 'active' && n.owner_user_id == null" :disabled="loading || toggling !== null" @update:model-value="(value) => toggle(n, value)" />
             </div>
+            <p v-if="n.renewal_pending" class="row-error row-warning">
+              <Icon name="alert" :size="15" /> <span>{{ n.renewal_hint }}</span>
+            </p>
             <p v-if="n.last_error" class="row-error">
               <Icon name="alert" :size="15" /> <span>最近错误：{{ n.last_error }}</span>
             </p>
@@ -273,6 +277,7 @@ onMounted(load)
   font-size: var(--fs-13, 13px);
 }
 .row-error > svg { flex: none; margin-top: 2px; }
+.row-warning { color: var(--warn); }
 .number-actions { padding-top: 3px; }
 
 @container (max-width: 700px) {

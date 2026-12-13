@@ -15,6 +15,7 @@ from ..models import Account, Admin, Proxy
 from ..security import encrypt
 from ..services.kitesim import ApiError, probe_proxy
 from ..services.proxy_config import ProxyConfigError, http_proxy, stored_password, validated_host
+from ..services.proxy_subscription import SubscriptionError, import_subscription
 
 router = APIRouter(dependencies=[Depends(no_store), Depends(site_write_guard)])
 
@@ -50,6 +51,13 @@ class ProxyBinding(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     proxy_id: Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)] | None
+
+
+class ProxySubscriptionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: str = Field(min_length=8, max_length=2048, repr=False)
+    prefix: str = Field(default="", max_length=40)
 
 
 def proxy_summary(proxy: Proxy) -> dict:
@@ -146,6 +154,20 @@ def create_proxy(body: ProxyCreate, request: Request, db: Session = Depends(get_
         setattr(proxy, field, value)
     _save_proxy(db, request, admin, proxy, "proxy_create", new=True)
     return {"ok": True, "data": proxy_summary(proxy)}
+
+
+@router.post("/proxies/subscription")
+def import_proxy_subscription(body: ProxySubscriptionIn, request: Request,
+                              db: Session = Depends(get_db), admin: Admin = Depends(current_admin)):
+    try:
+        result = import_subscription(db, body.url, prefix=body.prefix)
+    except SubscriptionError as exc:
+        fail(422, "SUBSCRIPTION_INVALID", str(exc))
+    audit(db, actor=f"admin:{admin.username}", action="proxy_subscription_import",
+          target_type="proxy", payload={"imported": result["imported"],
+                                         "skipped": result["skipped"]},
+          ip=request.client.host if request.client else None)
+    return {"ok": True, "data": result}
 
 
 @router.patch("/proxies/{proxy_id}")

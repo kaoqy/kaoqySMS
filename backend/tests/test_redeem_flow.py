@@ -43,7 +43,7 @@ def sign_up(client):
     return username
 
 
-def new_number(*, public=False, status="active", package="pack_demo", expiry_days=10, country="CA"):
+def new_number(*, public=False, status="active", package="pack_demo", expiry_days=45, country="CA"):
     with session_scope() as db:
         account = Account(email=f"prepaid-{uuid4().hex}@example.test")
         db.add(account)
@@ -70,6 +70,8 @@ def test_purchase_is_local_private_and_idempotent(admin_client, monkeypatch):
     number_id, slug, phone = new_number()
     _, public_slug, _ = new_number(public=True)
     _, expired_slug, _ = new_number(expiry_days=-1)
+    _, soon_slug, _ = new_number(expiry_days=20)
+    _, exact_slug, _ = new_number(expiry_days=30)
     _, unpaid_slug, _ = new_number(status="unpaid")
     with session_scope() as db:
         orders_before = db.query(Order).count()
@@ -82,7 +84,7 @@ def test_purchase_is_local_private_and_idempotent(admin_client, monkeypatch):
     listing = admin_client.get("/api/site/available-numbers?country=CA&size=100")
     assert listing.status_code == 200
     rows = {n["id"]: n for n in listing.json()["data"]["items"]}
-    assert all(s not in rows for s in (public_slug, expired_slug, unpaid_slug))
+    assert all(s not in rows for s in (public_slug, expired_slug, soon_slug, exact_slug, unpaid_slug))
     assert rows[slug]["phone_masked"] == mask_phone(phone)
     assert phone not in listing.text and "phone_number" not in rows[slug] and rows[slug]["label"] is None
     code, = generate(admin_client, package_id="pack_demo", duration_days=30)
@@ -97,6 +99,11 @@ def test_purchase_is_local_private_and_idempotent(admin_client, monkeypatch):
     assert replay["order_no"] == bought["order_no"] and replay["already_redeemed"]
     assert admin_client.get(f"/api/public/numbers/{slug}").status_code == 404
     assert admin_client.patch(f"/api/admin/numbers/{number_id}", json={"is_public": True}).status_code == 409
+    with session_scope() as db:
+        db.get(Number, number_id).expire_at = storage_time(shanghai_now() + timedelta(days=20))
+    renewal = admin_client.get(f"/api/admin/numbers/{number_id}").json()["data"]
+    assert renewal["renewal_pending"] is True
+    assert "续费" in renewal["renewal_hint"]
     mine = admin_client.get("/api/site/my/numbers").json()["data"]["items"]
     assert mine[0]["phone_number"] == phone
     assert listed_order(admin_client, username)["order_no"] == bought["order_no"]

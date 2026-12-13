@@ -5,7 +5,7 @@ import base64
 import hashlib
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
@@ -29,10 +29,13 @@ def code_digest(value: str) -> str | None:
     return None
 
 
-def pool_filter(now: datetime) -> tuple:
-    return (Number.owner_user_id.is_(None), Number.is_public.is_(False),
-            Number.status == NumberStatus.active.value,
-            or_(Number.expire_at.is_(None), Number.expire_at > storage_time(now)))
+def pool_filter(now: datetime, min_days: int = 0) -> tuple:
+    filters = (Number.owner_user_id.is_(None), Number.is_public.is_(False),
+               Number.status == NumberStatus.active.value)
+    if min_days > 0:
+        return filters + (Number.expire_at.is_not(None),
+                          Number.expire_at > storage_time(now + timedelta(days=min_days)))
+    return filters + (or_(Number.expire_at.is_(None), Number.expire_at > storage_time(now)),)
 
 
 def utc_iso(value: datetime | None) -> str | None:
@@ -101,7 +104,7 @@ def redeem(db: Session, *, user_id: int, username: str, code: str, number_id: st
             fail(409, "CODE_UNAVAILABLE", "兑换码已禁用、过期或用完", headers=NO_STORE)
         if voucher.package_id and voucher.package_id != number.package_id:
             fail(409, "PACKAGE_MISMATCH", "兑换码不适用于这个号码的套餐", headers=NO_STORE)
-        if db.query(Number).filter(Number.id == number.id, *pool_filter(now)).update(
+        if db.query(Number).filter(Number.id == number.id, *pool_filter(now, 30)).update(
                 {Number.owner_user_id: user_id, Number.is_public: False}, synchronize_session=False) != 1:
             fail(409, "NUMBER_UNAVAILABLE", "号码已不在可兑换清单，请重新选择", headers=NO_STORE)
         used_at = utcnow()

@@ -77,7 +77,7 @@ def list_numbers(request: Request, response: Response, db: Session = Depends(get
     now = shanghai_now()
     items = [_serialize(n, now) for n in rows if n.effective_status(now) == NumberStatus.active.value]
     return {"ok": True, "data": {"items": items, "updated_at": now.isoformat(),
-                                  "next_refresh_after": 10}}
+                                  "next_refresh_after": 2}}
 
 
 @router.get("/numbers/{slug}")

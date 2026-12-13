@@ -19,6 +19,12 @@ export interface AccountProxyBinding {
 
 export type ProxyTestResult = { ok: true } | { ok: false; error: string }
 
+export interface ProxySubscriptionResult {
+  imported: number
+  skipped: number
+  total: number
+}
+
 export function proxyEndpoint(proxy: Pick<AdminProxy, 'host' | 'port'>) {
   return `${proxy.host.includes(':') ? `[${proxy.host}]` : proxy.host}:${proxy.port}`
 }

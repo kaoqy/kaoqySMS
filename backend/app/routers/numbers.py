@@ -37,6 +37,13 @@ def _serialize(n: Number, now: datetime | None = None) -> dict:
         "last_polled_at": n.last_polled_at.isoformat() if n.last_polled_at else None,
         "last_error": n.last_error,
         "renewable": status == NumberStatus.active.value and expiry["expire_at"] is not None,
+        "renewal_pending": (n.owner_user_id is not None and status == NumberStatus.active.value
+                            and expiry["remaining_seconds"] is not None
+                            and expiry["remaining_seconds"] <= 30 * 86400),
+        "renewal_hint": ("该号码已分配给用户，剩余不足 30 天；用户可持有时间可能超过上游号码剩余时间，请尽快续费。"
+                         if (n.owner_user_id is not None and status == NumberStatus.active.value
+                             and expiry["remaining_seconds"] is not None
+                             and expiry["remaining_seconds"] <= 30 * 86400) else None),
     }
 
 

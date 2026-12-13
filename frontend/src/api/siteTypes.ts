@@ -1,5 +1,20 @@
 import type { Paged, PublicSms } from './types'
 
+export interface SiteOAuthStatus {
+  enabled: boolean
+  provider: string
+  email_scope: boolean
+}
+
+export interface SiteMe {
+  username: string
+  email: string | null
+  avatar_url: string | null
+  password_set: boolean
+  oauth: boolean
+  last_login_at: string | null
+}
+
 /** Site browse rows expose only an opaque slug and a masked number. */
 export interface AvailableSiteNumber {
   id: string

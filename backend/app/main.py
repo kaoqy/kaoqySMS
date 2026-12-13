@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from . import errors
 from .config import settings
 from .db import init_db, ping
-from .routers import accounts, auth, numbers, orders, proxies, public, redeem, site
+from .routers import accounts, auth, numbers, orders, proxies, public, redeem, site, users
 from .routers import settings as settings_router
 from .routers import setup as setup_router
 from .services.bootstrap import seed_admin_if_needed
@@ -64,6 +64,7 @@ app.include_router(public.router, prefix=API + "/public", tags=["public"])
 app.include_router(setup_router.router, prefix=API + "/public", tags=["setup"])
 app.include_router(auth.router, prefix=API + "/admin", tags=["auth"])
 app.include_router(site.router, prefix=API + "/site", tags=["site"])
+app.include_router(users.router, prefix=API + "/admin", tags=["users"])
 app.include_router(redeem.router, prefix=API + "/admin", tags=["redeem"])
 app.include_router(accounts.router, prefix=API + "/admin", tags=["accounts"])
 app.include_router(proxies.router, prefix=API + "/admin", tags=["proxies"])

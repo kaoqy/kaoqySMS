@@ -53,6 +53,10 @@ const router = createRouter({
       meta: { title: '注册站点账号', siteGuest: true },
     },
     {
+      path: '/set-password', name: 'siteSetPassword', component: () => import('@/views/site/SetPassword.vue'),
+      meta: { title: '设置站点密码', sitePasswordSetup: true },
+    },
+    {
       path: '/admin/login',
       name: 'login',
       component: () => import('@/views/admin/Login.vue'),
@@ -106,6 +110,10 @@ const router = createRouter({
         {
           path: 'site-orders', name: 'siteOrders', component: () => import('@/views/admin/SiteOrders.vue'),
           meta: { title: '用户兑换订单', subtitle: '追踪号码发放记录；与上游支付订单分开' },
+        },
+        {
+          path: 'site-users', name: 'siteUsers', component: () => import('@/views/admin/SiteUsers.vue'),
+          meta: { title: '站点用户', subtitle: '独立站点账号、持有号码与会话状态' },
         },
         {
           path: 'proxies', name: 'proxies', component: () => import('@/views/admin/Proxies.vue'),
@@ -178,11 +186,20 @@ router.beforeEach(async (to) => {
   if (needsSetup && to.name !== 'setup') return { name: 'setup' }
   // 已初始化：不再允许进向导
   if (!needsSetup && to.name === 'setup') return { name: 'login' }
-  if (to.meta.site || to.meta.siteGuest) {
+  if (to.meta.site || to.meta.siteGuest || to.meta.sitePasswordSetup) {
     const site = useSiteAuthStore()
     const isSiteUser = await site.me(false)
+    if (to.meta.sitePasswordSetup) {
+      if (!isSiteUser) return { name: 'siteLogin', query: { next: '/me' } }
+      if (!site.needsPassword) return { name: 'siteMe' }
+    }
     if (to.meta.site && !isSiteUser) return { name: 'siteLogin', query: { next: to.fullPath } }
-    if (to.meta.siteGuest && isSiteUser) return { name: 'siteMe' }
+    if (to.meta.siteGuest && isSiteUser) {
+      return { name: site.needsPassword ? 'siteSetPassword' : 'siteMe' }
+    }
+    if (isSiteUser && site.needsPassword && !to.meta.sitePasswordSetup) {
+      return { name: 'siteSetPassword', query: { next: to.fullPath === '/shop' ? '/shop' : '/me' } }
+    }
   }
   if (to.meta.admin && localStorage.getItem(AUTH_KEY) !== '1') {
     return { name: 'login', query: { next: to.fullPath } }

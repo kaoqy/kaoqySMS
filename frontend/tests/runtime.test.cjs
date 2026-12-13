@@ -84,7 +84,7 @@ test('NANP phone presentation keeps the country code and accepts legacy formatti
 // Use the real route records and guard with in-memory history and SFC loader fixtures.
 // A browser/build still exercises the emitted chunks and actual component rendering.
 test('new route components compile and resolve with the expected role guards', async () => {
-  const site = { active: false, async me() { return this.active } }
+  const site = { active: false, needsPassword: false, async me() { return this.active } }
   const fakeModules = {
     'vue-router': { createRouter, createWebHistory: createMemoryHistory },
     '@/api/client': { apiGet: async () => ({ needs_setup: false }) },
@@ -131,10 +131,20 @@ test('new route components compile and resolve with the expected role guards', a
   site.active = true
   await go('/login', 'siteMe', '我的后台')
   await go('/shop', 'siteShop', '号码兑换')
+  site.needsPassword = true
+  await go('/me', 'siteSetPassword', '设置站点密码')
+  assert.equal(router.currentRoute.value.query.next, '/me')
+  await go('/login', 'siteSetPassword', '设置站点密码')
+  await go('/set-password', 'siteSetPassword', '设置站点密码')
+  site.needsPassword = false
+  await go('/', 'home', '公开号码目录')
+  await go('/set-password', 'siteMe', '我的后台')
+  await go('/shop', 'siteShop', '号码兑换')
   await go('/admin/redeem-codes', 'login', '管理员登录')
   storage.set('kaoqysms_authed', '1')
   await go('/admin/redeem-codes', 'redeemCodes', '兑换码')
   await go('/admin/site-orders', 'siteOrders', '用户兑换订单')
+  await go('/admin/site-users', 'siteUsers', '站点用户')
   await go('/admin/proxies', 'proxies', 'SOCKS 代理')
   await go('/unmatched/test', 'notFound', '页面未找到')
 })

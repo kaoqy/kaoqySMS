@@ -45,7 +45,7 @@ POST /api/public/setup
  "phone_number":"16134907519","phone_display":"+1 6134907519","label":"CA-01",
  "sms_count":12,"last_sms_at":"2026-12-12T01:31:02+00:00","expire_at":"2026-12-12T17:32:00+08:00",
  "days_left":0,"remaining_seconds":28800,"expired":false,"expiring_soon":true}],
- "updated_at":"2026-12-12T09:32:00+08:00","next_refresh_after":10}}
+ "updated_at":"2026-12-12T09:32:00+08:00","next_refresh_after":2}}
 ```
 
 `/api/public/numbers/{slug}/sms` 响应（不含账号/订单信息）：
@@ -59,7 +59,7 @@ POST /api/public/setup
  "total":12,"cached":false,"fetched_at":"2026-12-12T01:32:00+00:00","next_refresh_after":10}}
 ```
 
-`total` 是全部已存条数；`items` 受 `limit` 限制。`next_refresh_after` 至少 10 秒，结合 IP 剩余配额计算，与上游冷却无关。`fetched_at` 是本地读取时刻（缓存命中时保留快照时刻），不代表上游送达。
+`total` 是全部已存条数；`items` 受 `limit` 限制。短信详情的 `next_refresh_after` 至少 10 秒，结合 IP 剩余配额计算，与上游冷却无关；公开目录列表使用独立的 60 次/分限额，建议间隔可低至 2 秒。`fetched_at` 是本地读取时刻（缓存命中时保留快照时刻），不代表上游送达。
 
 ## 认证
 
@@ -197,7 +197,10 @@ POST /api/public/setup
 `mail_domain`、`sms_poll_interval`、`sms_poll_idle_interval`、`order_poll_interval`、
 `order_poll_timeout`、`keepalive_*`、`public_rate_limit`、`register_default_country`、
 `register_concurrency`、`kitesim_pay_method_id`、`kitesim_trial_package_id`、
-`kitesim_fallback_package_id`、`kitesim_min_interval_ms`、`kitesim_max_concurrency`。
+`kitesim_fallback_package_id`、`kitesim_min_interval_ms`、`kitesim_max_concurrency`、
+`site_register_daily_limit`、`site_register_hourly_limit`、`nodeloc_oauth_enabled`、
+`nodeloc_oauth_issuer`、`nodeloc_oauth_client_id`、`nodeloc_oauth_client_secret`、
+`nodeloc_oauth_scopes`、`nodeloc_oauth_redirect_uri`。
 
 ## 站点用户与预付号码兑换
 
@@ -207,9 +210,13 @@ POST /api/public/setup
 |---|---|---|
 | POST | `/api/site/register` | `{username,password,email?}`，不自动登录，冲突 409 |
 | POST | `/api/site/login` | `{username,password}`，只下发 `site_session`，失败尝试受限 |
-| GET / POST | `/api/site/me` / `/api/site/logout` | 当前账号 / 清除站点会话 |
-| POST | `/api/site/change-password` | `{old_password,new_password}`，刷新本站 Cookie、使其他站点会话失效 |
-| GET | `/api/site/available-numbers?country=&page=&size=` | 仅未分配、未公开且仍生效的号码；返回 `id`（不透明 slug）、`phone_masked`、`country_code`、`package_id`、`expire_at` 与分页、`countries`；隐藏末四位、无完整号码 |
+| GET / POST | `/api/site/me` / `/api/site/logout` | 当前账号 / 清除站点会话；`me` 返回 `{username,email,avatar_url,password_set,oauth,last_login_at}` |
+| POST | `/api/site/change-password` | `{old_password,new_password}`，刷新本站 Cookie、使其他站点会话失效；未设密用户返回 403 |
+| GET | `/api/site/oauth/nodeloc/status` | 公共能力探测，返回 `{enabled,provider,email_scope}`，不含客户端凭据 |
+| GET | `/api/site/oauth/nodeloc/start?next=/me` | 302 跳转 NodeLoc 授权页；生成一次性 state、nonce 与 PKCE，`next` 只接受 `/me` 或 `/shop` |
+| GET | `/api/site/oauth/nodeloc/callback` | NodeLoc 回调：服务端交换授权码、验证 ID Token，设置站点 Cookie 后 303 到 `/set-password` 或 `next`；失败重定向 `/login?oauth_error=...` |
+| POST | `/api/site/complete-password` | 首次 OAuth 用户 `{new_password}`；设密后 `password_set=true`，轮换站点会话 |
+| GET | `/api/site/available-numbers?country=&page=&size=` | 仅未分配、未公开、仍生效且**到期时间大于 30 天**的号码；返回 `id`（不透明 slug）、`phone_masked`、`country_code`、`package_id`、`expire_at` 与分页、`countries`；隐藏末四位、无完整号码 |
 | POST | `/api/site/redeem` | `{code,number_id}`（兑换清单 `id`），一次事务分配预付号码；成功返回 `number_id,phone_display,expire_at,sms_count,order_no,already_redeemed`，不下上游订单 |
 | GET | `/api/site/my/numbers` | 仅该用户的号码，返回完整号码、状态、有效期和归属期短信数 |
 | GET / POST | `/api/site/my/numbers/{id}/sms` / `/api/site/my/numbers/{id}/refresh` | 仅归属期短信；同一格式 `{number,items,total,fetched_at,next_refresh_after}`，只读库 |
@@ -224,12 +231,15 @@ POST /api/public/setup
 | POST / GET | `/api/admin/redeem/redeem-codes` | 批量创建 `{count,package_id?,duration_days?,max_uses?,expires_at?,note?}`，仅创建时返回明文 `codes`；列表支持 `status` 和分页，只回 `code_masked` |
 | PATCH / DELETE | `/api/admin/redeem/redeem-codes/{id}` | 修改 `{disabled?,max_uses?,expires_at?}` 或禁用；`expires_at:null` 清除到期限制 |
 | GET | `/api/admin/site-orders?q=&page=&size=` | 站点兑换流水，按用户名 / 脱敏码片段搜索；不含上游支付订单 |
+| GET | `/api/admin/site-users?q=&status=&page=&size=` | 站点用户列表；返回持有号码/兑换/私有短信计数、OAuth 来源与最近登录；`q` 搜索用户名或邮箱 |
+| PATCH | `/api/admin/site-users/{id}` | `{status:"active"\|"disabled"}`；禁用会递增 `auth_version`，现有站点会话立即失效 |
 | GET / POST | `/api/admin/proxies` | SOCKS5 清单 / 创建（`name,host,port,username?,password?,status?,note?`），响应仅含 `has_auth`，不返回凭据 |
 | PATCH / DELETE | `/api/admin/proxies/{id}` | 更新 / 删除，已绑定的代理必须先解绑 |
 | POST | `/api/admin/proxies/{id}/test` | 连接固定的已配置 KiteSim HTTPS 来源，不发账号凭据、不跟随跳转 |
+| POST | `/api/admin/proxies/subscription` | `{url,prefix?}`，服务端抓取并解析 SOCKS5 订阅；返回 `{imported,skipped,total}`，重复线路跳过，响应不含凭据 |
 | GET / PATCH | `/api/admin/accounts/{id}/proxy` | 查询 / 修改绑定，`{proxy_id:null}` 表示解绑 |
 
-兑换码期限字段 `duration_days` 仅供运营记录，不覆盖号码上游期限；`expires_at` 不带时区时按上海时间。Telegram 设置字段为 `tg_enabled`、`tg_bot_token`、`tg_bot_username`、`tg_chat_id`、`tg_daily_report` 与 `tg_sms_number_ids`。号码白名单默认为空，无论名单如何配置都不发送公开号码短信。
+`site_register_daily_limit` / `site_register_hourly_limit`（0 为不限制）和 `nodeloc_oauth_*` 可在设置接口写入；OAuth 的 Client Secret 与其它敏感配置在读取时打码、写库时加密。兑换码期限字段 `duration_days` 仅供运营记录，不覆盖号码上游期限；`expires_at` 不带时区时按上海时间。Telegram 设置字段为 `tg_enabled`、`tg_bot_token`、`tg_bot_username`、`tg_chat_id`、`tg_daily_report` 与 `tg_sms_number_ids`。号码白名单默认为空，无论名单如何配置都不发送公开号码短信。
 
 ## 错误码
 
@@ -242,4 +252,9 @@ POST /api/public/setup
 | `CONFLICT` | 409 | 已初始化 / 号码已占用 / 订单已支付 |
 | `VALIDATION` | 422 | 参数不合法 |
 | `UPSTREAM_ERROR` | 502 | 上游异常 |
+| `PASSWORD_SETUP_REQUIRED` | 403 | OAuth 首次登录尚未设置站点密码 |
+| `REGISTRATION_LIMIT` | 429 | 达到每日或每小时站点注册上限 |
+| `OAUTH_DISABLED` | 404 | 管理员未启用 NodeLoc 登录 |
+| `SUBSCRIPTION_INVALID` | 422 | SOCKS 订阅地址或内容无法解析 |
+| `PROXY_UNAVAILABLE` | 502/409 | 绑定代理失效或删除仍被绑定的代理 |
 | `9105/9108/9116` | 400 | 上游业务错误（原样透传，前端可分支处理） |

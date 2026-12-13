@@ -10,6 +10,9 @@
         <AppButton size="sm" variant="outline" :loading="loading" @click="load(page)">
           <template #icon><Icon name="refresh" :size="15" /></template>刷新
         </AppButton>
+        <AppButton size="sm" variant="outline" aria-haspopup="dialog" @click="openSubscription">
+          <template #icon><Icon name="link" :size="15" /></template>订阅导入
+        </AppButton>
         <AppButton size="sm" variant="primary" aria-haspopup="dialog" @click="openEditor()">
           <template #icon><Icon name="plus" :size="15" /></template>新增代理
         </AppButton>
@@ -117,6 +120,23 @@
     </form>
   </AppModal>
 
+  <AppModal :model-value="showSubscription" title="从 SOCKS 订阅导入" subtitle="粘贴订阅地址，服务端解析后加入代理清单。"
+    :close-on-backdrop="!importing" @update:model-value="(open) => { if (!importing) showSubscription = open }">
+    <form class="proxy-form" @submit.prevent="importSubscription">
+      <div class="form-field">
+        <label for="proxy-subscription-url">订阅 URL</label>
+        <AppInput v-model="subscriptionUrl" input-id="proxy-subscription-url" type="text" mono
+          placeholder="https://example.com/subscribe?token=…" :maxlength="2048" required :disabled="importing" />
+      </div>
+      <p class="faint form-hint">支持每行一个 <code class="mono">socks5://user:pass@host:port#名称</code>，也支持 Base64 编码的订阅内容；重复代理会跳过。订阅 URL 可能含凭据，请只使用可信地址。</p>
+      <p v-if="subscriptionError" class="notice bad" role="alert">{{ subscriptionError }}</p>
+      <div class="proxy-actions form-actions">
+        <AppButton :disabled="importing" @click="showSubscription = false">取消</AppButton>
+        <AppButton variant="primary" type="submit" :loading="importing">解析并导入</AppButton>
+      </div>
+    </form>
+  </AppModal>
+
   <AppModal :model-value="showDelete" title="删除代理？" :subtitle="deleteTarget?.name" :close-on-backdrop="false"
     @update:model-value="(open) => { if (!deleting) showDelete = open }">
     <p>删除后无法撤销。若该代理仍绑定账号，请先进入账号详情解绑。</p>
@@ -137,7 +157,7 @@ import AppModal from '@/components/AppModal.vue'
 import DeskState from '@/components/admin/DeskState.vue'
 import Icon from '@/components/Icon.vue'
 import { apiDelete, apiGet, apiPatch, apiPost, ApiError } from '@/api/client'
-import { type AdminProxy, type ProxyStatus, type ProxyTestResult, proxyEndpoint } from '@/api/proxyTypes'
+import { type AdminProxy, type ProxyStatus, type ProxySubscriptionResult, type ProxyTestResult, proxyEndpoint } from '@/api/proxyTypes'
 import type { Paged } from '@/api/types'
 
 const message = useMessage()
@@ -159,6 +179,10 @@ const deleteTarget = ref<AdminProxy | null>(null)
 const deleting = ref(false)
 const deleteError = ref('')
 const proxyTitle = ref<HTMLElement | null>(null)
+const showSubscription = ref(false)
+const subscriptionUrl = ref('')
+const importing = ref(false)
+const subscriptionError = ref('')
 let listVersion = 0
 
 type AuthMode = 'keep' | 'none' | 'replace'
@@ -199,6 +223,33 @@ function openEditor(proxy?: AdminProxy) {
   draft.value = makeDraft(proxy)
   formError.value = ''
   showEditor.value = true
+}
+
+function openSubscription() {
+  subscriptionUrl.value = ''
+  subscriptionError.value = ''
+  showSubscription.value = true
+}
+
+async function importSubscription() {
+  if (importing.value) return
+  const url = subscriptionUrl.value.trim()
+  if (!/^https?:\/\//i.test(url)) {
+    subscriptionError.value = '请输入 http(s) 订阅地址。'
+    return
+  }
+  importing.value = true
+  subscriptionError.value = ''
+  try {
+    const result = await apiPost<ProxySubscriptionResult>('/admin/proxies/subscription', { url })
+    showSubscription.value = false
+    message.success(`已导入 ${result.imported} 个代理，跳过 ${result.skipped} 个`)
+    await load(1)
+  } catch (err) {
+    subscriptionError.value = errorText(err, '订阅解析失败，请检查地址和内容。')
+  } finally {
+    importing.value = false
+  }
 }
 
 function clearCredentials() {

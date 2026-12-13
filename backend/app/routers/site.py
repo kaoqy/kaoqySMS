@@ -5,18 +5,28 @@ import hashlib
 import hmac
 import re
 import secrets
-from datetime import timedelta
+from datetime import datetime, time, timedelta, timezone
 from typing import NoReturn
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.responses import RedirectResponse
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import begin_serial_write, get_db
-from ..deps import NO_STORE, SITE_COOKIE, SITE_COOKIE_PATH, current_user, no_store, site_write_guard
+from ..deps import (
+    NO_STORE,
+    SITE_COOKIE,
+    SITE_COOKIE_PATH,
+    current_user,
+    current_user_ready,
+    no_store,
+    site_write_guard,
+)
 from ..errors import fail
-from ..expiry import expiry_iso, shanghai_now
+from ..expiry import SHANGHAI, expiry_iso, shanghai_now
 from ..models import (
     Admin,
     AuditLog,
@@ -30,6 +40,7 @@ from ..models import (
     utcnow,
 )
 from ..schemas import (
+    CompletePasswordIn,
     RedeemIn,
     SiteLoginIn,
     SitePasswordIn,
@@ -38,7 +49,7 @@ from ..schemas import (
     TelegramVerifyIn,
 )
 from ..security import create_session_token, hash_password, mask_phone, verify_password
-from ..services import notify, redemptions, sms
+from ..services import notify, oauth, redemptions, settings_store, sms
 from ..traffic import RateLimiter
 
 router = APIRouter(dependencies=[Depends(no_store), Depends(site_write_guard)])
@@ -61,10 +72,81 @@ def _ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _registration_quota(db: Session) -> None:
+    daily = settings_store.get_int("site_register_daily_limit", 0)
+    hourly = settings_store.get_int("site_register_hourly_limit", 0)
+    now = utcnow()
+    if daily > 0:
+        start_local = datetime.combine(shanghai_now().date(), time.min, SHANGHAI)
+        start = start_local.astimezone(timezone.utc).replace(tzinfo=None)
+        if db.query(User).filter(User.created_at >= start).count() >= daily:
+            _error(429, "REGISTRATION_LIMIT", "今日站点注册名额已满，请稍后再试")
+    if hourly > 0 and db.query(User).filter(User.created_at >= now - timedelta(hours=1)).count() >= hourly:
+        _error(429, "REGISTRATION_LIMIT", "最近一小时注册名额已满，请稍后再试")
+
+
 def _set_cookie(response: Response, user: User) -> None:
     token = create_session_token(user.username, kind="user", version=user.auth_version)
     response.set_cookie(SITE_COOKIE, token, httponly=True, samesite="lax", secure=settings.cookie_secure,
                         max_age=settings.session_days * 86400, path=SITE_COOKIE_PATH)
+
+
+def _oauth_redirect(path: str) -> RedirectResponse:
+    response = RedirectResponse(path, status_code=303)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@router.get("/oauth/nodeloc/status")
+def nodeloc_oauth_status():
+    config = oauth.load_config()
+    return {"ok": True, "data": {
+        "enabled": config is not None,
+        "provider": "NodeLoc",
+        "email_scope": bool(config and config.has_email_scope),
+    }}
+
+
+@router.get("/oauth/nodeloc/start")
+def nodeloc_oauth_start(request: Request, next: str = "/me", db: Session = Depends(get_db)):
+    config = oauth.load_config()
+    if config is None:
+        _error(404, "OAUTH_DISABLED", "管理员尚未启用 NodeLoc 登录")
+    _rate(f"oauth-start:{_ip(request)}", 20, 600)
+    redirect_uri = oauth.redirect_uri(config, str(request.base_url))
+    state, verifier, nonce = oauth.begin(db, config, redirect_uri, next)
+    response = RedirectResponse(oauth.authorization_url(config, redirect_uri, state, verifier, nonce),
+                                status_code=302)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@router.get("/oauth/nodeloc/callback")
+def nodeloc_oauth_callback(request: Request, code: str | None = None, state: str | None = None,
+                           error: str | None = None, db: Session = Depends(get_db)):
+    config = oauth.load_config()
+    if config is None:
+        return _oauth_redirect("/login?oauth_error=disabled")
+    if error:
+        return _oauth_redirect("/login?oauth_error=access_denied")
+    if not code or not state:
+        return _oauth_redirect("/login?oauth_error=invalid_request")
+    saved = oauth.consume_state(db, state)
+    if saved is None:
+        return _oauth_redirect("/login?oauth_error=state")
+    try:
+        profile = oauth.exchange_identity(config, code, saved.redirect_uri, saved.verifier, saved.nonce)
+        user, _linked = oauth.upsert_user(db, config, profile)
+    except oauth.OAuthError as exc:
+        return _oauth_redirect(f"/login?oauth_error={exc.code}")
+    target = saved.next_path if saved.next_path in ("/me", "/shop") else "/me"
+    if not user.password_set:
+        target = f"/set-password?{urlencode({'next': target})}"
+    response = _oauth_redirect(target)
+    _set_cookie(response, user)
+    return response
 
 
 @router.post("/register", status_code=201)
@@ -72,6 +154,7 @@ def register(body: SiteRegisterIn, request: Request, db: Session = Depends(get_d
     _rate(f"site-registration:{_ip(request)}", 5, 900)
     if db.query(Admin.id).first() is None:
         _error(409, "SETUP_REQUIRED", "请先初始化站点")
+    _registration_quota(db)
     username = body.username.lower()
     email = (body.email or "").strip().lower() or None
     if email and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
@@ -98,6 +181,8 @@ def login(body: SiteLoginIn, request: Request, response: Response, db: Session =
     _rate(f"site-login-ip:{ip}", 30, 900)
     _rate(account_bucket, 5, 900)
     user = db.query(User).filter_by(username=username).first()
+    if user and user.status == "active" and not user.password_set:
+        _error(403, "PASSWORD_SETUP_REQUIRED", "请先使用 NodeLoc 登录并设置站点密码")
     if not user or user.status != "active" or not verify_password(body.password, user.password_hash):
         _error(401, "AUTH_FAILED", "用户名或密码错误")
     user.last_login_at = utcnow()
@@ -116,13 +201,39 @@ def logout(response: Response):
 
 @router.get("/me")
 def me(user: User = Depends(current_user)):
-    return {"ok": True, "data": {"username": user.username, "email": user.email,
-                                  "last_login_at": redemptions.utc_iso(user.last_login_at)}}
+    return {"ok": True, "data": {
+        "username": user.username, "email": user.email, "avatar_url": user.avatar_url,
+        "password_set": user.password_set, "oauth": bool(user.oauth_issuer),
+        "last_login_at": redemptions.utc_iso(user.last_login_at),
+    }}
+
+
+@router.post("/complete-password")
+def complete_password(body: CompletePasswordIn, response: Response, db: Session = Depends(get_db),
+                      user: User = Depends(current_user)):
+    if user.password_set:
+        _error(409, "PASSWORD_ALREADY_SET", "站点密码已经设置，请使用修改密码")
+    _rate(f"site-password-setup:{user.id}", 5, 900)
+    user_id, version = user.id, user.auth_version
+    db.rollback()
+    begin_serial_write(db)
+    row = db.query(User).filter(User.id == user_id, User.status == "active").with_for_update().first()
+    if row is None or row.auth_version != version:
+        _error(401, "AUTH_FAILED", "站点会话已失效")
+    if row.password_set:
+        _error(409, "PASSWORD_ALREADY_SET", "站点密码已经设置，请使用修改密码")
+    row.password_hash = hash_password(body.new_password)
+    row.password_set = True
+    row.auth_version = version + 1
+    db.commit()
+    db.refresh(user)
+    _set_cookie(response, user)
+    return {"ok": True, "data": {"changed": True, "password_set": True}}
 
 
 @router.post("/change-password")
 def change_password(body: SitePasswordIn, response: Response, db: Session = Depends(get_db),
-                    user: User = Depends(current_user)):
+                    user: User = Depends(current_user_ready)):
     _rate(f"site-password:{user.id}", 5, 900)
     user_id, old_hash, version = user.id, user.password_hash, user.auth_version
     if not verify_password(body.old_password, old_hash):
@@ -144,8 +255,8 @@ def change_password(body: SitePasswordIn, response: Response, db: Session = Depe
 @router.get("/available-numbers")
 def available_numbers(country: str | None = Query(None, max_length=8), page: int = Query(1, ge=1, le=1_000_000),
                       size: int = Query(20, ge=1, le=100), db: Session = Depends(get_db),
-                      _: User = Depends(current_user)):
-    filters = redemptions.pool_filter(shanghai_now())
+                      _: User = Depends(current_user_ready)):
+    filters = redemptions.pool_filter(shanghai_now(), 30)
     countries = [c for (c,) in (db.query(Number.country_code).filter(*filters)
                                 .distinct().order_by(Number.country_code).all())]
     query = db.query(Number).filter(*filters)
@@ -160,7 +271,7 @@ def available_numbers(country: str | None = Query(None, max_length=8), page: int
 
 
 @router.post("/redeem")
-def redeem(body: RedeemIn, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def redeem(body: RedeemIn, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user_ready)):
     _rate(f"site-redeem-user:{user.id}", 15, 600)
     _rate(f"site-redeem-ip:{_ip(request)}", 45, 600)
     try:
@@ -176,7 +287,7 @@ def redeem(body: RedeemIn, request: Request, db: Session = Depends(get_db), user
 
 @router.get("/my/numbers")
 def my_numbers(page: int = Query(1, ge=1, le=1_000_000), size: int = Query(20, ge=1, le=100),
-               db: Session = Depends(get_db), user: User = Depends(current_user)):
+               db: Session = Depends(get_db), user: User = Depends(current_user_ready)):
     counts = redemptions.sms_counts(db, user.id)
     query = db.query(Number).filter(Number.owner_user_id == user.id)
     total = query.count()
@@ -190,7 +301,7 @@ def my_numbers(page: int = Query(1, ge=1, le=1_000_000), size: int = Query(20, g
 @router.get("/my/numbers/{number_id}/sms")
 @router.post("/my/numbers/{number_id}/refresh")
 def my_sms(number_id: int, limit: int = Query(50, ge=1, le=200),
-           db: Session = Depends(get_db), user: User = Depends(current_user)):
+           db: Session = Depends(get_db), user: User = Depends(current_user_ready)):
     if not 0 < number_id < 2**63:
         _error(404, "NOT_FOUND", "号码不存在")
     number = db.query(Number).filter(Number.id == number_id, Number.owner_user_id == user.id).first()
@@ -212,7 +323,7 @@ def my_sms(number_id: int, limit: int = Query(50, ge=1, le=200),
 
 @router.get("/my/redemptions")
 def my_redemptions(page: int = Query(1, ge=1, le=1_000_000), size: int = Query(20, ge=1, le=100),
-                   db: Session = Depends(get_db), user: User = Depends(current_user)):
+                   db: Session = Depends(get_db), user: User = Depends(current_user_ready)):
     query = (db.query(UserRedemption, RedeemCode, Number).select_from(UserRedemption)
              .join(RedeemCode, RedeemCode.id == UserRedemption.code_id)
              .outerjoin(Number, Number.id == UserRedemption.number_id)
@@ -250,13 +361,13 @@ def _lock_user(db: Session, user: User) -> int:
 
 
 @router.get("/me/telegram")
-def get_telegram(db: Session = Depends(get_db), user: User = Depends(current_user)):
+def get_telegram(db: Session = Depends(get_db), user: User = Depends(current_user_ready)):
     return {"ok": True, "data": _telegram(db, user.id)}
 
 
 @router.post("/me/telegram/bind")
 def bind_telegram(body: TelegramBindIn, request: Request, db: Session = Depends(get_db),
-                  user: User = Depends(current_user)):
+                  user: User = Depends(current_user_ready)):
     chat_id = body.chat_id
     if int(chat_id) >= 2**52:
         _error(422, "VALIDATION", "请输入有效的私人 Chat ID")
@@ -289,7 +400,7 @@ def bind_telegram(body: TelegramBindIn, request: Request, db: Session = Depends(
 
 
 @router.post("/me/telegram/verify")
-def verify_telegram(body: TelegramVerifyIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def verify_telegram(body: TelegramVerifyIn, db: Session = Depends(get_db), user: User = Depends(current_user_ready)):
     _rate(f"site-telegram-verify:{user.id}", 8, 600)
     bot = notify.shared_bot()
     if not bot:
@@ -325,7 +436,7 @@ def _verify_binding(db: Session, user: User, bot: notify.BotConfig, code: str) -
 
 
 @router.delete("/me/telegram")
-def unbind_telegram(db: Session = Depends(get_db), user: User = Depends(current_user)):
+def unbind_telegram(db: Session = Depends(get_db), user: User = Depends(current_user_ready)):
     with notify.sms_delivery_guard:
         user_id = _lock_user(db, user)
         db.query(TelegramBinding).filter_by(user_id=user_id).delete()
@@ -335,7 +446,7 @@ def unbind_telegram(db: Session = Depends(get_db), user: User = Depends(current_
 
 
 @router.post("/me/telegram/test")
-def test_telegram(db: Session = Depends(get_db), user: User = Depends(current_user)):
+def test_telegram(db: Session = Depends(get_db), user: User = Depends(current_user_ready)):
     _rate(f"site-telegram-test:{user.id}", 2, 300)
     bot = notify.shared_bot()
     binding = db.get(TelegramBinding, user.id)

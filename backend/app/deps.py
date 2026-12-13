@@ -48,6 +48,15 @@ def current_user(token: str | None = Cookie(default=None, alias=SITE_COOKIE),
     return user
 
 
+def current_user_ready(user: User = Depends(current_user)) -> User:
+    if not user.password_set:
+        raise HTTPException(status_code=403, detail={
+            "code": "PASSWORD_SETUP_REQUIRED",
+            "message": "请先设置站点密码，再使用号码与短信功能",
+        }, headers=NO_STORE)
+    return user
+
+
 def no_store(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
 

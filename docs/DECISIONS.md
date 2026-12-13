@@ -59,3 +59,11 @@ v0.1.0 不引入 async ORM 与 Celery：单实例自托管场景，APScheduler +
 - 站点用户和管理员使用隔离会话；分配与公开互斥。私有短信仅对所属用户读取，且必须能确定其时间晚于号码归属时间，不转移历史记录。兑换码 `duration_days` 是运营元数据，不伪造上游有效期。
 - 站点 Telegram 只使用同一部署的共享 Bot，私聊需用站外短期码验证；管理员只接收明确选入的私有短信及可选日报。公开过的短信不转发，每条短信的用户/管理员发送状态独立持久化。
 - SOCKS5 仅管理员操作，解析到账号后绑定该业务操作；失效不直连、不轮换。探测只连已配置的 KiteSim HTTPS 网站；Telegram 与邮箱各用原有独立传输。
+
+## ADR-010 NodeLoc OIDC、注册配额与可兑换库存（v0.1.5）
+
+- OAuth 使用服务端配置的 client secret，浏览器只接触授权码；state、PKCE verifier、nonce 均落短期表，回调一次性消费。ID Token 必须验签并核对 issuer/audience/expiry/nonce，userinfo 的 `sub` 必须与 ID Token 一致。OAuth 用户以 `(issuer, subject)` 唯一识别；已验证邮箱只用于关联尚未绑定其他 OAuth 身份的本地账号，不覆盖密码。
+- 首次 OAuth 登录创建 `password_set=false` 用户，敏感站点接口统一依赖 `current_user_ready`；`complete-password` 完成后轮换 `auth_version`。旧站点用户迁移默认 `password_set=true`，保持原有登录。
+- 注册配额默认 0（不限制）以兼容存量部署；每日按上海自然日、每小时为滚动窗口。管理员用户列表禁用账号时递增 `auth_version`，与站点会话校验一致。
+- 可兑换池额外要求已知到期时间大于 30 天，避免发放即将到期的库存。管理员号码记录在私有号剩余不足 30 天时返回 `renewal_pending` 提示；不伪造或修改上游服务期。
+- 代理订阅只接受管理员提交的 HTTP(S) URL，服务端限时限量读取，不跟随重定向；解析后仍走既有代理校验、加密和去重。导入结果不回显凭据。

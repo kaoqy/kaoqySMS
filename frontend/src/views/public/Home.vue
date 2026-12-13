@@ -115,8 +115,8 @@ function clearQuery() {
   query.value = ''
   ledger.value?.querySelector('input')?.focus()
 }
-async function load() {
-  if (!begin()) return
+async function load(initial = false) {
+  if (!begin(initial)) return
   attempted.value = true
   error.value = ''
   try {
@@ -124,14 +124,14 @@ async function load() {
     numbers.value = data.items
     updatedAt.value = data.updated_at
     loaded.value = true
-    defer(Math.max(10, data.next_refresh_after || 10))
+    defer(Math.max(2, data.next_refresh_after ?? 2))
   } catch (err) {
     if (err instanceof ApiError && (err.status === 429 || err.code === 'RATE_LIMITED')) defer(err.retryAfter ?? 60, true)
     else error.value = err instanceof ApiError ? err.message : '暂时无法读取目录，请刷新重试。'
   } finally { end() }
 }
 watch([seconds, inFlight], ([wait, loading]) => { if (!attempted.value && !wait && !loading) void load() })
-onMounted(() => { void load() })
+onMounted(() => { void load(true) })
 </script>
 
 <style scoped>

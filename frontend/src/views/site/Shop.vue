@@ -14,19 +14,16 @@
     <DeskList v-else label="可兑换号码" path="/site/available-numbers" :params="filters" :revision="revision"
       @loaded="receiveCatalog" @fail="handleSessionFailure">
       <template #toolbar="{ busy, reload }">
-        <div class="sd-toolbar">
+        <div class="sd-toolbar shop-toolbar">
           <div>
             <p class="eyebrow accent">AVAILABLE LINES</p>
-            <h2 ref="catalogHeading" class="section-title" tabindex="-1">可兑换号码</h2>
+            <h2 ref="catalogHeading" class="section-title" tabindex="-1">可兑换号码 <span class="shop-count mono">{{ total }}</span></h2>
             <p class="sd-note">完整号码仅在兑换成功后显示。到期时间按本机时区显示。</p>
           </div>
-          <div class="sd-actions shop-tools">
-            <div class="field">
-              <label for="shop-country" class="sr-only">按国家或地区筛选</label>
-              <select id="shop-country" v-model="country" class="sd-input" :disabled="!country && !countries.length">
-                <option value="">全部国家 / 地区</option>
-                <option v-for="value in countries" :key="value" :value="value">{{ value }}</option>
-              </select>
+          <div class="shop-tools">
+            <div class="country-filter" role="group" aria-label="按国家或地区筛选">
+              <button type="button" class="country-chip" :class="{ active: !country }" :aria-pressed="!country" @click="country = ''">全部</button>
+              <button v-for="value in countries" :key="value" type="button" class="country-chip" :class="{ active: country === value }" :aria-pressed="country === value" @click="country = value">{{ value }}</button>
             </div>
             <AppButton variant="outline" size="sm" :loading="busy" @click="reload">
               <template #icon><Icon name="refresh" :size="15" /></template>刷新目录
@@ -35,32 +32,24 @@
         </div>
       </template>
       <template #default="{ items }">
-        <div class="card sd-ledger shop-ledger">
-          <div class="sd-ledger-head" aria-hidden="true"><span>号码 / 地区</span><span>套餐</span><span>号码到期</span><span>操作</span></div>
-          <ul role="list">
-            <li v-for="line in items" :key="line.id" class="sd-ledger-row">
-              <div class="sd-cell sd-primary-cell">
-                <div class="sd-identity">
-                  <span class="sd-signal mono"><Icon name="signal" :size="15" />{{ line.country_code || '—' }}</span>
-                  <div>
-                    <strong class="sd-name mono">{{ formatPhone(line.phone_masked) || '—' }}</strong>
-                    <p class="sd-note">号码已脱敏</p>
-                  </div>
-                </div>
-              </div>
-              <div class="sd-cell"><span class="sd-cell-label">套餐</span><span class="mono">{{ line.package_id || '—' }}</span></div>
-              <div class="sd-cell">
-                <span class="sd-cell-label">号码到期</span>
-                <time v-if="line.expire_at" class="mono" :datetime="line.expire_at">{{ dateTime(line.expire_at, 'upstream') }}</time>
-                <span v-else class="faint">未知</span>
-              </div>
-              <div class="sd-cell sd-actions">
-                <AppButton variant="outline" size="sm" aria-haspopup="dialog" :aria-label="`兑换号码 ${formatPhone(line.phone_masked)}`" @click="choose(line)">
-                  <template #icon><Icon name="ticket" :size="15" /></template>兑换号码
-                </AppButton>
-              </div>
-            </li>
-          </ul>
+        <div class="shop-grid">
+          <article v-for="line in items" :key="line.id" class="shop-card">
+            <header class="shop-card-head">
+              <span class="country-badge mono"><Icon name="signal" :size="14" />{{ line.country_code || '—' }}</span>
+              <span class="sd-note">号码已脱敏</span>
+            </header>
+            <h3 class="shop-phone mono">{{ formatPhone(line.phone_masked) || '—' }}</h3>
+            <dl class="shop-facts">
+              <div><dt>套餐</dt><dd class="mono">{{ line.package_id || '—' }}</dd></div>
+              <div><dt>号码到期</dt><dd><time v-if="line.expire_at" class="mono" :datetime="line.expire_at">{{ dateTime(line.expire_at, 'upstream') }}</time><span v-else class="faint">未知</span></dd></div>
+            </dl>
+            <footer class="shop-card-foot">
+              <span class="sd-note">兑换后显示完整号码</span>
+              <AppButton variant="outline" size="sm" aria-haspopup="dialog" :aria-label="`兑换号码 ${formatPhone(line.phone_masked)}`" @click="choose(line)">
+                <template #icon><Icon name="ticket" :size="15" /></template>兑换号码
+              </AppButton>
+            </footer>
+          </article>
         </div>
       </template>
       <template #empty>
@@ -124,6 +113,7 @@ import { dateTime } from '@/utils/time'
 const auth = useSiteAuthStore()
 const country = ref('')
 const countries = ref<string[]>([])
+const total = ref(0)
 const filters = computed(() => ({ country: country.value || undefined }))
 const revision = ref(0)
 const catalogHeading = ref<HTMLElement | null>(null)
@@ -136,8 +126,9 @@ const resultNotice = ref<HTMLElement | null>(null)
 const redeemError = ref('')
 let live = true
 
-function receiveCatalog(data: Pick<AvailableSiteNumbers, 'countries'> | { countries?: string[] }) {
+function receiveCatalog(data: Pick<AvailableSiteNumbers, 'countries' | 'total'> | { countries?: string[]; total?: number }) {
   countries.value = [...new Set([...(data.countries ?? []), country.value].filter(Boolean))].sort()
+  total.value = data.total ?? 0
 }
 function clearCountry() {
   country.value = ''
@@ -212,14 +203,42 @@ onBeforeUnmount(() => { live = false; resetDialog() })
 .exchange-head p:last-child { max-width: 48ch; color: var(--desk-dim); }
 .exchange-link { color: var(--desk-signal); border-color: var(--desk-line); }
 .exchange-link:hover { background: var(--desk-soft); }
-.shop-tools { justify-content: flex-end; }
-.shop-tools .field { flex: 1 1 130px; }
-.shop-ledger { --sd-columns: minmax(0, 1.4fr) minmax(0, .85fr) minmax(0, .95fr) minmax(115px, .62fr); }
-.shop-ledger .sd-ledger-head span:last-child { text-align: end; }
+.shop-toolbar { align-items: start; }
+.shop-count { margin-left: 4px; color: var(--edition); font-size: var(--fs-13); font-weight: 600; }
+.shop-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 7px; }
+.country-filter { display: flex; flex-wrap: wrap; gap: 4px; }
+.country-chip {
+  min-height: 36px; padding: 4px 9px; border: 1px solid var(--line); border-radius: var(--r-xs);
+  color: var(--ink-2); background: var(--surface); font: 650 var(--fs-12)/1.2 var(--font-mono);
+  letter-spacing: .04em; cursor: pointer;
+}
+.country-chip:hover { border-color: var(--acc); color: var(--acc); }
+.country-chip.active { border-color: var(--acc); color: var(--acc); background: var(--acc-soft); }
+.shop-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr)); gap: 12px; }
+.shop-card {
+  display: grid; gap: 10px; min-width: 0; padding: 15px;
+  border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface);
+  transition: border-color var(--t), transform var(--t);
+}
+.shop-card:hover { border-color: var(--acc-line); }
+.shop-card-head, .shop-card-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }
+.country-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: var(--r-xs); color: var(--acc); background: var(--acc-soft); font-size: var(--fs-11); font-weight: 650; }
+.shop-phone { font-size: clamp(1.12rem, 2.2vw, 1.4rem); line-height: 1.25; letter-spacing: -.035em; overflow-wrap: anywhere; }
+.shop-facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 12px; margin: 0; padding-block: 10px; border-block: 1px solid var(--line); }
+.shop-facts > div { display: grid; gap: 3px; min-width: 0; }
+.shop-facts dt { color: var(--ink-3); font-size: var(--fs-11); }
+.shop-facts dd { margin: 0; font-size: var(--fs-12); overflow-wrap: anywhere; }
+.shop-card-foot { margin-top: 1px; }
+.shop-card-foot .sd-note { font-size: var(--fs-11); }
 .exchange-facts { display: grid; gap: 6px; padding-block: var(--sp-2); border-block: 1px solid var(--line); }
 .exchange-facts > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
 .exchange-facts dt { color: var(--ink-3); }
 .exchange-facts dd { font-weight: var(--fw-semibold); }
 .redeemed-phone { font-size: var(--fs-21); font-weight: var(--fw-bold); }
-@media (max-width: 520px) { .shop-tools { width: 100%; justify-content: space-between; } }
+@media (max-width: 700px) {
+  .shop-toolbar, .shop-tools { width: 100%; }
+  .shop-tools { justify-content: space-between; align-items: flex-start; }
+  .country-filter { flex: 1 1 auto; }
+}
+@media (max-width: 520px) { .shop-tools { width: 100%; justify-content: space-between; } .shop-card { padding: 13px; } }
 </style>

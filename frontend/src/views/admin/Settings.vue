@@ -10,6 +10,8 @@
     <template v-else>
       <nav class="settings-index" aria-label="设置分组">
         <a href="#settings-telegram">Telegram 推送</a>
+        <a href="#settings-oauth">NodeLoc 登录</a>
+        <a href="#settings-register">注册限制</a>
         <a href="#settings-mail">邮箱服务</a>
         <a href="#settings-schedule">轮询与保活</a>
         <a href="#settings-upstream">上游参数</a>
@@ -72,7 +74,52 @@
             <p v-if="testResult" class="notice" :class="testTone" :role="testTone === 'bad' ? 'alert' : 'status'">{{ testResult }}</p>
           </DeskSettingsSection>
 
-          <DeskSettingsSection section-id="settings-mail" index="02 / MAIL SERVICE" title="邮箱服务" description="配置现有账号注册任务所使用的邮箱服务。">
+          <DeskSettingsSection section-id="settings-oauth" index="02 / SIGN IN" title="NodeLoc 登录" description="用 NodeLoc 账号登录站点；首次登录会要求设置本站密码。">
+            <div class="switch-field tg-switch">
+              <div><strong>启用 NodeLoc OAuth2 / OIDC</strong><p class="faint hint">关闭后，已有站点密码仍可登录；不会影响管理员账号。</p></div>
+              <AppSwitch v-model="f.nodeloc_oauth_enabled" ariaLabel="启用 NodeLoc 登录" />
+            </div>
+            <div class="form-grid">
+              <div class="settings-field form-wide">
+                <label class="field-label" for="settings-oauth-issuer">Issuer</label>
+                <AppInput v-model="f.nodeloc_oauth_issuer" input-id="settings-oauth-issuer" mono placeholder="https://www.nodeloc.com" ariaLabel="NodeLoc OAuth Issuer" />
+                <p class="field-hint">NodeLoc 站点根地址，必须使用 HTTPS。</p>
+              </div>
+              <div class="settings-field">
+                <label class="field-label" for="settings-oauth-client-id">Client ID</label>
+                <AppInput v-model="f.nodeloc_oauth_client_id" input-id="settings-oauth-client-id" mono :maxlength="128" ariaLabel="NodeLoc OAuth Client ID" />
+              </div>
+              <div class="settings-field">
+                <label class="field-label" for="settings-oauth-client-secret">Client Secret</label>
+                <AppInput v-model="f.nodeloc_oauth_client_secret" input-id="settings-oauth-client-secret" type="password" mono
+                  :placeholder="secretsSet.nodeloc_oauth_client_secret ? '已设置，留空不变' : '输入 Client Secret'" ariaLabel="NodeLoc OAuth Client Secret" />
+                <p class="field-hint">仅在服务端使用，保存后不回显完整值。</p>
+              </div>
+              <div class="settings-field form-wide">
+                <label class="field-label" for="settings-oauth-scopes">Scopes</label>
+                <AppInput v-model="f.nodeloc_oauth_scopes" input-id="settings-oauth-scopes" mono placeholder="openid profile email" ariaLabel="NodeLoc OAuth Scopes" />
+                <p class="field-hint">至少包含 <code class="mono">openid</code>；获取邮箱需加入 <code class="mono">email</code>。</p>
+              </div>
+              <div class="settings-field form-wide">
+                <label class="field-label" for="settings-oauth-redirect">回调地址（可选）</label>
+                <AppInput v-model="f.nodeloc_oauth_redirect_uri" input-id="settings-oauth-redirect" mono
+                  placeholder="留空时使用当前站点的 /api/site/oauth/nodeloc/callback" ariaLabel="NodeLoc OAuth 回调地址" />
+                <p class="field-hint">必须与 NodeLoc 开放登录应用登记的地址完全一致。当前地址：<code class="mono oauth-callback">{{ oauthCallback }}</code></p>
+              </div>
+            </div>
+            <p class="faint hint">先在 NodeLoc「开放登录」应用登记回调地址，再把 Client ID 和 Secret 填到这里。不要使用他人应用或分享 Secret。</p>
+            <p class="faint hint"><a class="oauth-app-link" href="https://www.nodeloc.com/oauth/apps" target="_blank" rel="noopener noreferrer">打开 NodeLoc 开放登录应用管理 <Icon name="external" :size="13" /></a></p>
+          </DeskSettingsSection>
+
+          <DeskSettingsSection section-id="settings-register" index="03 / REGISTRATION" title="注册限制" description="限制站点账号的注册速度，降低批量注册风险。">
+            <div class="form-grid">
+              <div class="settings-field"><span>每日注册上限</span><AppNumber v-model="f.site_register_daily_limit" :min="0" :max="100000" suffix="个" ariaLabel="每日注册上限，0 表示不限制" /></div>
+              <div class="settings-field"><span>每小时注册上限</span><AppNumber v-model="f.site_register_hourly_limit" :min="0" :max="100000" suffix="个" ariaLabel="每小时注册上限，0 表示不限制" /></div>
+            </div>
+            <p class="faint hint">0 表示不限制。每日按上海自然日计算，每小时为最近 60 分钟滚动窗口；达到上限后返回 429。</p>
+          </DeskSettingsSection>
+
+          <DeskSettingsSection section-id="settings-mail" index="04 / MAIL SERVICE" title="邮箱服务" description="配置现有账号注册任务所使用的邮箱服务。">
             <div class="form-grid">
               <div class="settings-field"><span>服务提供方</span><AppSelect v-model="f.mail_provider" :options="providerOptions" ariaLabel="邮箱服务提供方" /></div>
               <div class="settings-field"><span>邮箱域名</span><AppInput v-model="f.mail_domain" mono ariaLabel="邮箱域名" /></div>
@@ -82,7 +129,7 @@
             <p class="faint hint">已保存的凭据不会在这里回显，留空会保留原值。</p>
           </DeskSettingsSection>
 
-          <DeskSettingsSection section-id="settings-schedule" index="03 / SCHEDULER" title="轮询与保活" description="设置后台查询间隔、每日保活和前台访问限流。">
+          <DeskSettingsSection section-id="settings-schedule" index="05 / SCHEDULER" title="轮询与保活" description="设置后台查询间隔、每日保活和前台访问限流。">
             <div class="form-grid">
               <div class="settings-field"><span>高频号码最快间隔</span><AppNumber v-model="f.sms_poll_interval" :min="5" :max="60" suffix="秒" ariaLabel="高频号码最快间隔（秒）" /></div>
               <div class="settings-field"><span>订单轮询</span><AppNumber v-model="f.order_poll_interval" :min="10" :max="600" suffix="秒" ariaLabel="订单轮询间隔（秒）" /></div>
@@ -100,7 +147,7 @@
             </fieldset>
           </DeskSettingsSection>
 
-          <DeskSettingsSection section-id="settings-upstream" index="04 / UPSTREAM" title="上游参数" description="现有的套餐、默认支付方式与请求限制。">
+          <DeskSettingsSection section-id="settings-upstream" index="06 / UPSTREAM" title="上游参数" description="现有的套餐、默认支付方式与请求限制。">
             <div class="form-grid">
               <div class="settings-field"><span>$1 试用套餐 ID</span><AppInput v-model="f.kitesim_trial_package_id" mono placeholder="1958014808238002177" ariaLabel="试用套餐 ID" /></div>
               <div class="settings-field"><span>备用套餐 ID</span><AppInput v-model="f.kitesim_fallback_package_id" mono placeholder="1958014854161436673" ariaLabel="备用套餐 ID" /></div>
@@ -124,7 +171,7 @@
     </template>
 
     <div class="settings-sheet">
-      <DeskSettingsSection section-id="settings-password" index="05 / SECURITY" title="管理员密码" description="单独提交密码修改，不会保存上方未提交的设置。">
+      <DeskSettingsSection section-id="settings-password" index="07 / SECURITY" title="管理员密码" description="单独提交密码修改，不会保存上方未提交的设置。">
         <form class="password-form" @submit.prevent="changePassword">
           <div class="form-grid">
             <div class="settings-field"><span>原密码</span><AppInput v-model="pwd.old" type="password" autocomplete="current-password" ariaLabel="原密码" :disabled="changingPwd" /></div>
@@ -160,6 +207,14 @@ interface SettingsForm {
   tg_daily_report: boolean
   /** Form text only; buildValues serializes this as number[]. */
   tg_sms_number_ids: string
+  nodeloc_oauth_enabled: boolean
+  nodeloc_oauth_issuer: string
+  nodeloc_oauth_client_id: string
+  nodeloc_oauth_client_secret: string
+  nodeloc_oauth_scopes: string
+  nodeloc_oauth_redirect_uri: string
+  site_register_daily_limit: number
+  site_register_hourly_limit: number
   mail_provider: string
   mail_base: string
   mail_admin_password: string
@@ -185,6 +240,14 @@ function emptySettings(): SettingsForm {
     tg_chat_id: '',
     tg_daily_report: false,
     tg_sms_number_ids: '',
+    nodeloc_oauth_enabled: false,
+    nodeloc_oauth_issuer: 'https://www.nodeloc.com',
+    nodeloc_oauth_client_id: '',
+    nodeloc_oauth_client_secret: '',
+    nodeloc_oauth_scopes: 'openid profile email',
+    nodeloc_oauth_redirect_uri: '',
+    site_register_daily_limit: 0,
+    site_register_hourly_limit: 0,
     mail_provider: 'cf_admin_api',
     mail_base: '',
     mail_admin_password: '',
@@ -218,9 +281,12 @@ const passwordTone = ref<'ok' | 'bad'>('ok')
 const f = ref<SettingsForm>(emptySettings())
 const baseline = ref<SettingsForm>(emptySettings())
 const snapshot = ref('')
-const secretsSet = ref({ mail_admin_password: false })
+const secretsSet = ref({ mail_admin_password: false, nodeloc_oauth_client_secret: false })
 const savedBotTokenMask = ref('')
 const pwd = ref({ old: '', next: '' })
+const oauthCallback = computed(() => typeof window === 'undefined'
+  ? '/api/site/oauth/nodeloc/callback'
+  : `${window.location.origin}/api/site/oauth/nodeloc/callback`)
 
 function parseSmsNumberIds(text: string): number[] | null {
   const ids = new Set<number>()
@@ -294,6 +360,13 @@ function buildValues(): Record<string, unknown> {
     tg_chat_id: f.value.tg_chat_id.trim(),
     tg_daily_report: f.value.tg_daily_report,
     tg_sms_number_ids: smsNumberIds.value,
+    nodeloc_oauth_enabled: f.value.nodeloc_oauth_enabled,
+    nodeloc_oauth_issuer: f.value.nodeloc_oauth_issuer.trim(),
+    nodeloc_oauth_client_id: f.value.nodeloc_oauth_client_id.trim(),
+    nodeloc_oauth_scopes: f.value.nodeloc_oauth_scopes.trim(),
+    nodeloc_oauth_redirect_uri: f.value.nodeloc_oauth_redirect_uri.trim(),
+    site_register_daily_limit: Math.max(0, Math.min(100000, Number(f.value.site_register_daily_limit) || 0)),
+    site_register_hourly_limit: Math.max(0, Math.min(100000, Number(f.value.site_register_hourly_limit) || 0)),
     mail_provider: f.value.mail_provider,
     mail_base: f.value.mail_base,
     mail_domain: f.value.mail_domain,
@@ -313,10 +386,12 @@ function buildValues(): Record<string, unknown> {
   if (token && !token.includes('*')) v.tg_bot_token = token
   const mailPwd = f.value.mail_admin_password.trim()
   if (mailPwd && !mailPwd.includes('*')) v.mail_admin_password = mailPwd
+  const oauthSecret = f.value.nodeloc_oauth_client_secret.trim()
+  if (oauthSecret && !oauthSecret.includes('*')) v.nodeloc_oauth_client_secret = oauthSecret
   return v
 }
 
-const hasUnusableSecret = computed(() => [f.value.tg_bot_token, f.value.mail_admin_password].some((value) => value.includes('*')))
+const hasUnusableSecret = computed(() => [f.value.tg_bot_token, f.value.mail_admin_password, f.value.nodeloc_oauth_client_secret].some((value) => value.includes('*')))
 const dirty = computed(() => snapshot.value !== '' && (hasUnusableSecret.value || JSON.stringify(buildValues()) !== snapshot.value))
 
 async function load() {
@@ -332,6 +407,15 @@ async function load() {
     next.tg_chat_id = str(data, 'tg_chat_id', '')
     next.tg_daily_report = bool(data, 'tg_daily_report', false)
     next.tg_sms_number_ids = savedNumberIds(data.tg_sms_number_ids)
+
+    next.nodeloc_oauth_enabled = bool(data, 'nodeloc_oauth_enabled', false)
+    next.nodeloc_oauth_issuer = str(data, 'nodeloc_oauth_issuer', 'https://www.nodeloc.com')
+    next.nodeloc_oauth_client_id = str(data, 'nodeloc_oauth_client_id', '')
+    secretsSet.value.nodeloc_oauth_client_secret = str(data, 'nodeloc_oauth_client_secret', '') !== ''
+    next.nodeloc_oauth_scopes = str(data, 'nodeloc_oauth_scopes', 'openid profile email')
+    next.nodeloc_oauth_redirect_uri = str(data, 'nodeloc_oauth_redirect_uri', '')
+    next.site_register_daily_limit = num(data, 'site_register_daily_limit', 0)
+    next.site_register_hourly_limit = num(data, 'site_register_hourly_limit', 0)
 
     next.mail_provider = str(data, 'mail_provider', 'cf_admin_api')
     next.mail_base = str(data, 'mail_base', '')
@@ -375,6 +459,26 @@ async function save() {
   const name = f.value.tg_bot_username.trim()
   const chat = f.value.tg_chat_id.trim()
   const ids = smsNumberIds.value
+  const oauthIssuer = f.value.nodeloc_oauth_issuer.trim()
+  const oauthClientId = f.value.nodeloc_oauth_client_id.trim()
+  const oauthSecret = f.value.nodeloc_oauth_client_secret.trim()
+  const oauthRedirect = f.value.nodeloc_oauth_redirect_uri.trim()
+  const oauthScopes = f.value.nodeloc_oauth_scopes.trim().split(/\s+/).filter(Boolean)
+  try {
+    if (oauthIssuer && (new URL(oauthIssuer).protocol !== 'https:' || new URL(oauthIssuer).pathname !== '/')) throw new Error('issuer')
+    if (oauthRedirect && !/^https?:\/\//.test(oauthRedirect)) throw new Error('redirect')
+  } catch {
+    saveError.value = 'NodeLoc Issuer 必须是 HTTPS 站点根地址，回调地址必须是完整的 HTTP(S) 地址。'
+    return
+  }
+  if (!oauthScopes.includes('openid') || oauthScopes.some(scope => !['openid', 'profile', 'email', 'nodeloc.tier'].includes(scope))) {
+    saveError.value = 'NodeLoc Scopes 必须包含 openid，且只能使用 openid、profile、email、nodeloc.tier。'
+    return
+  }
+  if (f.value.nodeloc_oauth_enabled && (!oauthClientId || (!oauthSecret && !secretsSet.value.nodeloc_oauth_client_secret))) {
+    saveError.value = '启用 NodeLoc 登录前请填写 Client ID 和 Client Secret。'
+    return
+  }
   if (name && !botUsernamePattern.test(name)) {
     saveError.value = '机器人用户名须以英文字母开头，共 5–32 位，只包含字母、数字和下划线，不加 @。'
     return
@@ -395,7 +499,8 @@ async function save() {
     if (data && 'tg_bot_token' in data) savedBotTokenMask.value = tokenMask(data.tg_bot_token)
     else if (values.tg_bot_token) savedBotTokenMask.value = '••••••••'
     if (values.mail_admin_password) secretsSet.value.mail_admin_password = true
-    f.value = { ...f.value, tg_bot_token: '', tg_bot_username: name, tg_chat_id: chat, tg_sms_number_ids: savedNumberIds(ids), mail_admin_password: '' }
+    if (values.nodeloc_oauth_client_secret) secretsSet.value.nodeloc_oauth_client_secret = true
+    f.value = { ...f.value, tg_bot_token: '', tg_bot_username: name, tg_chat_id: chat, tg_sms_number_ids: savedNumberIds(ids), mail_admin_password: '', nodeloc_oauth_client_secret: '' }
     baseline.value = { ...f.value }
     snapshot.value = JSON.stringify(buildValues())
     testResult.value = ''
@@ -479,6 +584,8 @@ onMounted(load)
 .tg-id-input:focus-visible { outline: 0; border-color: var(--acc); box-shadow: var(--sh-focus); }
 .tg-id-input[aria-invalid='true'] { border-color: var(--bad); }
 .tg-invalid { color: var(--bad); }
+.oauth-app-link { display: inline-flex; align-items: center; gap: 4px; color: var(--acc); text-decoration: underline; text-underline-offset: 3px; }
+.oauth-callback { overflow-wrap: anywhere; }
 @container (max-width: 460px) { .tg-grid { grid-template-columns: minmax(0, 1fr); } }
 .nested-fields .hint { margin-top: 6px; }
 .password-form { display: grid; gap: 12px; }

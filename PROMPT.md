@@ -1,6 +1,14 @@
-# kaoqySMS — 项目规范（v0.1.4 增补）
+# kaoqySMS — 项目规范（v0.1.5 增补）
 
-> 下列增补是 v0.1.4 的当前规范；后文为历史 v0.1.0 基线，冲突时以增补、[API](docs/API.md)和[部署指南](docs/DEPLOY.md)为准。不得把发放自有号码理解成绕过上游规则、代收或转售。
+> 下列增补是 v0.1.5 的当前规范；后文为历史 v0.1.0 基线，冲突时以增补、[API](docs/API.md)和[部署指南](docs/DEPLOY.md)为准。不得把发放自有号码理解成绕过上游规则、代收或转售。
+
+## v0.1.5 增补
+
+- **NodeLoc OAuth2/OIDC**：管理员配置 `nodeloc_oauth_*`（Issuer、Client ID、Secret、Scopes、回调）。授权码登录使用一次性 state/nonce/PKCE，服务端验证 ID Token 的 RS256 签名、issuer、audience、有效期和 nonce；从 userinfo 同步用户名、已验证邮箱与头像。新用户 `password_set=false`，必须先完成 `/set-password` 才能访问号码、短信和 Telegram；已验证邮箱可关联已有本地账号，但不覆盖原密码。
+- **选号与商店**：后台选号改为可筛选的号码台账，展示价格、套餐可用性并避免原生下拉覆盖；前台兑换页为响应式卡片目录，保留 Signal Desk 令牌。
+- **SOCKS 订阅**：`POST /api/admin/proxies/subscription` 接受 HTTP(S) 订阅 URL，解析 `socks5://`、`host:port[:user:pass]` 或 Base64；重复线路跳过，凭据加密，不返回 Secret。
+- **注册与用户管理**：`site_register_daily_limit` / `site_register_hourly_limit`（0 为不限制）限制站点注册；新增管理员 `/api/admin/site-users` 列表与禁用/启用。禁用递增 `auth_version` 使会话立即失效。
+- **可兑换库存**：公开/兑换池只展示到期时间大于 30 天的未分配私有号码。已分配号码剩余不足 30 天时，管理端返回 `renewal_pending` 与续费提示。
 
 ## v0.1.4 数据模型 / 接口 / 页面增补
 

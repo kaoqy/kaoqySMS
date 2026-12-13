@@ -14,8 +14,9 @@ export function useRefreshGate(scope: keyof typeof state) {
     until.value = refreshDeadline(until.value, delay, Date.now())
     if (limited) limitedUntil.value = until.value
   }
-  function begin() {
-    if (inFlight.value || Date.now() < until.value) return false
+  function begin(force = false) {
+    const now = Date.now()
+    if (inFlight.value || limitedUntil.value > now || (!force && now < until.value)) return false
     inFlight.value = true
     return true
   }

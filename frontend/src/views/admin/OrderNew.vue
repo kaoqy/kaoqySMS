@@ -88,14 +88,32 @@
           <DeskState v-else-if="!candidates.length" icon="search" title="当前没有可选号码" hint="可以重新拉取，或更换国家代码后再试。" />
 
           <div v-else class="candidate-pick">
-            <div class="source-field">
-              <span class="field-name">号码 <span class="faint">（{{ candidates.length }} 个）</span></span>
-              <select v-model="selected" class="account-select mono" aria-label="选择号码" :disabled="ordering" @change="setDefaultPackage">
-                <option value="">请选择号码</option>
-                <option v-for="c in candidates" :key="c.phone_number" :value="c.phone_number">
-                  {{ formatPhone(c.phone_number, c.phone_display) }} · {{ packagePrice(c.buy_price) }}<template v-if="!hasPackage(c)"> · 无可用套餐</template>
-                </option>
-              </select>
+            <div class="candidate-toolbar">
+              <div class="candidate-title">
+                <span class="field-name">可选号码</span>
+                <p class="faint">{{ candidates.length }} 个号码<template v-if="candidateQuery.trim()"> · 匹配 {{ filteredCandidates.length }} 个</template></p>
+              </div>
+              <AppInput v-model="candidateQuery" type="search" icon="search" size="sm" placeholder="筛选号码" aria-label="筛选号码" />
+            </div>
+            <fieldset class="candidate-board" :disabled="ordering">
+              <legend class="sr-only">选择号码</legend>
+              <p v-if="!filteredCandidates.length" class="candidate-empty faint">没有匹配的号码，清除筛选后再试。</p>
+              <label v-for="c in filteredCandidates" :key="c.phone_number" class="candidate-row"
+                :class="{ selected: c.phone_number === selected, unavailable: !hasPackage(c) }">
+                <input v-model="selected" type="radio" name="purchase-number" :value="c.phone_number"
+                  :disabled="ordering || !hasPackage(c)" @change="setDefaultPackage" />
+                <span class="candidate-main">
+                  <strong class="mono">{{ formatPhone(c.phone_number, c.phone_display) }}</strong>
+                  <span class="faint">{{ requestCountry }} · {{ packageSummary(c) }}</span>
+                </span>
+                <span class="candidate-price mono">{{ packagePrice(c.buy_price) }}</span>
+                <span class="candidate-badge" :class="{ muted: !hasPackage(c) }">{{ hasPackage(c) ? '可购买' : '暂无套餐' }}</span>
+              </label>
+            </fieldset>
+            <div v-if="selectedCandidate" class="selected-strip">
+              <span class="eyebrow">SELECTED LINE</span>
+              <strong class="mono">{{ formatPhone(selectedCandidate.phone_number, selectedCandidate.phone_display) }}</strong>
+              <span class="faint">{{ requestCountry }} · {{ packageSummary(selectedCandidate) }}</span>
             </div>
             <fieldset v-if="selectedCandidate?.packages.length" class="packages" :disabled="ordering">
               <legend class="field-name">可用套餐</legend>
@@ -159,6 +177,7 @@ const accountId = ref<number | null>(null)
 const country = ref('CA')
 const candidates = ref<Candidate[]>([])
 const selected = ref('')
+const candidateQuery = ref('')
 const packageId = ref('')
 const fetchedAt = ref<string | null>(null)
 const fetchedCountry = ref<string | null>(null)
@@ -181,6 +200,13 @@ const selectedCandidate = computed(() => matchingBatch.value
   ? candidates.value.find((c) => c.phone_number === selected.value)
   : undefined,
 )
+const filteredCandidates = computed(() => {
+  const query = candidateQuery.value.trim()
+  if (!query) return candidates.value
+  const digits = query.replace(/\D/g, '')
+  return candidates.value.filter((candidate) => formatPhone(candidate.phone_number, candidate.phone_display)
+    .toLowerCase().includes(query.toLowerCase()) || (!!digits && candidate.phone_number.includes(digits)))
+})
 const selectedPkg = computed(() => selectedCandidate.value?.packages.find((p) => p.id === packageId.value && !p.already_bought))
 const accountLabel = computed(() => {
   const a = accounts.value.find((x) => x.id === accountId.value)
@@ -195,6 +221,11 @@ function packagePrice(value: number) {
 
 function hasPackage(candidate: Candidate) {
   return candidate.packages.some((p) => !p.already_bought)
+}
+
+function packageSummary(candidate: Candidate) {
+  const count = candidate.packages.filter((p) => !p.already_bought).length
+  return count ? `${count} 个可选套餐` : '暂不可购'
 }
 
 async function loadAccounts() {
@@ -219,6 +250,7 @@ function resetBatch() {
   fetchedCountry.value = null
   numbersError.value = ''
   error.value = ''
+  candidateQuery.value = ''
 }
 
 watch(requestCountry, resetBatch)
@@ -250,6 +282,7 @@ async function loadNumbers() {
       country: market, limit: 30, nocache: force ? 1 : undefined,
     })
     candidates.value = data.items
+    candidateQuery.value = ''
     fetchedAt.value = data.fetched_at
     fetchedCountry.value = market
     selected.value = (data.items.find(hasPackage) ?? data.items[0])?.phone_number ?? ''
@@ -399,6 +432,40 @@ onMounted(loadAccounts)
 .footer-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .payment-heading { scroll-margin-top: 120px; }
 
+.candidate-toolbar { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
+.candidate-title { display: grid; gap: 3px; min-width: 0; }
+.candidate-title .faint { font-size: var(--fs-12, 12px); }
+.candidate-toolbar :deep(.inp) { width: min(100%, 210px); background: var(--surface); }
+.candidate-board {
+  display: grid; max-height: 360px; overflow: auto; margin: 0; padding: 0;
+  border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface);
+  scrollbar-gutter: stable;
+}
+.candidate-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center; gap: 9px 12px; min-width: 0; min-height: 56px;
+  padding: 9px 12px; border-top: 1px solid var(--line); cursor: pointer;
+  transition: background var(--t), box-shadow var(--t);
+}
+.candidate-row:first-of-type { border-top: 0; }
+.candidate-row:hover:not(.unavailable) { background: var(--acc-soft-2); }
+.candidate-row.selected { background: var(--acc-soft); box-shadow: inset 3px 0 var(--acc); }
+.candidate-row.unavailable { opacity: .58; cursor: not-allowed; }
+.candidate-row input { width: 17px; height: 17px; margin: 0; accent-color: var(--acc); }
+.candidate-main { display: grid; gap: 2px; min-width: 0; }
+.candidate-main strong { font-size: var(--fs-15, 15px); overflow-wrap: anywhere; }
+.candidate-main .faint { font-size: var(--fs-12, 12px); }
+.candidate-price { font-size: var(--fs-13, 13px); font-weight: 700; white-space: nowrap; }
+.candidate-badge { padding: 2px 7px; border-radius: var(--r-xs); color: var(--acc); background: var(--acc-soft); font-size: var(--fs-11, 11px); font-weight: 650; white-space: nowrap; }
+.candidate-badge.muted { color: var(--ink-3); background: var(--muted-surface); }
+.candidate-empty { padding: 18px 14px; }
+.selected-strip {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 10px;
+  padding: 9px 11px; border-left: 3px solid var(--acc); background: var(--muted-surface);
+  overflow-wrap: anywhere;
+}
+.selected-strip .eyebrow { flex: none; }
+.selected-strip .faint { font-size: var(--fs-12, 12px); }
 @container (max-width: 850px) {
   .source-form { grid-template-columns: minmax(0, 1fr) auto; }
   .account-field { grid-column: 1 / -1; }
@@ -407,6 +474,12 @@ onMounted(loadAccounts)
 @container (max-width: 640px) {
   .purchase-columns { grid-template-columns: minmax(0, 1fr); }
   .purchase-progress li { padding-inline: 6px; }
+  .summary-sheet { position: static; }
+  .candidate-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .candidate-badge { grid-column: 2 / -1; justify-self: start; }
+}
+@container (min-width: 641px) {
+  .summary-sheet { position: sticky; top: 18px; }
 }
 @media (pointer: coarse) {
   .purchase :is(.btn, select) { min-height: 44px; }

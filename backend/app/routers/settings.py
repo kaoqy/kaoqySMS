@@ -12,7 +12,7 @@ from ..errors import fail
 from ..expiry import shanghai_now, storage_time
 from ..models import Account, Admin, AuditLog, Number, NumberStatus, Order, OrderStatus, Sms
 from ..schemas import SettingsIn
-from ..services import notify, settings_store
+from ..services import notify, oauth, settings_store
 
 router = APIRouter()
 
@@ -29,9 +29,39 @@ def put_settings(body: SettingsIn, request: Request, db: Session = Depends(get_d
     if unknown:
         fail(422, "VALIDATION", f"不支持的配置项: {', '.join(unknown)}")
     values = body.values.copy()
-    for key in ("tg_enabled", "tg_daily_report"):
+    for key in ("tg_enabled", "tg_daily_report", "nodeloc_oauth_enabled"):
         if key in values and not isinstance(values[key], bool):
             fail(422, "VALIDATION", f"{key} 必须是布尔值")
+    for key, normalizer in (
+        ("nodeloc_oauth_issuer", oauth.normalize_issuer),
+        ("nodeloc_oauth_redirect_uri", oauth.normalize_redirect),
+        ("nodeloc_oauth_scopes", oauth.normalize_scopes),
+    ):
+        if key in values:
+            if not isinstance(values[key], str):
+                fail(422, "VALIDATION", f"{key} 必须是字符串")
+            try:
+                values[key] = normalizer(values[key])
+            except ValueError as exc:
+                fail(422, "VALIDATION", str(exc))
+    if "nodeloc_oauth_client_id" in values:
+        value = values["nodeloc_oauth_client_id"]
+        if not isinstance(value, str) or not 1 <= len(value.strip()) <= 128 or "*" in value:
+            fail(422, "VALIDATION", "NodeLoc Client ID 格式不正确")
+        values["nodeloc_oauth_client_id"] = value.strip()
+    if "nodeloc_oauth_client_secret" in values:
+        value = values["nodeloc_oauth_client_secret"]
+        if not isinstance(value, str) or len(value) > 255:
+            fail(422, "VALIDATION", "NodeLoc Client Secret 格式不正确")
+        if "*" in value:
+            values.pop("nodeloc_oauth_client_secret")
+        elif not value.strip():
+            fail(422, "VALIDATION", "NodeLoc Client Secret 不能为空")
+    if values.get("nodeloc_oauth_enabled") is True:
+        client_id = values.get("nodeloc_oauth_client_id", settings_store.get("nodeloc_oauth_client_id", ""))
+        secret = values.get("nodeloc_oauth_client_secret", settings_store.get("nodeloc_oauth_client_secret", ""))
+        if not client_id or not secret:
+            fail(422, "VALIDATION", "启用 NodeLoc 登录前请填写 Client ID 和 Client Secret")
     for key, valid in (("tg_chat_id", notify.valid_admin_chat), ("tg_bot_username", notify.valid_username),
                        ("tg_bot_token", notify.valid_token)):
         if key in values:
@@ -43,6 +73,11 @@ def put_settings(body: SettingsIn, request: Request, db: Session = Depends(get_d
             if not isinstance(value, str) or (value.strip() and not valid(value.strip())):
                 fail(422, "VALIDATION", f"{key} 格式不正确")
             values[key] = value.strip()
+    for key in ("site_register_daily_limit", "site_register_hourly_limit"):
+        if key in values:
+            value = values[key]
+            if type(value) is not int or not 0 <= value <= 100000:
+                fail(422, "VALIDATION", "注册限额必须是 0–100000 的整数（0 表示不限制）")
     if "tg_sms_number_ids" in values:
         ids = values["tg_sms_number_ids"]
         if (not isinstance(ids, list) or len(ids) > 200

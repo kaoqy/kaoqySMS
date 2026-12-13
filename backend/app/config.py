@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     admin_username: str = "admin"
     admin_password: str = "admin12345"
     public_rate_limit: int = 6
+    site_register_daily_limit: int = 0
+    site_register_hourly_limit: int = 0
 
     # temp mail
     mail_provider: str = "cf_admin_api"
@@ -62,6 +64,14 @@ class Settings(BaseSettings):
     keepalive_enabled: bool = True
     keepalive_window_start: str = "02:00"
     keepalive_window_end: str = "06:00"
+
+    # NodeLoc OAuth2 / OpenID Connect
+    nodeloc_oauth_enabled: bool = False
+    nodeloc_oauth_issuer: str = "https://www.nodeloc.com"
+    nodeloc_oauth_client_id: str = ""
+    nodeloc_oauth_client_secret: str = ""
+    nodeloc_oauth_scopes: str = "openid profile email"
+    nodeloc_oauth_redirect_uri: str = ""
 
     # telegram
     tg_enabled: bool = False

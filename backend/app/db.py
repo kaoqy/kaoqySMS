@@ -38,6 +38,12 @@ def _sqlite_pragmas(dbapi_conn, _record):
 
 # create_all 只创建缺少的表；旧表用显式、可重复执行的加法迁移补上可空列。
 _ADDITIONS = {
+    "site_users": {
+        "password_set": "BOOLEAN NOT NULL DEFAULT TRUE",
+        "oauth_issuer": "TEXT DEFAULT NULL",
+        "oauth_subject": "TEXT DEFAULT NULL",
+        "avatar_url": "TEXT DEFAULT NULL",
+    },
     "accounts": {"proxy_id": "INTEGER DEFAULT NULL REFERENCES proxies(id)"},
     "numbers": {"owner_user_id": "INTEGER DEFAULT NULL REFERENCES site_users(id)"},
     "sms": {"owner_user_id": "INTEGER DEFAULT NULL REFERENCES site_users(id)",
@@ -67,6 +73,10 @@ def init_db(bind: Engine | None = None) -> None:
         conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_accounts_proxy_id ON accounts (proxy_id)")
         conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_numbers_owner_user_id ON numbers (owner_user_id)")
         conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_sms_owner_user_id ON sms (owner_user_id)")
+        conn.exec_driver_sql(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_site_users_oauth_identity "
+            "ON site_users (oauth_issuer, oauth_subject)"
+        )
 
 
 def begin_serial_write(db: Session) -> None:

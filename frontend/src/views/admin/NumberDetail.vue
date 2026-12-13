@@ -26,6 +26,9 @@
             </AppButton>
           </div>
         </header>
+        <p v-if="detail.renewal_pending" class="notice warn" role="status">
+          <Icon name="alert" :size="16" />{{ detail.renewal_hint }}
+        </p>
         <dl class="detail-metadata">
           <div>
             <dt>有效期</dt>

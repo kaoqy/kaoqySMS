@@ -5,14 +5,14 @@
 解压源码后，在目录中运行：
 
 ```bash
-docker build -t kaoqysms:0.1.4 .
+docker build -t kaoqysms:0.1.5 .
 docker run -d --name kaoqysms --restart unless-stopped \
-  -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" kaoqysms:0.1.4
+  -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" kaoqysms:0.1.5
 ```
 
 打开 `/setup` 创建管理员。首次启动会生成 `data/instance.json`，包含 JWT 和字段加密密钥；重启或升级需复用同一份文件。数据库为 `data/kaoqysms.db`，请限制该目录的访问权限。
 
-若使用仓库的 `docker-compose.yml`，可将其中 `image:` 改为刚构建的 `kaoqysms:0.1.4` 后执行 `docker compose up -d`。如果 GHCR 版已由维护者发布，则保留 GHCR 地址、按需先 `docker login ghcr.io` 后启动；收到源码 ZIP 不代表镜像已发布。
+若使用仓库的 `docker-compose.yml`，可将其中 `image:` 改为刚构建的 `kaoqysms:0.1.5` 后执行 `docker compose up -d`。如果 GHCR 版已由维护者发布，则保留 GHCR 地址、按需先 `docker login ghcr.io` 后启动；收到源码 ZIP 不代表镜像已发布。
 
 容器从运行依赖安装 `httpx[socks]`（包含 `socksio`）和时区数据。部署 SOCKS5 时确认**从容器内部**能访问代理主机；容器的 `localhost` 不等于宿主机。只绑定可信代理；绑定停用、失效或认证失败时，不会自动回退直连。该代理只用于绑定账号的 KiteSim 请求，Telegram 与邮箱不走该账号代理。
 
@@ -33,7 +33,7 @@ sms.example.com {
 **更新前先备份数据库和实例密钥。** 最简方式是停止容器后复制整个 `data/`，包括可能存在的 WAL 文件。不能停机时可用 SQLite 官方备份接口抓取一致的快照，再备份 `instance.json`：
 
 ```bash
-docker exec kaoqysms python -c 'import sqlite3; src=sqlite3.connect("/data/kaoqysms.db"); dst=sqlite3.connect("/data/pre-0.1.4.db"); src.backup(dst); dst.close(); src.close()'
+docker exec kaoqysms python -c 'import sqlite3; src=sqlite3.connect("/data/kaoqysms.db"); dst=sqlite3.connect("/data/pre-0.1.5.db"); src.backup(dst); dst.close(); src.close()'
 ```
 
 请将快照与实例密钥放到安全位置。GHCR 版更新时修改 Compose tag，再执行 `docker compose pull && docker compose up -d`；本地源码版则重新构建并以相同的 `data/` 挂载启动。
@@ -49,7 +49,16 @@ docker exec kaoqysms python -c 'import sqlite3; src=sqlite3.connect("/data/kaoqy
 
 无必填的新环境变量。若用环境部署，共用 Bot 可配置 `TG_ENABLED`、`TG_BOT_TOKEN`、`TG_BOT_USERNAME`、`TG_CHAT_ID`、`TG_DAILY_REPORT` 和 `TG_SMS_NUMBER_IDS`（JSON 整数数组，例如 `[12,34]`）；后台保存值优先。旧 `TG_ON_*` 不再控制通知。
 
-## 5. 运行与健康检查
+## 5. NodeLoc OAuth2 / OIDC
+
+1. 在 [NodeLoc 开放登录](https://www.nodeloc.com/oauth/apps) 创建应用，登记与部署完全一致的回调地址，例如 `https://sms.example.com/api/site/oauth/nodeloc/callback`。只申请 `openid profile`，需要同步邮箱时再加 `email`。
+2. 管理员进入「后台 → 设置 → NodeLoc 登录」，填写 Issuer（通常 `https://www.nodeloc.com`）、Client ID、Client Secret（保存后只显示脱敏值）、Scopes 和回调地址。启用后，`/login` 会出现 NodeLoc 登录入口。
+3. 第一次 OAuth 登录会按 `iss` + `sub` 建立站点用户，并同步 `preferred_username`、已验证邮箱和头像。用户必须先在 `/set-password` 设置本站密码，之后才能访问号码、短信和 Telegram 设置。已设置密码的站点用户不会被强制改密。
+4. 如果使用反向代理，必须把实际外部域名作为回调地址，并正确传递 `X-Forwarded-Proto`/`Host`；后台也可以直接填写固定回调地址，避免自动推导不一致。OAuth 的 Client Secret、state、PKCE verifier 和 ID Token 都只在服务端处理。
+5. 回滚或长期停用 OAuth 时，关闭启用开关即可；已有用户和密码登录保留。不要删除 `oauth_states` 表，除非确认没有正在进行的登录。
+6. 「注册限制」中的每日/每小时上限默认 0（不限制）。每日按上海自然日、每小时为最近 60 分钟滚动窗口；达到上限的注册请求返回 429 `REGISTRATION_LIMIT`。这些限制只影响新站点注册，不影响管理员登录或已有用户。
+
+## 6. 运行与健康检查
 
 运行一个应用实例、一个 Uvicorn worker。短信调度、按 IP 限流、推送互斥与读缓存都按这一部署方式设计；不要并列运行旧实例或多 worker 共用数据卷。
 

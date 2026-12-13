@@ -9,6 +9,12 @@ from ..db import SessionLocal
 from ..models import Setting
 
 DEFAULTS: dict[str, Any] = {
+    "nodeloc_oauth_enabled": env.nodeloc_oauth_enabled,
+    "nodeloc_oauth_issuer": env.nodeloc_oauth_issuer,
+    "nodeloc_oauth_client_id": env.nodeloc_oauth_client_id,
+    "nodeloc_oauth_client_secret": env.nodeloc_oauth_client_secret,
+    "nodeloc_oauth_scopes": env.nodeloc_oauth_scopes,
+    "nodeloc_oauth_redirect_uri": env.nodeloc_oauth_redirect_uri,
     "tg_enabled": env.tg_enabled,
     "tg_bot_token": env.tg_bot_token,
     "tg_bot_username": env.tg_bot_username,
@@ -27,6 +33,8 @@ DEFAULTS: dict[str, Any] = {
     "keepalive_window_start": env.keepalive_window_start,
     "keepalive_window_end": env.keepalive_window_end,
     "public_rate_limit": env.public_rate_limit,
+    "site_register_daily_limit": env.site_register_daily_limit,
+    "site_register_hourly_limit": env.site_register_hourly_limit,
     "register_default_country": env.kitesim_default_country,
     "register_concurrency": 1,
     "kitesim_pay_method_id": env.kitesim_pay_method_id,
@@ -37,7 +45,7 @@ DEFAULTS: dict[str, Any] = {
     "mail_admin_header": env.mail_admin_header,
 }
 
-SECRET_KEYS = {"tg_bot_token", "mail_admin_password"}
+SECRET_KEYS = {"tg_bot_token", "mail_admin_password", "nodeloc_oauth_client_secret"}
 
 _lock = threading.Lock()
 _cache: dict[str, Any] | None = None
@@ -53,7 +61,7 @@ def _load() -> dict[str, Any]:
                     for row in db.query(Setting).all():
                         if row.key in DEFAULTS and isinstance(row.value, dict) and "v" in row.value:
                             value = row.value["v"]
-                            if row.key == "tg_bot_token" and isinstance(value, str) and value.startswith("enc:"):
+                            if row.key in SECRET_KEYS and isinstance(value, str) and value.startswith("enc:"):
                                 from ..security import decrypt
 
                                 value = decrypt(value[4:])
@@ -128,7 +136,7 @@ def set_many(values: dict[str, Any]) -> dict[str, Any]:
         allowed.pop(k, None)
     with SessionLocal() as db:
         for k, v in allowed.items():
-            if k == "tg_bot_token" and v:
+            if k in SECRET_KEYS and v:
                 from ..security import encrypt
 
                 v = "enc:" + encrypt(v)
