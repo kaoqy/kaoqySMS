@@ -20,9 +20,7 @@
         <CopyButton v-if="detail" :text="detail.phone_number" label="复制号码" variant="outline" />
       </header>
 
-      <p v-if="detailError" class="notice bad" role="alert"><Icon name="alert" :size="16" />{{ detailError }}
-        <button type="button" class="btn btn-outline btn-sm retry" :disabled="metadataLoading" @click="loadDetail">重试</button>
-      </p>
+      <p v-if="detailError" class="notice bad" role="alert"><Icon name="alert" :size="16" />{{ detailError }}</p>
       <p v-else-if="!detail" class="waiting" role="status"><span class="spin" aria-hidden="true" />正在读取号码…</p>
 
       <div v-if="detail" class="inbox-grid">
@@ -33,18 +31,12 @@
               <h2 id="inbox-title" class="section-title">收到的短信 <span v-if="fetchTime" class="item-count mono">{{ total }}</span></h2>
               <p v-if="items.length < total" class="auto-note range-note">最近 {{ items.length }} 条</p>
             </div>
-            <div class="toolbar-actions">
-              <label class="auto-choice"><input v-model="auto" type="checkbox" aria-describedby="refresh-note" /><span>自动刷新</span></label>
-              <RefreshButton :wait-seconds="seconds" :loading="inFlight" label="刷新短信" @refresh="loadSms" />
-            </div>
+
           </header>
-          <p id="refresh-note" class="auto-note">公开号码按需查询上游（最快每 40 秒一次），其余时间读取已缓存短信。<span v-if="auto">通常每 {{ pollEvery }} 秒读取一次，页面隐藏时暂停。</span></p>
-          <p v-if="limited" role="status" class="notice warn">
-            <Icon name="clock" :size="16" />触发刷新频率限制。{{ auto ? '倒计时结束后会自动重试。' : '倒计时结束后可手动重试。' }}
-          </p>
-          <p v-else-if="smsError" role="alert" class="notice bad"><Icon name="alert" :size="16" />{{ smsError }}</p>
-          <SmsList v-if="fetchTime || (!smsError && !limited)" :items="items" :loading="!fetchTime && (inFlight || waitingInitial)"
-            empty-title="还没有短信" empty-hint="该号码暂未收到短信。你可以刷新收件箱查看最新记录。" />
+          <p id="refresh-note" class="auto-note">页面只显示已缓存的短信；每次打开时后台会检查一次新短信（间隔不低于 30 秒），稍后重新打开即可看到更新。</p>
+          <p v-if="smsError" role="alert" class="notice bad"><Icon name="alert" :size="16" />{{ smsError }}</p>
+          <SmsList v-if="fetchTime || !smsError" :items="items" :loading="!fetchTime && !smsError"
+            empty-title="还没有短信" empty-hint="该号码暂未收到短信。" />
         </section>
 
         <aside class="inbox-facts" aria-labelledby="facts-title">
@@ -62,7 +54,7 @@
             <div>
               <dt>最近读取</dt>
               <dd class="fact-time"><time v-if="fetchTime" class="mono" :datetime="fetchTime">{{ dateTime(fetchTime) }}</time>
-                <span v-else>尚未读取</span><span v-if="cached" class="chip">缓存</span></dd>
+                <span v-else>尚未读取</span></dd>
             </div>
           </dl>
         </aside>
@@ -78,13 +70,11 @@ import CopyButton from '@/components/CopyButton.vue'
 import DaysLeft from '@/components/DaysLeft.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import Icon from '@/components/Icon.vue'
-import RefreshButton from '@/components/RefreshButton.vue'
 import SmsList from '@/components/SmsList.vue'
 import { apiGet, ApiError } from '@/api/client'
 import type { PublicNumber, PublicSms, PublicSmsResponse } from '@/api/types'
 import { formatPhone } from '@/utils/format'
 import { dateTime, fullTime } from '@/utils/time'
-import { useRefreshGate } from '@/utils/useRefreshGate'
 
 const slug = encodeURIComponent(String(useRoute().params.slug ?? ''))
 const path = `/public/numbers/${slug}`
@@ -92,22 +82,14 @@ const detail = ref<PublicNumber | null>(null)
 const items = ref<PublicSms[]>([])
 const total = ref(0)
 const metadataLoading = ref(false)
-const waitingInitial = ref(true)
-const auto = ref(false)
 const notFound = ref(false)
 const detailError = ref('')
 const smsError = ref('')
 const fetchTime = ref<string | null>(null)
-const cached = ref(false)
-const pollEvery = ref(10)
-const { inFlight, limited, seconds, until, begin, defer, end } = useRefreshGate('inbox')
 let live = true
-let timer: number | undefined
 
 function markUnavailable() {
   notFound.value = true
-  waitingInitial.value = false
-  auto.value = false
   detail.value = null
   items.value = []
   total.value = 0
@@ -123,61 +105,35 @@ async function loadDetail() {
   } catch (err) {
     if (!live) return
     if (err instanceof ApiError && err.status === 404) markUnavailable()
-    else detailError.value = err instanceof ApiError ? err.message : '无法读取号码资料，请重试。'
+    else detailError.value = err instanceof ApiError ? err.message : '无法读取号码资料。'
   } finally { metadataLoading.value = false }
 }
 
 async function loadSms() {
-  if (!live || !detail.value || notFound.value || !begin()) return
-  waitingInitial.value = false
+  if (!live || notFound.value) return
   smsError.value = ''
   try {
     const data = await apiGet<PublicSmsResponse>(`${path}/sms`, { limit: 50 })
-    const delay = data.next_refresh_after
-    const next = Number.isFinite(delay) ? Math.max(10, Math.ceil(delay)) : 10
-    defer(next)
     if (!live) return
-    pollEvery.value = next
     if (detail.value && data.number.expire_at !== undefined) {
       const { expire_at, days_left, remaining_seconds, expired, expiring_soon } = data.number
       detail.value = { ...detail.value, expire_at, days_left: days_left ?? null, remaining_seconds, expired, expiring_soon }
     }
     items.value = data.items
     total.value = data.total ?? data.items.length
-    cached.value = data.cached
     fetchTime.value = data.fetched_at
   } catch (err) {
-    if (err instanceof ApiError && (err.status === 429 || err.code === 'RATE_LIMITED')) {
-      defer(err.retryAfter ?? 60, true)
-    } else if (err instanceof ApiError && err.status === 404) {
-      if (live) markUnavailable()
-    } else {
-      defer(Math.max(15, pollEvery.value))
-      if (live) smsError.value = err instanceof ApiError ? err.message : '暂时无法读取短信，请稍后重试。'
-    }
-  } finally { end() }
+    if (!live) return
+    if (err instanceof ApiError && err.status === 404) markUnavailable()
+    else smsError.value = err instanceof ApiError ? err.message : '暂时无法读取短信。'
+  }
 }
 
-function schedule() {
-  window.clearTimeout(timer)
-  if (!live || (!auto.value && !waitingInitial.value) || !detail.value || inFlight.value || document.hidden) return
-  const wait = Math.max(0, until.value - Date.now())
-  timer = window.setTimeout(() => {
-    if (!live || document.hidden || (!auto.value && !waitingInitial.value)) return
-    if (Date.now() < until.value) schedule()
-    else void loadSms()
-  }, Math.min(wait, 2_147_000_000))
-}
-watch([auto, detail, until, inFlight], schedule, { flush: 'post' })
-onMounted(() => {
-  document.addEventListener('visibilitychange', schedule)
-  void loadDetail()
+onMounted(async () => {
+  await loadDetail()
+  if (!notFound.value) await loadSms()
 })
-onUnmounted(() => {
-  live = false
-  window.clearTimeout(timer)
-  document.removeEventListener('visibilitychange', schedule)
-})
+onUnmounted(() => { live = false })
 </script>
 
 <style scoped>

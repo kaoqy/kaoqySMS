@@ -1,30 +1,30 @@
 # kaoqySMS · 信号簿
 
-[部署指南](docs/DEPLOY.md) · [API 文档](docs/API.md) · [v0.1.7 发行说明](docs/releases/v0.1.7.md)
+[部署指南](docs/DEPLOY.md) · [API 文档](docs/API.md) · [v0.1.8 发行说明](docs/releases/v0.1.8.md)
 
 自托管的号码管理与短信收件箱。只管理你有权使用、合法购买的号码；仅向获授权的站点用户分配号码。**公开是逐号开启的**，公开后访客无需登录即可看短信。不要公开包含个人信息或敏感验证码的号码，也不要用于规避第三方平台的风控或条款。
 
 ## 界面截图
 
-以下为 v0.1.7 的实际页面截图，号码、短信和账号均为演示数据。
+以下为 v0.1.8 的实际页面截图，号码、短信和账号均为演示数据。
 
 ### 号码目录
 
 登录且持有私有号码时，公开目录上方会单列「我的私有号码」；公开号码的运营商日期与用户使用期分开显示。
 
-![公开号码目录：我的私有号码分组与公开号码清单](docs/screenshots/v0.1.7/home.jpg)
+![公开号码目录：我的私有号码分组与公开号码清单](docs/screenshots/v0.1.8/home.jpg)
 
 ### 号码兑换
 
 兑换目录无需登录即可浏览，不显示 KiteSim 的真实到期时间；兑换后的使用期按兑换码时长从兑换时开始计算。
 
-![号码兑换：卡片目录、脱敏号码与按月计费](docs/screenshots/v0.1.7/exchange.jpg)
+![号码兑换：卡片目录、脱敏号码与按月计费](docs/screenshots/v0.1.8/exchange.jpg)
 
 ### Agent 接入
 
 在用户中心创建带号码范围的 API Key，把 MCP 端点交给 Agent；刷新受速率限制，并会重排该号码的后台轮询。
 
-![API / MCP 接入：端点、Key 范围与客户端配置](docs/screenshots/v0.1.7/me-api.jpg)
+![API / MCP 接入：端点、Key 范围与客户端配置](docs/screenshots/v0.1.8/me-api.jpg)
 
 ### 管理后台
 
@@ -32,18 +32,24 @@
 
 | 号码清单：双有效期与真实续费提醒 | 号码详情：站点使用期 |
 | --- | --- |
-| ![管理后台号码清单](docs/screenshots/v0.1.7/admin-numbers.jpg) | ![号码详情：上游服务期与站点使用期分开](docs/screenshots/v0.1.7/admin-number-detail.jpg) |
+| ![管理后台号码清单](docs/screenshots/v0.1.8/admin-numbers.jpg) | ![号码详情：上游服务期与站点使用期分开](docs/screenshots/v0.1.8/admin-number-detail.jpg) |
 
 <details>
 <summary>查看手机工作台与站点用户详情</summary>
 
 用户工作台只展示站点使用期、续期入口与服务状态；管理端站点用户详情汇总持有号码、API Key 和账号操作。
 
-![手机工作台：使用期、续期与服务状态](docs/screenshots/v0.1.7/me-numbers-mobile.jpg)
+![手机工作台：使用期、续期与服务状态](docs/screenshots/v0.1.8/me-numbers-mobile.jpg)
 
-![站点用户详情：持有号码、API Key 与强制下线](docs/screenshots/v0.1.7/admin-site-user.jpg)
+![站点用户详情：持有号码、API Key 与强制下线](docs/screenshots/v0.1.8/admin-site-user.jpg)
 
 </details>
+
+## v0.1.8 更新
+
+- **修复 OAuth2 回调地址**：反向代理后应用常看到 `http://`，与 NodeLoc 登记的 https 地址不一致。回调地址现在优先使用同主机的浏览器 `Origin/Referer`，其次 `Forwarded`、`X-Forwarded-Proto/Host`、TLS 提示；公网域名在没有可信头时自动按 https 生成。后台设置会显示服务端实际回调，并在仍为 http 时给出警告。
+- **公开号码改为纯缓存读取**：公开收件箱与公开目录不再显示刷新按钮、自动刷新或倒计时。请求始终立即返回快照；只有距上次尝试超过 30 秒且没有在途查询时，才在后台线程向上游拉取一次，完成后整体替换缓存。页面刷新不会再等待上游或卡住。
+- **兼容 v0.1.7**：数据库不变；私有号码轮询密度、MCP、兑换与代理功能保持不变。
 
 ## v0.1.7 更新
 
@@ -85,9 +91,9 @@
 解压进入项目目录，在装有 Docker 的机器执行：
 
 ```bash
-docker build -t kaoqysms:0.1.7 .
+docker build -t kaoqysms:0.1.8 .
 docker run -d --name kaoqysms --restart unless-stopped \
-  -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" kaoqysms:0.1.7
+  -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" kaoqysms:0.1.8
 ```
 
 打开 [127.0.0.1:8000](http://127.0.0.1:8000)，按照 `/setup` 创建管理员。部署在远程服务器时，按[部署说明](docs/DEPLOY.md#2-反向代理)配置 HTTPS 和可信反代。
@@ -98,11 +104,11 @@ OAuth 需要先在 [NodeLoc 开放登录](https://www.nodeloc.com/oauth/apps)登
 
 ## 升级提醒
 
-从 v0.1.6 升级，**先备份 SQLite 和 `data/instance.json`**。首次启动会保留旧表和数据，只给 `numbers` 增加 `poll_count` 与 `idle_polls` 两列；已分配号码、使用期、公开开关、兑换码与代理配置不变。
+从 v0.1.7 升级，**先备份 SQLite 和 `data/instance.json`**。本版不修改数据库结构，直接替换代码或镜像即可；已分配号码、使用期、公开开关、兑换码、代理与 MCP Key 不变。
 
-公开号码不再由后台轮询，首次访问可能等待一次上游查询（通常 1–2 秒），之后 40 秒内都返回缓存。可在「设置 → 轮询与保活」调整公开号码的查询间隔和私有号码的密度窗口。
+公开号码不再由后台轮询，前台也不再有刷新按钮。请求始终立即返回缓存；后台每 30 秒（可调高）最多查询一次上游，完成后才替换缓存，因此页面刷新不会等待上游。可在「设置 → 轮询与保活」调整公开号码间隔与私有号码密度。
 
-已有 Telegram Bot Token、MCP Key 和续费提醒配置继续有效。若站点在反向代理后且 NodeLoc 提示回调不符，请在「设置 → NodeLoc 登录 → 站点公开地址」填写实际的 `https://域名`。
+已有 Telegram Bot Token、MCP Key 和续费提醒配置继续有效。若站点在反向代理后，建议在「设置 → NodeLoc 登录 → 站点公开地址」填写实际的 `https://域名`；未填写时也会优先使用浏览器协议并自动为公网域名生成 https 回调。
 
 ## 开发与发布
 
@@ -112,7 +118,7 @@ python -m pytest backend/tests
 (cd frontend && npm ci && npm run typecheck && npm test && npm run build)
 ```
 
-ZIP 包含[CI](.github/workflows/ci.yml)和[双架构镜像发布工作流](.github/workflows/docker-publish.yml)。需要正式发布时，在 `main` 对应提交打 `v0.1.7` 标签；CI 及镜像冒烟测试通过后才会更新 GHCR 与 GitHub Release。**源码 ZIP 本身不是已发布的 GHCR 镜像。**
+ZIP 包含[CI](.github/workflows/ci.yml)和[双架构镜像发布工作流](.github/workflows/docker-publish.yml)。需要正式发布时，在 `main` 对应提交打 `v0.1.8` 标签；CI 及镜像冒烟测试通过后才会更新 GHCR 与 GitHub Release。**源码 ZIP 本身不是已发布的 GHCR 镜像。**
 
 ## 许可证
 

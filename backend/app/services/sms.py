@@ -59,45 +59,6 @@ def request_refresh(db: Session, number: Number) -> dict:
     return {"refreshed": True, "added": added, "reason": None, "retry_after": 0}
 
 
-_public_guard = Lock()
-_public_inflight: set[int] = set()
-_public_last: dict[int, float] = {}
-
-
-def public_refresh(db: Session, number: Number, interval: int) -> dict:
-    """公开号码按需刷新：同一号码至少间隔 ``interval`` 秒才访问上游。
-
-    返回 ``refreshed`` 表示本次是否真的查询了上游；查询进行中或未到间隔时
-    调用方应直接返回已入库的缓存结果。
-    """
-    number_id = number.id
-    interval = max(1, int(interval))
-    now = time.monotonic()
-    with _public_guard:
-        if number_id in _public_inflight:
-            return {"refreshed": False, "added": 0, "reason": "busy", "retry_after": interval}
-        last = _public_last.get(number_id)
-        if last is not None and now - last < interval:
-            return {"refreshed": False, "added": 0, "reason": "cached",
-                    "retry_after": max(1, int(interval - (now - last) + 0.999))}
-        _public_inflight.add(number_id)
-        # 先占位，失败也不会在同一窗口内反复打上游。
-        _public_last[number_id] = now
-    try:
-        added = fetch_and_store(db, number, notify_new=False)
-    finally:
-        with _public_guard:
-            _public_inflight.discard(number_id)
-    return {"refreshed": True, "added": added, "reason": None, "retry_after": interval}
-
-
-def reset_public_throttle() -> None:
-    """测试/维护用：清空公开号码的刷新节流。"""
-    with _public_guard:
-        _public_inflight.clear()
-        _public_last.clear()
-
-
 def fetch_and_store(db: Session, number: Number, kite=None, notify_new: bool = True) -> int:
     """后台拉一次短信并入库；同一号码的抓取不重叠。"""
     number_id = number.id

@@ -54,14 +54,11 @@
         </div>
         <div class="searchbar">
           <AppInput v-model="query" type="search" icon="search" placeholder="搜索号码、标签或国家" aria-label="搜索号码" />
-          <RefreshButton :wait-seconds="seconds" :loading="inFlight" label="刷新目录" @refresh="load()" />
         </div>
       </header>
 
       <p v-if="error" class="notice bad" role="alert"><Icon name="alert" :size="17" />{{ error }}</p>
-      <p v-if="limited" class="notice warn" role="status"><Icon name="clock" :size="17" />请求过于频繁。等待刷新按钮恢复后再试。</p>
-      <div v-if="!loaded && !error && !attempted" class="waiting" role="status"><span class="spin" aria-hidden="true" />等待刷新额度…</div>
-      <div v-else-if="!loaded && inFlight" class="waiting" role="status"><span class="spin" aria-hidden="true" />正在读取号码目录…</div>
+      <div v-if="!loaded && !error && loading" class="waiting" role="status"><span class="spin" aria-hidden="true" />正在读取号码目录…</div>
       <EmptyState v-else-if="loaded && numbers.length === 0" icon="inbox" title="暂无公开号码"
         hint="管理员主动公开仍在有效期内的号码后，它们才会出现在这里。">
         <template #action><RouterLink class="btn btn-outline btn-sm" to="/admin">进入管理后台</RouterLink></template>
@@ -114,7 +111,6 @@ import CopyButton from '@/components/CopyButton.vue'
 import DaysLeft from '@/components/DaysLeft.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import Icon from '@/components/Icon.vue'
-import RefreshButton from '@/components/RefreshButton.vue'
 import SignalArtwork from '@/components/SignalArtwork.vue'
 import { apiGet, ApiError } from '@/api/client'
 import type { PublicNumber, PublicNumbersResponse } from '@/api/types'
@@ -122,18 +118,16 @@ import type { SiteNumber } from '@/api/siteTypes'
 import { useSiteAuthStore } from '@/stores/siteAuth'
 import { formatPhone } from '@/utils/format'
 import { dateTime, fullTime, relativeTime } from '@/utils/time'
-import { useRefreshGate } from '@/utils/useRefreshGate'
 
 const site = useSiteAuthStore()
 const mine = ref<SiteNumber[]>([])
 const numbers = ref<PublicNumber[]>([])
 const updatedAt = ref<string | null>(null)
 const loaded = ref(false)
-const attempted = ref(false)
+const loading = ref(true)
 const error = ref('')
 const query = ref('')
 const ledger = ref<HTMLElement | null>(null)
-const { inFlight, limited, seconds, begin, defer, end } = useRefreshGate('directory')
 const totalSms = computed(() => numbers.value.reduce((sum, n) => sum + n.sms_count, 0))
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -146,20 +140,17 @@ function clearQuery() {
   query.value = ''
   ledger.value?.querySelector('input')?.focus()
 }
-async function load(initial = false) {
-  if (!begin(initial)) return
-  attempted.value = true
+async function load() {
+  loading.value = true
   error.value = ''
   try {
     const data = await apiGet<PublicNumbersResponse>('/public/numbers')
     numbers.value = data.items
     updatedAt.value = data.updated_at
     loaded.value = true
-    defer(Math.max(2, data.next_refresh_after ?? 2))
   } catch (err) {
-    if (err instanceof ApiError && (err.status === 429 || err.code === 'RATE_LIMITED')) defer(err.retryAfter ?? 60, true)
-    else error.value = err instanceof ApiError ? err.message : '暂时无法读取目录，请刷新重试。'
-  } finally { end() }
+    error.value = err instanceof ApiError ? err.message : '暂时无法读取目录，请稍后重试。'
+  } finally { loading.value = false }
 }
 async function loadMine() {
   if (!site.username || site.needsPassword) { mine.value = []; return }
@@ -168,9 +159,8 @@ async function loadMine() {
     mine.value = data.items
   } catch { mine.value = [] }
 }
-watch([seconds, inFlight], ([wait, loading]) => { if (!attempted.value && !wait && !loading) void load() })
 watch(() => site.username, () => { void loadMine() })
-onMounted(async () => { await site.me(false); await Promise.all([load(true), loadMine()]) })
+onMounted(async () => { await site.me(false); await Promise.all([load(), loadMine()]) })
 </script>
 
 <style scoped>

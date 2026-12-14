@@ -118,7 +118,7 @@ def put_settings(body: SettingsIn, request: Request, db: Session = Depends(get_d
         ("sms_sparse_max", 5, 3600, "低密度最大间隔"),
         ("sms_idle_factor", 1, 4, "空闲放宽倍数"),
         ("sms_idle_after", 1, 50, "空闲放宽阈值"),
-        ("public_refresh_interval", 40, 3600, "公开号码刷新间隔"),
+        ("public_refresh_interval", 30, 3600, "公开号码刷新间隔"),
     ):
         if key in values:
             value = values[key]

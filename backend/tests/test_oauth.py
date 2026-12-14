@@ -50,7 +50,9 @@ def _start(client, next_path="/me"):
 
 def test_issuer_start_and_secret_storage(oauth_admin):
     status = oauth_admin.get("/api/site/oauth/nodeloc/status").json()["data"]
-    assert status == {"enabled": True, "provider": "NodeLoc", "email_scope": True}
+    assert status["enabled"] is True and status["provider"] == "NodeLoc"
+    assert status["email_scope"] is True
+    assert status["callback_url"].endswith("/api/site/oauth/nodeloc/callback")
     with session_scope() as db:
         from backend.app.models import Setting
         stored = db.get(Setting, "nodeloc_oauth_client_secret").value["v"]
@@ -179,3 +181,55 @@ def test_id_token_signature_issuer_audience_and_nonce(monkeypatch):
     with pytest.raises(oauth.OAuthError):
         oauth._verify_id_token(oauth.OAuthConfig("https://idp.example", "other-client", "secret"),
                                token, "expected-nonce")
+
+
+class _FakeRequest:
+    def __init__(self, headers: dict[str, str], base: str):
+        self.headers = headers
+        self.base_url = base
+
+
+def test_request_base_prefers_browser_origin_over_broken_proxy_header():
+    request = _FakeRequest({"host": "sms.kaoqy.me", "origin": "https://sms.kaoqy.me",
+                            "x-forwarded-proto": "http"}, "http://sms.kaoqy.me/")
+    assert oauth.request_base(request) == "https://sms.kaoqy.me"
+
+
+def test_request_base_uses_forwarded_and_tls_hints():
+    assert oauth.request_base(_FakeRequest(
+        {"host": "sms.kaoqy.me", "x-forwarded-proto": "https"},
+        "http://sms.kaoqy.me/")) == "https://sms.kaoqy.me"
+    assert oauth.request_base(_FakeRequest(
+        {"host": "sms.kaoqy.me", "forwarded": "for=1.2.3.4;proto=https;host=sms.kaoqy.me"},
+        "http://sms.kaoqy.me/")) == "https://sms.kaoqy.me"
+    assert oauth.request_base(_FakeRequest(
+        {"host": "sms.kaoqy.me", "x-forwarded-ssl": "on"},
+        "http://sms.kaoqy.me/")) == "https://sms.kaoqy.me"
+
+
+def test_request_base_keeps_localhost_http_and_ignores_foreign_origin():
+    assert oauth.request_base(_FakeRequest(
+        {"host": "localhost:8000"}, "http://localhost:8000/")) == "http://localhost:8000"
+    assert oauth.request_base(_FakeRequest(
+        {"host": "sms.kaoqy.me", "origin": "https://evil.example",
+         "x-forwarded-proto": "http"}, "http://sms.kaoqy.me/")) == "http://sms.kaoqy.me"
+
+
+def test_request_base_upgrades_public_domain_without_proxy_headers():
+    assert oauth.request_base(_FakeRequest(
+        {"host": "sms.kaoqy.me"}, "http://sms.kaoqy.me/")) == "https://sms.kaoqy.me"
+    assert oauth.request_base(_FakeRequest(
+        {"host": "192.0.2.10:8000"}, "http://192.0.2.10:8000/")) == "http://192.0.2.10:8000"
+
+
+def test_redirect_uri_priority(monkeypatch):
+    config = oauth.OAuthConfig("https://idp.example", "id", "secret")
+    monkeypatch.setattr(oauth.settings_store, "get", lambda key, default=None: "")
+    assert oauth.redirect_uri(config, "http://sms.kaoqy.me") == \
+        "http://sms.kaoqy.me/api/site/oauth/nodeloc/callback"
+    explicit = oauth.OAuthConfig("https://idp.example", "id", "secret", redirect_uri="https://x.example/cb")
+    assert oauth.redirect_uri(explicit, "http://sms.kaoqy.me") == "https://x.example/cb"
+    monkeypatch.setattr(oauth.settings_store, "get",
+                        lambda key, default=None: "https://sms.example" if key == "public_base_url" else "")
+    assert oauth.redirect_uri(config, "http://127.0.0.1:8000") == \
+        "https://sms.example/api/site/oauth/nodeloc/callback"

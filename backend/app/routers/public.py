@@ -12,14 +12,13 @@ from ..errors import fail
 from ..expiry import shanghai_now
 from ..models import Number, NumberStatus, Sms
 from ..security import rate_limiter
-from ..services import settings_store
-from ..services import sms as sms_service
+from ..services import public_feed, settings_store
 
 router = APIRouter()
 _WINDOW_SECONDS = 60
 _MAX_SMS = 200
-# 公开号码两次上游查询的最小间隔；管理员可调高，但不会低于 40 秒。
-_PUBLIC_MIN_INTERVAL = 40
+# 公开号码两次上游查询的最小间隔；管理员可调高，但不会低于 30 秒。
+_PUBLIC_MIN_INTERVAL = 30
 _NO_STORE = {"Cache-Control": "no-store"}
 
 
@@ -107,28 +106,24 @@ def number_sms(slug: str, request: Request, response: Response,
     number, _ = _find(db, slug)
     number_id = number.id
     interval = public_refresh_interval()
-    # 公开号码不进入后台轮询；只在这里按最小间隔查询一次上游，其余请求读缓存。
-    try:
-        refresh = sms_service.public_refresh(db, number, interval)
-    except Exception:
-        # 上游异常时仍然返回已入库短信，不把访客请求变成 500。
-        db.rollback()
-        refresh = {"refreshed": False, "added": 0, "reason": "error", "retry_after": interval}
-    # 并发读取或等待刷新期间也可能取消公开／过期；从最新行复核权限。
+    # 前台永远立即返回快照；到间隔时只在后台发起一次上游查询。
+    current = public_feed.snapshot(db, number_id)
+    started = public_feed.maybe_refresh(number_id, interval)
+    refreshing = started or public_feed.is_refreshing(number_id)
+    # 并发期间也可能取消公开／过期；从最新行复核权限。
     db.rollback()
     number, now = _find(db, slug)
     if number.id != number_id:
+        public_feed.invalidate(number_id)
         _not_found()
-    items, total = read_sms(db, number_id, _MAX_SMS)
-    fetched_at = datetime.now(timezone.utc).isoformat()
     response.headers["Cache-Control"] = "no-store"
     return {"ok": True, "data": {
         "number": {"slug": number.public_slug, "phone_display": number.phone_display,
                    "poll_count": number.poll_count or 0,
                    **number.validity(now)},
-        "items": items[:limit], "total": total,
-        "cached": not refresh["refreshed"], "refreshed": refresh["refreshed"],
-        "fetched_at": fetched_at,
+        "items": current.items[:limit], "total": current.total,
+        "cached": True, "refreshing": refreshing,
+        "fetched_at": current.fetched_at,
         "next_refresh_after": max(10, (_WINDOW_SECONDS + quota - 1) // quota, quota_wait,
-                                  refresh["retry_after"]),
+                                  public_feed.remaining(number_id, interval)),
     }}

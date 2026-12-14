@@ -53,7 +53,8 @@ class UpstreamThrottle:
     def _remaining(self, now: float) -> int:
         if self._blocked_until is None:
             return 0
-        return max(0, min(_MAX_RETRY_SECONDS, ceil(self._blocked_until - now)))
+        # 减去极小量避免浮点误差把 12 秒算成 13 秒（ceil 向上取整）。
+        return max(0, min(_MAX_RETRY_SECONDS, ceil(self._blocked_until - now - 1e-6)))
 
     def retry_after(self) -> int:
         with self._changed:

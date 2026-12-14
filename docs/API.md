@@ -34,9 +34,9 @@ POST /api/public/setup
 | GET | `/api/public/health` | 健康检查 |
 | GET | `/api/public/numbers` | 公开号码列表（60 次/分/IP），只读库 |
 | GET | `/api/public/numbers/{slug}` | 号码详情（与列表条目同结构），只读库 |
-| GET | `/api/public/numbers/{slug}/sms?limit=50` | 短信（默认 **6 次/分/IP**）；按需刷新上游，同一号码最短 40 秒一次 |
+| GET | `/api/public/numbers/{slug}/sms?limit=50` | 短信（默认 **6 次/分/IP**）；始终返回快照，后台按间隔刷新上游 |
 
-只返回已公开、未分配且有效的号码。列表与详情只读本地数据库；**短信接口在需要时当场向上游查询一次**，两次查询至少间隔 `public_refresh_interval`（默认 40 秒，最低 40），间隔内或查询正在进行时直接返回已入库缓存，因此并发访客不会重复请求上游。达到已知截止时间或取消公开后，详情及短信接口返回 404；未知到期时间不等于过期。公开号码相关响应使用 `Cache-Control: no-store`。被限流时响应为 HTTP `429 RATE_LIMITED`，`Retry-After` 头给出等待秒数。
+只返回已公开、未分配且有效的号码。列表与详情只读本地数据库；**短信接口只读快照，不会等待上游**。当距上次尝试超过 `public_refresh_interval`（默认 40 秒，最低 30）且没有在途刷新时，服务端在后台线程查询一次上游，完成后整体替换快照；查询失败保留旧快照。因此页面刷新、并发访客都不会被上游拖慢或重复请求。达到已知截止时间或取消公开后，详情及短信接口返回 404；未知到期时间不等于过期。公开号码相关响应使用 `Cache-Control: no-store`。被限流时响应为 HTTP `429 RATE_LIMITED`，`Retry-After` 头给出等待秒数。
 
 公开号码不进入后台轮询队列；号码记录中的 `poll_count` 累计其上游查询次数，管理端可查看。
 
@@ -58,8 +58,8 @@ POST /api/public/setup
   "expired":false,"expiring_soon":true},
  "items":[{"id":8231,"sender":"+14165550100","content":"Your code is 48213",
            "code":"48213","send_time":"2026-12-12 09:31:02"}],
- "total":12,"cached":false,"refreshed":true,"fetched_at":"2026-12-12T01:32:00+00:00",
- "next_refresh_after":40}}
+ "total":12,"cached":true,"refreshing":true,"fetched_at":"2026-12-12T01:32:00+00:00",
+ "next_refresh_after":30}}
 ```
 
 `total` 是全部已存条数；`items` 受 `limit` 限制。短信详情的 `next_refresh_after` 至少 10 秒，结合 IP 剩余配额计算，与上游冷却无关；公开目录列表使用独立的 60 次/分限额，建议间隔可低至 2 秒。`fetched_at` 是本地读取时刻（缓存命中时保留快照时刻），不代表上游送达。

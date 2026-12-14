@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import json
 import re
 import secrets
@@ -114,8 +115,25 @@ def normalize_public_base(value: str) -> str:
     return text
 
 
+def callback_path() -> str:
+    return "/api/site/oauth/nodeloc/callback"
+
+
+def callback_url(request_base: str) -> str:
+    return f"{request_base.rstrip('/')}{callback_path()}"
+
+
+def effective_callback(request) -> str:
+    """当前部署实际会发给 NodeLoc 的回调地址，用于设置页诊断。"""
+    explicit = str(settings_store.get("nodeloc_oauth_redirect_uri", "") or "").strip()
+    if explicit:
+        return explicit
+    configured = normalize_public_base(str(settings_store.get("public_base_url", "") or ""))
+    return callback_url(configured or request_base(request))
+
+
 def redirect_uri(config: OAuthConfig, request_base: str) -> str:
-    """回调地址优先级：显式配置 > 站点公开地址 > 反向代理头 > 请求地址。
+    """回调地址优先级：显式配置 > 站点公开地址 > 请求推导。
 
     反代后 ``request.base_url`` 常是 http://127.0.0.1:8000，与 NodeLoc 应用里登记的
     https 域名不一致；优先使用管理员填写的公开地址即可消除 mismatch。
@@ -123,18 +141,120 @@ def redirect_uri(config: OAuthConfig, request_base: str) -> str:
     if config.redirect_uri:
         return config.redirect_uri
     configured = normalize_public_base(str(settings_store.get("public_base_url", "") or ""))
-    base = configured or request_base
-    return f"{base.rstrip('/')}/api/site/oauth/nodeloc/callback"
+    return callback_url(configured or request_base)
+
+
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
+
+
+def _public_domain(hostname: str | None) -> bool:
+    """公网域名（排除 localhost、IP 与单标签主机名）。"""
+    if not hostname:
+        return False
+    host = hostname.lower().strip("[]")
+    if host in _LOCAL_HOSTS or "." not in host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return True
+    return False
+
+
+def _first_header(headers, name: str) -> str:
+    value = headers.get(name) or ""
+    return value.split(",")[0].strip()
+
+
+def _host_key(value: str) -> str | None:
+    """把 host / host:port 归一为可比较的小写键，拒绝路径或凭据。"""
+    text = (value or "").strip()
+    if not text or len(text) > 255 or any(ch in text for ch in "/\\@ \t\r\n"):
+        return None
+    return text.lower()
+
+
+def _origin(value: str) -> tuple[str, str] | None:
+    """解析 Origin/Referer 的 scheme+host；只接受 http(s) 根地址。"""
+    text = (value or "").strip()
+    if not text:
+        return None
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return None
+    if (parts.scheme not in ("http", "https") or not parts.hostname
+            or parts.username or parts.password):
+        return None
+    host = _host_key(parts.netloc)
+    return (parts.scheme, host) if host else None
+
+
+def _forwarded(headers) -> tuple[str | None, str | None]:
+    """解析 RFC 7239 Forwarded 的第一段（proto/host）。"""
+    raw = _first_header(headers, "forwarded")
+    if not raw:
+        return None, None
+    proto = host = None
+    for part in raw.split(";"):
+        key, _, value = part.partition("=")
+        value = value.strip().strip('"')
+        if key.strip().lower() == "proto" and value.lower() in ("http", "https"):
+            proto = value.lower()
+        elif key.strip().lower() == "host":
+            host = _host_key(value)
+    return proto, host
+
+
+def _tls_hint(headers) -> bool:
+    if _first_header(headers, "x-forwarded-ssl").lower() == "on":
+        return True
+    if _first_header(headers, "front-end-https").lower() == "on":
+        return True
+    if _first_header(headers, "x-url-scheme").lower() == "https":
+        return True
+    visitor = headers.get("cf-visitor") or ""
+    return '"scheme":"https"' in visitor.replace(" ", "")
 
 
 def request_base(request) -> str:
-    """在反向代理后尽量还原对外地址；未配置公开地址时使用。"""
+    """还原浏览器看到的站点根地址，供 OAuth 回调使用。
+
+    顺序：同主机的 Origin/Referer（浏览器真实协议）→ Forwarded →
+    X-Forwarded-Proto/Host → 代理 TLS 提示 → request.base_url。
+    反代若把 X-Forwarded-Proto 写成 http，浏览器 Origin 仍能纠正为 https。
+    """
     headers = request.headers
-    proto = (headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
-    host = (headers.get("x-forwarded-host") or "").split(",")[0].strip()
-    if proto in ("http", "https") and host:
-        return f"{proto}://{host}"
-    return str(request.base_url)
+    host = _host_key(_first_header(headers, "host"))
+    forwarded_host = _host_key(_first_header(headers, "x-forwarded-host"))
+    allowed = {value for value in (host, forwarded_host) if value}
+
+    for name in ("origin", "referer"):
+        parsed = _origin(headers.get(name) or "")
+        if parsed is None:
+            continue
+        scheme, origin_host = parsed
+        if origin_host in allowed:
+            return f"{scheme}://{origin_host}"
+
+    proto, fwd_host = _forwarded(headers)
+    if proto and (fwd_host or host):
+        return f"{proto}://{fwd_host or host}"
+
+    xproto = _first_header(headers, "x-forwarded-proto").lower()
+    if xproto in ("http", "https") and (forwarded_host or host):
+        return f"{xproto}://{forwarded_host or host}"
+
+    if _tls_hint(headers) and (forwarded_host or host):
+        return f"https://{forwarded_host or host}"
+
+    base = str(request.base_url).rstrip("/")
+    parts = urlsplit(base)
+    # NodeLoc 登记的回调通常是 https；没有可信头时，公网域名按 HTTPS 生成。
+    if (parts.scheme == "http" and _public_domain(parts.hostname)
+            and not str(settings_store.get("public_base_url", "") or "").strip()):
+        return f"https://{parts.netloc}"
+    return base
 
 
 def _pkce(verifier: str) -> str:

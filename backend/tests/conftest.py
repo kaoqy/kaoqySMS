@@ -57,12 +57,17 @@ def admin_client(client):
 @pytest.fixture(autouse=True)
 def _reset_state(monkeypatch):
     from backend.app.routers import public
+    from backend.app.services import kitesim
     from backend.app.traffic import RateLimiter
+    from backend.app.upstream_throttle import UpstreamThrottle
 
     settings_store.invalidate()
     monkeypatch.setattr(public, "rate_limiter", RateLimiter())
-    from backend.app.services import sms as sms_service
-    sms_service.reset_public_throttle()
+    # 上游冷却器是进程级单例；避免前一个用例的 429 冷却影响后一个用例。
+    monkeypatch.setattr(kitesim, "_throttle",
+                        UpstreamThrottle(lambda: (0, 2)))
+    from backend.app.services import public_feed
+    public_feed.reset()
     yield
     settings_store.invalidate()
 

@@ -100,12 +100,14 @@ def _oauth_redirect(path: str) -> RedirectResponse:
 
 
 @router.get("/oauth/nodeloc/status")
-def nodeloc_oauth_status():
+def nodeloc_oauth_status(request: Request):
     config = oauth.load_config()
     return {"ok": True, "data": {
         "enabled": config is not None,
         "provider": "NodeLoc",
         "email_scope": bool(config and config.has_email_scope),
+        # 让登录页/设置页能看到服务端实际生成的回调，便于和 NodeLoc 登记值核对。
+        "callback_url": oauth.effective_callback(request),
     }}
 
 

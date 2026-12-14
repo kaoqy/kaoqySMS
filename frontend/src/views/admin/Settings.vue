@@ -114,7 +114,10 @@
                 <label class="field-label" for="settings-oauth-redirect">回调地址（可选）</label>
                 <AppInput v-model="f.nodeloc_oauth_redirect_uri" input-id="settings-oauth-redirect" mono
                   placeholder="留空时使用当前站点的 /api/site/oauth/nodeloc/callback" ariaLabel="NodeLoc OAuth 回调地址" />
-                <p class="field-hint">必须与 NodeLoc 开放登录应用登记的地址完全一致。当前地址：<code class="mono oauth-callback">{{ oauthCallback }}</code></p>
+                <p class="field-hint">必须与 NodeLoc 开放登录应用登记的地址完全一致。服务端实际使用：<code class="mono oauth-callback">{{ serverCallback || oauthCallback }}</code></p>
+                <p v-if="callbackInsecure" class="field-hint oauth-warning" role="alert">
+                  服务端当前生成的是 http 回调。NodeLoc 通常要求 https：请在上方填写「站点公开地址」，或让反向代理传递 X-Forwarded-Proto。
+                </p>
               </div>
             </div>
             <p class="faint hint">先在 NodeLoc「开放登录」应用登记回调地址，再把 Client ID 和 Secret 填到这里。不要使用他人应用或分享 Secret。</p>
@@ -358,6 +361,11 @@ const snapshot = ref('')
 const secretsSet = ref({ mail_admin_password: false, nodeloc_oauth_client_secret: false })
 const savedBotTokenMask = ref('')
 const pwd = ref({ old: '', next: '' })
+const serverCallback = ref('')
+const callbackInsecure = computed(() => {
+  const value = serverCallback.value
+  return /^http:\/\//i.test(value) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(value)
+})
 const oauthCallback = computed(() => {
   const base = f.value.public_base_url.trim()
   if (base) return `${base.replace(/\/$/, '')}/api/site/oauth/nodeloc/callback`
@@ -491,6 +499,10 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
+    try {
+      const status = await apiGet<{ callback_url?: string }>('/site/oauth/nodeloc/status')
+      serverCallback.value = status.callback_url || ''
+    } catch { serverCallback.value = '' }
     const data = await apiGet<Record<string, unknown>>('/admin/settings')
     const next = emptySettings()
 
@@ -703,6 +715,7 @@ onMounted(load)
 .tg-invalid { color: var(--bad); }
 .oauth-app-link { display: inline-flex; align-items: center; gap: 4px; color: var(--acc); text-decoration: underline; text-underline-offset: 3px; }
 .oauth-callback { overflow-wrap: anywhere; }
+.oauth-warning { color: var(--warn); }
 @container (max-width: 460px) { .tg-grid { grid-template-columns: minmax(0, 1fr); } }
 .nested-fields .hint { margin-top: 6px; }
 .password-form { display: grid; gap: 12px; }

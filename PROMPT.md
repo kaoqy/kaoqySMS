@@ -1,6 +1,11 @@
-# kaoqySMS — 项目规范（v0.1.7 增补）
+# kaoqySMS — 项目规范（v0.1.8 增补）
 
-> 下列增补是 v0.1.7 的当前规范；后文为历史 v0.1.0 基线，冲突时以增补、[API](docs/API.md)和[部署指南](docs/DEPLOY.md)为准。不得把发放自有号码理解成绕过上游规则、代收或转售。
+> 下列增补是 v0.1.8 的当前规范；后文为历史 v0.1.0 基线，冲突时以增补、[API](docs/API.md)和[部署指南](docs/DEPLOY.md)为准。不得把发放自有号码理解成绕过上游规则、代收或转售。
+
+## v0.1.8 增补
+
+- **公开号码纯缓存**：公开收件箱接口不得同步访问上游。请求立即返回内存快照；仅当距上次尝试超过 `public_refresh_interval`（默认 40 秒，最低 30）且无在途查询时，启动后台线程查询一次。成功后整体替换快照，失败保留旧快照。公开前台不得显示刷新按钮、自动刷新或倒计时。
+- **OAuth 对外地址**：回调依次使用显式 `nodeloc_oauth_redirect_uri`、`public_base_url`、同主机 `Origin/Referer`、`Forwarded`、`X-Forwarded-Proto/Host`、TLS 提示、`request.base_url`；公网域名无头时按 https 生成。`/api/site/oauth/nodeloc/status` 返回 `callback_url` 供设置页核对。
 
 ## v0.1.7 增补
 

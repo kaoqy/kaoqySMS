@@ -84,3 +84,10 @@ v0.1.0 不引入 async ORM 与 Celery：单实例自托管场景，APScheduler +
 - **计数落在号码行**：`poll_count` 只在该号码成功解析一次上游响应后加一，失败不计数；`idle_polls` 在无新短信时累加、有新短信时清零。两者由后台与按需刷新共享，管理端据此观察成本。
 - **代理订阅按协议过滤**：订阅解析先识别 Clash YAML / Base64 / 纯文本，再只保留 `socks5`、`http`、`https`；其他协议无法被 httpx 使用，计入 `unsupported` 而不是报错。`Proxy.scheme` 参与账号绑定与 `httpx.Proxy` 构造，凭据仍只加密入库。
 - **OAuth 对外地址显式化**：反代后的 `request.base_url` 不可信，回调优先使用管理员配置的 `public_base_url`，其次 `X-Forwarded-Proto/Host`，最后才回退请求地址；授权码交换复用同一 `redirect_uri`，避免两处不一致。
+
+
+## ADR-013 公开号码快照与 OAuth 对外地址（v0.1.8）
+
+- **快照与刷新分离**：公开短信接口只读内存快照，永不等待上游。`public_feed` 以每号码单调时钟控制最小间隔（默认 40 秒，最低 30），到点且无在途查询时启动守护线程；线程使用独立 `session_scope` 调用既有抓取逻辑，成功后整体替换快照，异常保留旧快照。这样前台刷新与并发访问不会被上游超时或限流阻塞。
+- **刷新按钮移除**：公开页面不提供手动刷新、自动刷新或倒计时；数据更新由后台查询完成，下次打开页面自然看到新快照。限流仅作为防滥用保护，不再驱动前端倒计时。
+- **OAuth 地址推导顺序**：显式配置 > 站点公开地址 > 同主机 Origin/Referer > Forwarded > X-Forwarded-Proto/Host > TLS 提示 > request.base_url；浏览器协议优先于可能写错的代理头。公网域名在无任何可信头时按 https 生成，避免 NodeLoc 登记的 https 回调失配。状态接口返回实际 `callback_url`，设置页据此诊断。
