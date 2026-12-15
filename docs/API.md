@@ -32,6 +32,7 @@ POST /api/public/setup
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/public/health` | 健康检查 |
+| GET | `/api/public/turnstile` | Cloudflare Turnstile 配置 `{enabled,site_key}`（未启用时 site_key 为空） |
 | GET | `/api/public/numbers` | 公开号码列表（60 次/分/IP），只读库 |
 | GET | `/api/public/numbers/{slug}` | 号码详情（与列表条目同结构），只读库 |
 | GET | `/api/public/numbers/{slug}/sms?limit=50` | 短信（默认 **6 次/分/IP**）；始终返回快照，后台按间隔刷新上游 |
@@ -77,9 +78,9 @@ POST /api/public/setup
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/admin/accounts?page=&size=&status=&q=` | 列表（含 register_state 进度） |
-| POST | `/api/admin/accounts/register` | `{count,password?,invite?,country?}` → `{task_id,account_ids}` |
-| POST | `/api/admin/accounts` | **手动添加账号** `{email,password,note?,country?,try_login?}` → `{account,login:{ok,message}}` |
+| GET | `/api/admin/accounts?page=&size=&status=&q=&has_numbers=` | 列表（含 register_state 进度、`numbers_count`、`proxy_name`）；`has_numbers=false` 只返回未持有号码的账号 |
+| POST | `/api/admin/accounts/register` | `{count,password?,invite?,country?,proxy_id?}` → `{task_id,account_ids}`；新账号直接绑定该代理 |
+| POST | `/api/admin/accounts` | **手动添加账号** `{email,password,note?,country?,try_login?,proxy_id?}` → `{account,login:{ok,message}}`；无效代理返回 404 |
 | GET | `/api/admin/accounts/{id}/password` | **查看账号密码**（明文，写审计日志） |
 | POST | `/api/admin/accounts/{id}/sync-numbers` | **同步上游已有号码订单** → `{imported,updated,total}` |
 | GET | `/api/admin/accounts/{id}` | 详情（含名下号码） |
@@ -214,8 +215,8 @@ POST /api/public/setup
 `nodeloc_oauth_issuer`、`nodeloc_oauth_client_id`、`nodeloc_oauth_client_secret`、
 `nodeloc_oauth_scopes`、`nodeloc_oauth_redirect_uri`、`mcp_enabled`、`mcp_refresh_limit`、
 `mcp_refresh_interval`、`site_api_key_limit`、`renewal_reminder_enabled`、`public_base_url`、
-`sms_dense_start`、`sms_dense_end`、`sms_dense_min`、`sms_dense_max`、`sms_sparse_min`、
-`sms_sparse_max`、`sms_idle_factor`、`sms_idle_after`、`public_refresh_interval`。未启用
+`sms_poll_min`、`sms_poll_max`（私有号码固定区间，默认 25–45 秒）、`public_refresh_interval`（公开快照最小刷新间隔，默认 40、最低 30）、
+`cf_turnstile_enabled`、`cf_turnstile_site_key`、`cf_turnstile_secret`（密钥加密保存且不回显）。未启用
 `nodeloc_oauth_enabled` 时，OAuth 的 Issuer/Scopes/Client ID/Secret 允许留空，以便保存其它设置；
 显式启用时才要求完整凭据。
 
@@ -225,8 +226,8 @@ POST /api/public/setup
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/site/register` | `{username,password,email?}`，不自动登录，冲突 409 |
-| POST | `/api/site/login` | `{username,password}`，只下发 `site_session`，失败尝试受限 |
+| POST | `/api/site/register` | `{username,password,email?,turnstile_token?}`，不自动登录，冲突 409；启用旋转门时缺少/未通过校验返回 400 `TURNSTILE_FAILED` |
+| POST | `/api/site/login` | `{username,password,turnstile_token?}`，只下发 `site_session`，失败尝试受限；启用旋转门时同样校验 |
 | GET / POST | `/api/site/me` / `/api/site/logout` | 当前账号 / 清除站点会话；`me` 返回 `{username,email,avatar_url,password_set,oauth,last_login_at}` |
 | POST | `/api/site/change-password` | `{old_password,new_password}`，刷新本站 Cookie、使其他站点会话失效；未设密用户返回 403 |
 | GET | `/api/site/oauth/nodeloc/status` | 公共能力探测，返回 `{enabled,provider,email_scope}`，不含客户端凭据 |

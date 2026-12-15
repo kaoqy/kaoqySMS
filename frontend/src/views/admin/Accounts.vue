@@ -46,7 +46,8 @@
                 <StatusTag :status="a.status" />
                 <span v-if="a.has_password" class="faint">已存密码</span>
                 <span v-if="a.has_token" class="faint">已存 Token</span>
-                <span class="faint">{{ a.proxy_id == null ? '直连' : `代理 #${a.proxy_id}` }}</span>
+                <span class="faint">{{ a.proxy_id == null ? '直连' : (a.proxy_name || `代理 #${a.proxy_id}`) }}</span>
+                <span class="faint">{{ a.numbers_count || 0 }} 个号码</span>
               </div>
               <p v-if="a.note" class="faint account-note">备注：{{ a.note }}</p>
             </div>
@@ -184,6 +185,16 @@
           <div class="form-field"><span>备注（可选）</span><AppInput v-model="manual.note" aria-label="备注" :disabled="adding" /></div>
           <div class="form-field"><span>国家代码</span><AppInput v-model="manual.country" mono placeholder="CA" aria-label="国家代码" :disabled="adding" /></div>
         </div>
+        <div class="form-field">
+          <label for="manual-proxy">代理（可选）</label>
+          <select id="manual-proxy" v-model="manual.proxy_id" class="proxy-select" :disabled="adding || formProxyLoading">
+            <option value="">直连（不使用代理）</option>
+            <option v-for="proxy in formProxyChoices(manual.proxy_id)" :key="proxy.id" :value="String(proxy.id)">
+              {{ proxy.name }} · #{{ proxy.id }} · {{ proxyEndpoint(proxy) }}
+            </option>
+          </select>
+          <p class="faint form-hint">{{ formProxyHint }}</p>
+        </div>
         <div class="form-switch">
           <AppSwitch v-model="manual.try_login" ariaLabel="添加后尝试登录" :disabled="adding" />
           <div><strong>添加后尝试登录</strong><p class="faint form-hint">登录成功后，后台会同步该账号的已购号码。</p></div>
@@ -201,6 +212,16 @@
         </div>
         <div class="form-field"><span>密码（可选）</span><AppInput v-if="showRegister" v-model="reg.password" type="password" placeholder="8–15 位，留空自动生成" aria-label="注册密码" :disabled="registering" /></div>
         <div class="form-field"><span>邀请码（可选）</span><AppInput v-model="reg.invite" aria-label="邀请码" :disabled="registering" /></div>
+        <div class="form-field">
+          <label for="register-proxy">代理（可选）</label>
+          <select id="register-proxy" v-model="reg.proxy_id" class="proxy-select" :disabled="registering || formProxyLoading">
+            <option value="">直连（不使用代理）</option>
+            <option v-for="proxy in formProxyChoices(reg.proxy_id)" :key="proxy.id" :value="String(proxy.id)">
+              {{ proxy.name }} · #{{ proxy.id }} · {{ proxyEndpoint(proxy) }}
+            </option>
+          </select>
+          <p class="faint form-hint">{{ formProxyHint }}</p>
+        </div>
         <p v-if="registerError" class="notice bad" role="alert">{{ registerError }}</p>
         <div class="form-actions"><AppButton variant="ghost" :disabled="registering" @click="showRegister = false">取消</AppButton><AppButton type="submit" variant="primary" :loading="registering">开始注册</AppButton></div>
       </form>
@@ -255,11 +276,11 @@ const pwdTarget = ref<Account | null>(null)
 const showManual = ref(false)
 const adding = ref(false)
 const manualError = ref('')
-const manual = ref({ email: '', password: '', note: '', country: 'CA', try_login: true })
+const manual = ref({ email: '', password: '', note: '', country: 'CA', try_login: true, proxy_id: '' })
 const showRegister = ref(false)
 const registering = ref(false)
 const registerError = ref('')
-const reg = ref({ count: 1, password: '', invite: '', country: 'CA' })
+const reg = ref({ count: 1, password: '', invite: '', country: 'CA', proxy_id: '' })
 const showDetail = ref(false)
 const detailLoading = ref(false)
 const detailError = ref('')
@@ -278,6 +299,11 @@ const proxyLoading = ref(true)
 const proxyLoadError = ref('')
 const proxySaving = ref(false)
 const proxySelect = ref<HTMLSelectElement | null>(null)
+const formProxies = ref<AdminProxy[]>([])
+const formProxyLoading = ref(false)
+const formProxyError = ref('')
+const formProxyHint = computed(() => formProxyError.value || (formProxyLoading.value
+  ? '正在读取代理清单…' : '选中后，该账号的登录、保活、选号与短信都会走此代理。'))
 const proxyFeedback = ref<{ tone: 'ok' | 'bad'; text: string } | null>(null)
 const proxyChanged = computed(() => proxyBinding.value !== null &&
   selectedProxy.value !== String(proxyBinding.value.proxy_id ?? ''))
@@ -493,16 +519,37 @@ watch(showPwd, (open) => {
   pwdLoading.value = false
 }, { flush: 'sync' })
 
+async function loadFormProxies() {
+  if (formProxyLoading.value) return
+  formProxyLoading.value = true
+  formProxyError.value = ''
+  try {
+    const data = await apiGet<{ items: AdminProxy[] }>('/admin/proxies', { page: 1, size: 200 })
+    formProxies.value = data.items
+  } catch (err) {
+    formProxyError.value = err instanceof ApiError ? err.message : '读取代理失败，默认直连。'
+    formProxies.value = []
+  } finally {
+    formProxyLoading.value = false
+  }
+}
+
+function formProxyChoices(selected: string) {
+  return formProxies.value.filter((proxy) => proxy.status === 'active' || String(proxy.id) === selected)
+}
+
 function openManual() {
-  manual.value = { email: '', password: '', note: '', country: 'CA', try_login: true }
+  manual.value = { email: '', password: '', note: '', country: 'CA', try_login: true, proxy_id: '' }
   manualError.value = ''
   showManual.value = true
+  void loadFormProxies()
 }
 
 function openRegister() {
-  reg.value = { count: 1, password: '', invite: '', country: 'CA' }
+  reg.value = { count: 1, password: '', invite: '', country: 'CA', proxy_id: '' }
   registerError.value = ''
   showRegister.value = true
+  void loadFormProxies()
 }
 
 watch(showManual, (open) => { if (!open) manual.value.password = '' }, { flush: 'sync' })
@@ -522,6 +569,7 @@ async function doManual() {
       email: manual.value.email.trim(), password: manual.value.password,
       note: manual.value.note.trim() || undefined, country: manual.value.country.trim() || undefined,
       try_login: tryLogin,
+      proxy_id: manual.value.proxy_id ? Number(manual.value.proxy_id) : undefined,
     })
     showManual.value = false
     if (data.login?.ok) message.success(data.login.message || '已添加并登录')
@@ -543,6 +591,7 @@ async function doRegister() {
     await apiPost<{ task_id: string; account_ids: number[] }>('/admin/accounts/register', {
       count: reg.value.count, password: reg.value.password.trim() || null,
       invite: reg.value.invite.trim() || undefined, country: reg.value.country.trim() || undefined,
+      proxy_id: reg.value.proxy_id ? Number(reg.value.proxy_id) : undefined,
     })
     showRegister.value = false
     message.success('注册任务已提交，可在账号清单查看进度')
@@ -640,16 +689,16 @@ onUnmounted(() => { if (timer !== undefined) window.clearInterval(timer) })
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg, 12px); min-width: 0;
 }
 .account-head, .account-filters { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; border-bottom: 1px solid var(--line); padding-inline: var(--account-pad); }
-.account-head { padding-block: 15px; }
+.account-head { padding-block: 11px; }
 .account-head h2 { margin-top: 3px; }
 .account-filters { padding-top: 6px; }
 .search-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; flex: 0 1 300px; min-width: 0; }
-.account-actions, .account-tags, .activity-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; min-width: 0; }
+.account-actions, .account-tags, .activity-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 7px; min-width: 0; }
 .result-count { padding: 8px var(--account-pad); overflow-wrap: anywhere; }
-.result-count, .account-tags, .activity-fields, .account-note, .registration, .row-error, .form-hint, .detail-stats dt { font-size: var(--fs-13, 13px); }
-.account-columns, .account-row { display: grid; grid-template-columns: var(--account-columns); gap: 8px 14px; padding-inline: var(--account-pad); min-width: 0; }
+.result-count, .account-tags, .activity-fields, .account-note, .registration, .row-error, .form-hint, .detail-stats dt { font-size: var(--fs-12, 12px); }
+.account-columns, .account-row { display: grid; grid-template-columns: var(--account-columns); gap: 5px 12px; padding-inline: var(--account-pad); min-width: 0; }
 .account-columns { padding-block: 8px; background: var(--bg); border-block: 1px solid var(--line); }
-.account-row { align-items: start; padding-block: 13px; overflow-wrap: anywhere; }
+.account-row { align-items: start; padding-block: 8px; overflow-wrap: anywhere; }
 .account-row + .account-row { border-top: 1px solid var(--line); }
 .account-link { text-align: start; color: var(--acc); border: 0; padding: 0; background: none; max-width: 100%; min-height: 29px; font-size: var(--fs-14, 14px); font-weight: 700; cursor: pointer; overflow-wrap: anywhere; }
 .account-link:hover, .related-link { text-decoration: underline; text-underline-offset: 3px; }

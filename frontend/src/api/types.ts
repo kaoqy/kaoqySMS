@@ -65,6 +65,8 @@ export type RegisterState =
 
 export interface Account {
   id: number
+  numbers_count?: number
+  proxy_name?: string | null
   email: string
   kitesim_user_id: number | null
   proxy_id: number | null
@@ -307,6 +309,18 @@ export interface Stats {
   orders: number
   orders_paid: number
   pay_success_rate: number
+  accounts_need_relogin?: number
+  accounts_banned?: number
+  accounts_disabled?: number
+  accounts_with_numbers?: number
+  accounts_empty?: number
+  numbers_private?: number
+  numbers_expiring_7d?: number
+  polls_today?: number
+  sms_today?: number
+  site_users_today?: number
+  redemptions_today?: number
+  turnstile_enabled?: boolean
 }
 
 export interface JobRow {

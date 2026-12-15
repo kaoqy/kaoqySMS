@@ -57,14 +57,8 @@ class Settings(BaseSettings):
     kitesim_max_concurrency: int = 2
 
     # polling / keepalive
-    sms_dense_start: int = 6
-    sms_dense_end: int = 23
-    sms_dense_min: int = 25
-    sms_dense_max: int = 40
-    sms_sparse_min: int = 35
-    sms_sparse_max: int = 60
-    sms_idle_factor: int = 2
-    sms_idle_after: int = 3
+    sms_poll_min: int = 25
+    sms_poll_max: int = 45
     public_refresh_interval: int = 40
     order_poll_interval: int = 10
     order_poll_timeout: int = 1800
@@ -80,6 +74,11 @@ class Settings(BaseSettings):
 
     # 上游真实续费提醒
     renewal_reminder_enabled: bool = True
+
+    # Cloudflare Turnstile (旋转门)
+    cf_turnstile_enabled: bool = False
+    cf_turnstile_site_key: str = ""
+    cf_turnstile_secret: str = ""
 
     # NodeLoc OAuth2 / OpenID Connect
     nodeloc_oauth_enabled: bool = False

@@ -121,14 +121,21 @@ def _fetch_and_store(db: Session, number: Number, kite, notify_new: bool) -> int
 
     added: list[Sms] = []
     notes = (data or {}).get("noteList") or []
+    # 一次查询取出已存在的 remote_id，避免每条短信一次 SQL（高并发下最耗时的部分）。
+    remote_ids = [str(note["id"]) for note in notes if note.get("id") is not None]
+    existing_ids: set[str] = set()
+    if remote_ids:
+        existing_ids = {row[0] for row in
+                        db.query(Sms.remote_id)
+                        .filter(Sms.number_id == number_id, Sms.remote_id.in_(remote_ids))
+                        .all()}
     for note in notes:
         if note.get("id") is None:
             continue
         remote_id = str(note["id"])
-        exists = (db.query(Sms.id)
-                  .filter(Sms.number_id == number_id, Sms.remote_id == remote_id).first())
-        if exists:
+        if remote_id in existing_ids:
             continue
+        existing_ids.add(remote_id)
         content = note.get("content") or ""
         sent = note.get("sendTime") or note.get("createTime")
         sent_at = parse_upstream_time(sent)
@@ -167,8 +174,9 @@ def poll_private(db: Session) -> int:
         return 0
     try:
         now = shanghai_now()
-        eligible = (db.query(Number.id, Number.idle_polls)
+        eligible = (db.query(Number.id)
                     .filter(Number.status == NumberStatus.active.value,
+                            Number.is_public.is_(False),
                             Number.order_id.is_not(None),
                             Number.owner_user_id.is_not(None),
                             or_(Number.expire_at.is_(None), Number.expire_at > storage_time(now)))
@@ -176,7 +184,7 @@ def poll_private(db: Session) -> int:
         db.rollback()  # 不在上游 I/O 期间持有候选列表的读快照。
         clock = time.monotonic()
         windows = windows_from_settings()
-        numbers = {number_id: min(50, idle or 0) for number_id, idle in eligible}
+        numbers = {number_id: 0 for (number_id,) in eligible}
         due = _plan.due(clock, numbers, windows, at=now)
         # 号码越多，单轮处理越多，但仍受上限与上游节流保护。
         budget = min(_SWEEP_MAX_BUDGET, max(_SWEEP_MIN_BUDGET, len(numbers) // 2))
@@ -193,16 +201,10 @@ def poll_private(db: Session) -> int:
                 log.warning("轮询异常 number=%s (%s)", number_id, type(exc).__name__)
             finally:
                 db.rollback()
-                idle = _idle_polls(db, number_id)
-                _plan.finished(number_id, time.monotonic(), windows, at=shanghai_now(), idle_polls=idle)
+                _plan.finished(number_id, time.monotonic(), windows)
         return total
     finally:
         _sweep_lock.release()
-
-
-def _idle_polls(db: Session, number_id: int) -> int:
-    value = (db.query(Number.idle_polls).filter(Number.id == number_id).scalar())
-    return min(50, value or 0)
 
 
 # 兼容旧调用点与外部脚本。
@@ -210,11 +212,20 @@ poll_hot = poll_private
 
 
 def expire_stale(db: Session) -> int:
-    """把过了服务期的号码标记为 expired。"""
+    """把过了服务期的号码标记为 expired，并清理公开快照/排期。"""
+    now = storage_time(shanghai_now())
+    expired_ids = [row[0] for row in
+                   db.query(Number.id)
+                   .filter(Number.status == NumberStatus.active.value,
+                           Number.expire_at <= now).all()]
     changed = (db.query(Number)
                .filter(Number.status == NumberStatus.active.value,
-                       Number.expire_at <= storage_time(shanghai_now()))
+                       Number.expire_at <= now)
                .update({Number.status: NumberStatus.expired.value}, synchronize_session=False))
     if changed:
         db.commit()
+        from . import public_feed
+        for number_id in expired_ids:
+            public_feed.invalidate(number_id)
+            _plan.drop(number_id)
     return changed

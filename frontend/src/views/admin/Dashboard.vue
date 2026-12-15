@@ -21,6 +21,13 @@
           <dd class="metric-note faint">{{ m.note }}</dd>
         </div>
       </dl>
+      <div class="ops-strip" aria-label="今日与账号状态">
+        <div v-for="item in todayItems" :key="item.label" class="ops-cell">
+          <span class="ops-label">{{ item.label }}</span>
+          <strong class="mono">{{ item.value === undefined ? '—' : formatInt(item.value) }}</strong>
+          <span class="faint ops-note">{{ item.note }}</span>
+        </div>
+      </div>
     </section>
 
     <div class="dashboard-ledgers">
@@ -143,6 +150,20 @@ const metrics = computed(() => {
       label: '已支付订单', value: s?.orders_paid, unit: '笔',
       note: s?.orders ? `共 ${formatInt(s.orders)} 笔 · 支付成功率 ${Math.round(s.pay_success_rate * 100)}%` : s ? '尚无订单' : '全部订单',
     },
+  ]
+})
+
+const todayItems = computed(() => {
+  const s = stats.value
+  return [
+    { label: '今日短信', value: s?.sms_today, note: '今日入库' },
+    { label: '今日查询', value: s?.polls_today, note: '今日有上游查询的号码' },
+    { label: '今日新用户', value: s?.site_users_today, note: '站点注册' },
+    { label: '今日兑换', value: s?.redemptions_today, note: '号码兑换次数' },
+    { label: '待重登账号', value: s?.accounts_need_relogin, note: s ? `封禁 ${s.accounts_banned ?? 0} · 停用 ${s.accounts_disabled ?? 0}` : '账号状态' },
+    { label: '空账号', value: s?.accounts_empty, note: s ? `${formatInt(s.accounts_with_numbers ?? 0)} 个持有号码` : '可用于选号' },
+    { label: '7 天内到期', value: s?.numbers_expiring_7d, note: '生效号码' },
+    { label: '旋转门', value: s?.turnstile_enabled ? 1 : 0, note: s?.turnstile_enabled ? '已启用' : '未启用' },
   ]
 })
 
@@ -322,4 +343,11 @@ onMounted(load)
   .job-time { grid-column: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
   .job-time > span { font-size: var(--fs-12, 12px); }
 }
+.ops-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--line); }
+.ops-cell { display: grid; gap: 2px; padding: 10px 14px; border-inline-end: 1px solid var(--line); border-bottom: 1px solid var(--line); min-width: 0; }
+.ops-cell:nth-child(4n) { border-inline-end: 0; }
+.ops-cell strong { font-size: var(--fs-20, 20px); line-height: 1.15; }
+.ops-label { font-size: var(--fs-12, 12px); color: var(--ink-3); }
+.ops-note { font-size: var(--fs-11, 11px); overflow-wrap: anywhere; }
+@media (max-width: 760px) { .ops-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ops-cell:nth-child(4n) { border-inline-end: 1px solid var(--line); } .ops-cell:nth-child(2n) { border-inline-end: 0; } }
 </style>

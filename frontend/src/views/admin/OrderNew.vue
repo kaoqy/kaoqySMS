@@ -39,13 +39,13 @@
           <header class="step-head">
             <p class="eyebrow">01 / SOURCE</p>
             <h2 id="purchase-source-title" class="section-title" tabindex="-1">选择账号与国家</h2>
-            <p class="faint">只有正常状态的账号可以选号。</p>
+            <p class="faint">只有正常状态且未持有号码的账号可以选号；已占号账号自动过滤。</p>
           </header>
           <DeskState v-if="accountsError" kind="error" title="无法读取账号池" :hint="accountsError">
             <template #action><AppButton size="sm" variant="outline" @click="loadAccounts">重试</AppButton></template>
           </DeskState>
           <DeskState v-else-if="loadingAccounts" kind="loading" icon="clock" title="正在读取账号池…" />
-          <DeskState v-else-if="!accounts.length" icon="users" title="尚无账号" hint="先在账号池添加账号，再回来选号。">
+          <DeskState v-else-if="!accounts.length" icon="users" title="没有可下单的空账号" hint="持有号码的账号已自动过滤；可先在账号池添加账号，或释放账号下的号码后再来选号。">
             <template #action><RouterLink to="/admin/accounts" class="btn btn-outline btn-sm">去账号池</RouterLink></template>
           </DeskState>
           <form v-else class="source-form" @submit.prevent="loadNumbers">
@@ -232,9 +232,13 @@ async function loadAccounts() {
   loadingAccounts.value = true
   accountsError.value = ''
   try {
-    const data = await apiGet<Paged<Account>>('/admin/accounts', { page: 1, size: 100 })
-    accounts.value = data.items
-    if (accountId.value === null) accountId.value = data.items.find((a) => a.status === 'active')?.id ?? null
+    const data = await apiGet<Paged<Account>>('/admin/accounts', { page: 1, size: 100, has_numbers: false })
+    // 服务端已按“未持有号码”过滤；前端再过滤一次，避免旧接口返回已占号账号。
+    const free = data.items.filter((a) => !a.numbers_count)
+    accounts.value = free
+    if (accountId.value === null || !free.some((a) => a.id === accountId.value)) {
+      accountId.value = free.find((a) => a.status === 'active')?.id ?? null
+    }
   } catch (err) {
     accountsError.value = err instanceof ApiError ? err.message : '加载账号失败'
   } finally {

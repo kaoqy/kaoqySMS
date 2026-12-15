@@ -58,7 +58,14 @@
       </header>
 
       <p v-if="error" class="notice bad" role="alert"><Icon name="alert" :size="17" />{{ error }}</p>
-      <div v-if="!loaded && !error && loading" class="waiting" role="status"><span class="spin" aria-hidden="true" />正在读取号码目录…</div>
+      <div v-if="!loaded && !error && loading" class="waiting directory-skeleton" role="status" aria-label="正在读取号码目录">
+        <span class="sr-only">正在读取号码目录…</span>
+        <div v-for="i in 4" :key="i" class="dir-skeleton-row" aria-hidden="true">
+          <span class="skeleton skeleton-line short" />
+          <span class="skeleton skeleton-line mid" />
+          <span class="skeleton skeleton-line short" />
+        </div>
+      </div>
       <EmptyState v-else-if="loaded && numbers.length === 0" icon="inbox" title="暂无公开号码"
         hint="管理员主动公开仍在有效期内的号码后，它们才会出现在这里。">
         <template #action><RouterLink class="btn btn-outline btn-sm" to="/admin">进入管理后台</RouterLink></template>
@@ -192,6 +199,9 @@ h1 { font-size: clamp(2.1rem, 5vw, 4.15rem); margin: 14px 0 12px; }
 .result-count { color: var(--edition); font-size: var(--fs-13); margin-left: 5px; }
 .searchbar { display: flex; align-items: stretch; gap: 8px; min-width: 0; }
 .searchbar :deep(.inp) { min-width: 0; width: min(35vw, 270px); background: var(--surface); }
+.directory-skeleton { display: grid; gap: 9px; width: 100%; }
+.dir-skeleton-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .6fr); gap: 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .notice + .ledger, .notice + .waiting, .notice + .notice { margin-top: 12px; }
 .waiting { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding: 23px 0; color: var(--ink-3); }
 .ledger { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); }

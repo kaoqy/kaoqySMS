@@ -50,7 +50,7 @@ from ..schemas import (
     TelegramVerifyIn,
 )
 from ..security import create_session_token, hash_password, mask_phone, verify_password
-from ..services import entitlements, notify, oauth, redemptions, settings_store, sms
+from ..services import entitlements, notify, oauth, redemptions, settings_store, sms, turnstile
 from ..traffic import RateLimiter
 
 router = APIRouter(dependencies=[Depends(no_store), Depends(site_write_guard)])
@@ -158,6 +158,9 @@ def register(body: SiteRegisterIn, request: Request, db: Session = Depends(get_d
     if db.query(Admin.id).first() is None:
         _error(409, "SETUP_REQUIRED", "请先初始化站点")
     _registration_quota(db)
+    ok, message = turnstile.verify(body.turnstile_token, _ip(request))
+    if not ok:
+        _error(400, "TURNSTILE_FAILED", message)
     username = body.username.lower()
     email = (body.email or "").strip().lower() or None
     if email and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
@@ -183,6 +186,9 @@ def login(body: SiteLoginIn, request: Request, response: Response, db: Session =
     account_bucket = f"site-login:{ip}:{username}"
     _rate(f"site-login-ip:{ip}", 30, 900)
     _rate(account_bucket, 5, 900)
+    ok, message = turnstile.verify(body.turnstile_token, ip)
+    if not ok:
+        _error(400, "TURNSTILE_FAILED", message)
     user = db.query(User).filter_by(username=username).first()
     if user and user.status == "active" and not user.password_set:
         _error(403, "PASSWORD_SETUP_REQUIRED", "请先使用 NodeLoc 登录并设置站点密码")

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -23,12 +23,12 @@ from .proxies import ProxyBinding, proxy_summary
 router = APIRouter()
 
 
-def _serialize(a: Account) -> dict:
+def _serialize(a: Account, numbers_count: int = 0) -> dict:
     return {
         "id": a.id, "email": a.email, "kitesim_user_id": a.kitesim_user_id,
         "status": a.status, "register_state": a.register_state,
         "balance": a.balance, "note": a.note, "last_error": a.last_error,
-        "proxy_id": a.proxy_id,
+        "proxy_id": a.proxy_id, "numbers_count": numbers_count,
         "last_login_at": a.last_login_at.isoformat() if a.last_login_at else None,
         "next_keepalive_at": a.next_keepalive_at.isoformat() if a.next_keepalive_at else None,
         "token_updated_at": a.token_updated_at.isoformat() if a.token_updated_at else None,
@@ -41,24 +41,51 @@ def _serialize(a: Account) -> dict:
 @router.get("/accounts")
 def list_accounts(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=200),
                   status: str | None = None, q: str | None = None,
+                  has_numbers: bool | None = None,
                   db: Session = Depends(get_db), _: Admin = Depends(current_admin)):
     query = db.query(Account)
     if status:
         query = query.filter(Account.status == status)
     if q:
         query = query.filter(or_(Account.email.contains(q), Account.note.contains(q)))
+    if has_numbers is True:
+        query = query.filter(Account.numbers.any())
+    elif has_numbers is False:
+        query = query.filter(~Account.numbers.any())
     total = query.count()
     rows = (query.order_by(Account.id.desc())
             .offset((page - 1) * size).limit(size).all())
-    return {"ok": True, "data": {"items": [_serialize(a) for a in rows],
-                                 "total": total, "page": page, "size": size}}
+    ids = [row.id for row in rows]
+    counts = dict(db.query(Number.account_id, func.count(Number.id))
+                  .filter(Number.account_id.in_(ids)).group_by(Number.account_id).all()) if ids else {}
+    proxies = {p.id: p.name for p in db.query(Proxy).all()}
+    items = []
+    for row in rows:
+        item = _serialize(row, counts.get(row.id, 0))
+        item["proxy_name"] = proxies.get(row.proxy_id) if row.proxy_id is not None else None
+        items.append(item)
+    return {"ok": True, "data": {"items": items, "total": total, "page": page, "size": size}}
+
+
+def _checked_proxy_id(db: Session, proxy_id: int | None) -> int | None:
+    if proxy_id is None:
+        return None
+    proxy = db.get(Proxy, proxy_id)
+    if proxy is None:
+        fail(404, "NOT_FOUND", "代理不存在")
+    try:
+        http_proxy(proxy)
+    except ProxyConfigError as exc:
+        fail(409, "PROXY_UNAVAILABLE", str(exc))
+    return proxy_id
 
 
 @router.post("/accounts/register")
 def register_accounts(body: RegisterIn, request: Request, db: Session = Depends(get_db),
                       admin: Admin = Depends(current_admin)):
+    proxy_id = _checked_proxy_id(db, body.proxy_id)
     result = register_service.register_batch(db, body.count, body.password, body.invite,
-                                             body.country)
+                                             body.country, proxy_id=proxy_id)
     audit(db, actor=f"admin:{admin.username}", action="account_register",
           payload={"count": body.count, "ids": result["account_ids"]},
           ip=request.client.host if request.client else None)
@@ -76,10 +103,12 @@ def create_account(body: AccountCreate, request: Request, db: Session = Depends(
     if db.query(Account).filter(Account.email == email).first():
         fail(409, "CONFLICT", "该邮箱已经添加过了")
 
+    proxy_id = _checked_proxy_id(db, body.proxy_id)
     account = Account(email=email, password_enc=encrypt(body.password),
                       status=AccountStatus.need_relogin.value,
                       register_state="none",
-                      note=body.note or body.country or None)
+                      note=body.note or body.country or None,
+                      proxy_id=proxy_id)
     db.add(account)
     db.commit()
 
@@ -130,8 +159,8 @@ def get_account(account_id: int, db: Session = Depends(get_db),
     account = db.get(Account, account_id)
     if not account:
         fail(404, "NOT_FOUND", "账号不存在")
-    data = _serialize(account)
     numbers = db.query(Number).filter(Number.account_id == account_id).all()
+    data = _serialize(account, len(numbers))
     now = shanghai_now()
     data["numbers"] = [{"id": n.id, "phone_display": n.phone_display,
                         "status": n.effective_status(now), "is_public": n.is_public,

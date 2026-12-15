@@ -12,6 +12,7 @@
         <a href="#settings-telegram">Telegram 推送</a>
         <a href="#settings-oauth">NodeLoc 登录</a>
         <a href="#settings-register">注册限制</a>
+        <a href="#settings-turnstile">CF 旋转门</a>
         <a href="#settings-mail">邮箱服务</a>
         <a href="#settings-schedule">轮询与保活</a>
         <a href="#settings-upstream">上游参数</a>
@@ -132,7 +133,19 @@
             <p class="faint hint">0 表示不限制。每日按上海自然日计算，每小时为最近 60 分钟滚动窗口；达到上限后返回 429。</p>
           </DeskSettingsSection>
 
-          <DeskSettingsSection section-id="settings-mail" index="04 / MAIL SERVICE" title="邮箱服务" description="配置现有账号注册任务所使用的邮箱服务。">
+          <DeskSettingsSection section-id="settings-turnstile" index="04 / TURNSTILE" title="Cloudflare 旋转门" description="在站点登录与注册表单启用 Cloudflare Turnstile 人机验证。">
+            <div class="switch-field">
+              <div><strong>启用 Cloudflare Turnstile</strong><p class="faint hint">开启后，站点登录与注册必须通过 Turnstile 校验；管理员登录、MCP 与号码接口不受影响。</p></div>
+              <AppSwitch v-model="f.cf_turnstile_enabled" ariaLabel="启用 Cloudflare Turnstile" />
+            </div>
+            <div class="form-grid">
+              <div class="settings-field"><span>Site Key</span><AppInput v-model="f.cf_turnstile_site_key" mono placeholder="0x4AAAAAAA…" ariaLabel="Turnstile Site Key" /></div>
+              <div class="settings-field"><span>Secret Key</span><AppInput v-model="f.cf_turnstile_secret" type="password" mono :placeholder="secretsSet.cf_turnstile_secret ? '已设置，留空不变' : '输入 Secret Key'" ariaLabel="Turnstile Secret Key" /></div>
+            </div>
+            <p class="faint hint">在 Cloudflare 控制台 → Turnstile 添加站点后获取密钥；Secret Key 加密保存且不回显。</p>
+          </DeskSettingsSection>
+
+          <DeskSettingsSection section-id="settings-mail" index="05 / MAIL SERVICE" title="邮箱服务" description="配置现有账号注册任务所使用的邮箱服务。">
             <div class="form-grid">
               <div class="settings-field"><span>服务提供方</span><AppSelect v-model="f.mail_provider" :options="providerOptions" ariaLabel="邮箱服务提供方" /></div>
               <div class="settings-field"><span>邮箱域名</span><AppInput v-model="f.mail_domain" mono ariaLabel="邮箱域名" /></div>
@@ -142,28 +155,22 @@
             <p class="faint hint">已保存的凭据不会在这里回显，留空会保留原值。</p>
           </DeskSettingsSection>
 
-          <DeskSettingsSection section-id="settings-schedule" index="05 / SCHEDULER" title="轮询与保活" description="设置后台查询间隔、每日保活和前台访问限流。">
+          <DeskSettingsSection section-id="settings-schedule" index="06 / SCHEDULER" title="轮询与保活" description="设置后台查询间隔、每日保活和前台访问限流。">
             <fieldset class="nested-fields">
-              <legend>私有号码轮询密度（上海时间）</legend>
+              <legend>私有号码轮询（每个号码独立计时）</legend>
               <div class="form-grid">
-                <div class="settings-field"><span>高密度开始小时</span><AppNumber v-model="f.sms_dense_start" :min="0" :max="23" suffix="点" ariaLabel="高密度开始小时" /></div>
-                <div class="settings-field"><span>高密度结束小时</span><AppNumber v-model="f.sms_dense_end" :min="0" :max="24" suffix="点" ariaLabel="高密度结束小时" /></div>
-                <div class="settings-field"><span>高密度最短间隔</span><AppNumber v-model="f.sms_dense_min" :min="5" :max="600" suffix="秒" ariaLabel="高密度最短间隔（秒）" /></div>
-                <div class="settings-field"><span>高密度最长间隔</span><AppNumber v-model="f.sms_dense_max" :min="5" :max="900" suffix="秒" ariaLabel="高密度最长间隔（秒）" /></div>
-                <div class="settings-field"><span>低密度最短间隔</span><AppNumber v-model="f.sms_sparse_min" :min="5" :max="3600" suffix="秒" ariaLabel="低密度最短间隔（秒）" /></div>
-                <div class="settings-field"><span>低密度最长间隔</span><AppNumber v-model="f.sms_sparse_max" :min="5" :max="3600" suffix="秒" ariaLabel="低密度最长间隔（秒）" /></div>
-                <div class="settings-field"><span>空闲放宽倍数</span><AppNumber v-model="f.sms_idle_factor" :min="1" :max="4" suffix="倍" ariaLabel="空闲放宽倍数" /></div>
-                <div class="settings-field"><span>连续空闲阈值</span><AppNumber v-model="f.sms_idle_after" :min="1" :max="50" suffix="轮" ariaLabel="连续空闲放宽阈值" /></div>
+                <div class="settings-field"><span>最短间隔</span><AppNumber v-model="f.sms_poll_min" :min="5" :max="600" suffix="秒" ariaLabel="私有号码最短轮询间隔（秒）" /></div>
+                <div class="settings-field"><span>最长间隔</span><AppNumber v-model="f.sms_poll_max" :min="5" :max="900" suffix="秒" ariaLabel="私有号码最长轮询间隔（秒）" /></div>
               </div>
-              <p class="faint hint">高密度时段内每个私有号码随机间隔 25–40 秒；其余时间 35–60 秒。连续多轮没有新短信的号码会逐步放宽，最高为窗口上限的倍数，空闲号码自动省流量。</p>
+              <p class="faint hint">已启用的私有号码各自独立排期，每次随机 25–45 秒，不再区分峰谷时段；公开号码不进入队列。</p>
             </fieldset>
             <fieldset class="nested-fields">
               <legend>公开号码按需刷新</legend>
               <div class="form-grid">
-                <div class="settings-field"><span>最小查询间隔</span><AppNumber v-model="f.public_refresh_interval" :min="40" :max="3600" suffix="秒" ariaLabel="公开号码最小查询间隔（秒）" /></div>
+                <div class="settings-field"><span>最小查询间隔</span><AppNumber v-model="f.public_refresh_interval" :min="30" :max="3600" suffix="秒" ariaLabel="公开号码最小查询间隔（秒）" /></div>
                 <div class="settings-field"><span>订单轮询</span><AppNumber v-model="f.order_poll_interval" :min="10" :max="600" suffix="秒" ariaLabel="订单轮询间隔（秒）" /></div>
               </div>
-              <p class="faint hint">公开号码不进入后台轮询队列：访客打开收件箱时才查询一次上游，间隔内与查询进行中都直接返回缓存。最低 40 秒。</p>
+              <p class="faint hint">访客请求只读缓存；距上次尝试超过该间隔且无在途查询时，后台线程才拉取一次并替换缓存，前台不会等待上游。最低 30 秒。</p>
             </fieldset>
             <div class="form-grid">
               <div class="settings-field"><span>前台限流</span><AppNumber v-model="f.public_rate_limit" :min="1" :max="60" suffix="次/分" ariaLabel="前台限流（次/分）" /></div>
@@ -179,7 +186,7 @@
             </fieldset>
           </DeskSettingsSection>
 
-          <DeskSettingsSection section-id="settings-upstream" index="06 / UPSTREAM" title="上游参数" description="现有的套餐、默认支付方式与请求限制。">
+          <DeskSettingsSection section-id="settings-upstream" index="07 / UPSTREAM" title="上游参数" description="现有的套餐、默认支付方式与请求限制。">
             <div class="form-grid">
               <div class="settings-field"><span>$1 试用套餐 ID</span><AppInput v-model="f.kitesim_trial_package_id" mono placeholder="1958014808238002177" ariaLabel="试用套餐 ID" /></div>
               <div class="settings-field"><span>备用套餐 ID</span><AppInput v-model="f.kitesim_fallback_package_id" mono placeholder="1958014854161436673" ariaLabel="备用套餐 ID" /></div>
@@ -189,7 +196,7 @@
             </div>
           </DeskSettingsSection>
 
-          <DeskSettingsSection section-id="settings-mcp" index="07 / AGENT ACCESS" title="MCP 与接口" description="允许站点用户创建 API Key，让 Agent 通过 MCP 读取自己名下的号码和验证码。">
+          <DeskSettingsSection section-id="settings-mcp" index="08 / AGENT ACCESS" title="MCP 与接口" description="允许站点用户创建 API Key，让 Agent 通过 MCP 读取自己名下的号码和验证码。">
             <div class="switch-field tg-switch">
               <div><strong>启用 MCP 接入</strong><p class="faint hint">关闭后 <code class="mono">/api/mcp</code> 立即拒绝所有请求，用户 Key 保留但不可用。</p></div>
               <AppSwitch v-model="f.mcp_enabled" ariaLabel="启用 MCP 接入" />
@@ -220,7 +227,7 @@
     </template>
 
     <div class="settings-sheet">
-      <DeskSettingsSection section-id="settings-password" index="08 / SECURITY" title="管理员密码" description="单独提交密码修改，不会保存上方未提交的设置。">
+      <DeskSettingsSection section-id="settings-password" index="09 / SECURITY" title="管理员密码" description="单独提交密码修改，不会保存上方未提交的设置。">
         <form class="password-form" @submit.prevent="changePassword">
           <div class="form-grid">
             <div class="settings-field"><span>原密码</span><AppInput v-model="pwd.old" type="password" autocomplete="current-password" ariaLabel="原密码" :disabled="changingPwd" /></div>
@@ -268,15 +275,12 @@ interface SettingsForm {
   mail_base: string
   mail_admin_password: string
   mail_domain: string
-  sms_dense_start: number
-  sms_dense_end: number
-  sms_dense_min: number
-  sms_dense_max: number
-  sms_sparse_min: number
-  sms_sparse_max: number
-  sms_idle_factor: number
-  sms_idle_after: number
+  sms_poll_min: number
+  sms_poll_max: number
   public_refresh_interval: number
+  cf_turnstile_enabled: boolean
+  cf_turnstile_site_key: string
+  cf_turnstile_secret: string
   public_base_url: string
   order_poll_interval: number
   public_rate_limit: number
@@ -315,15 +319,12 @@ function emptySettings(): SettingsForm {
     mail_base: '',
     mail_admin_password: '',
     mail_domain: '',
-    sms_dense_start: 6,
-    sms_dense_end: 23,
-    sms_dense_min: 25,
-    sms_dense_max: 40,
-    sms_sparse_min: 35,
-    sms_sparse_max: 60,
-    sms_idle_factor: 2,
-    sms_idle_after: 3,
+    sms_poll_min: 25,
+    sms_poll_max: 45,
     public_refresh_interval: 40,
+    cf_turnstile_enabled: false,
+    cf_turnstile_site_key: '',
+    cf_turnstile_secret: '',
     public_base_url: '',
     order_poll_interval: 10,
     public_rate_limit: 6,
@@ -358,7 +359,7 @@ const passwordTone = ref<'ok' | 'bad'>('ok')
 const f = ref<SettingsForm>(emptySettings())
 const baseline = ref<SettingsForm>(emptySettings())
 const snapshot = ref('')
-const secretsSet = ref({ mail_admin_password: false, nodeloc_oauth_client_secret: false })
+const secretsSet = ref({ mail_admin_password: false, nodeloc_oauth_client_secret: false, cf_turnstile_secret: false })
 const savedBotTokenMask = ref('')
 const pwd = ref({ old: '', next: '' })
 const serverCallback = ref('')
@@ -457,15 +458,12 @@ function buildValues(): Record<string, unknown> {
     mail_provider: f.value.mail_provider,
     mail_base: f.value.mail_base,
     mail_domain: f.value.mail_domain,
-    sms_dense_start: f.value.sms_dense_start,
-    sms_dense_end: f.value.sms_dense_end,
-    sms_dense_min: f.value.sms_dense_min,
-    sms_dense_max: f.value.sms_dense_max,
-    sms_sparse_min: f.value.sms_sparse_min,
-    sms_sparse_max: f.value.sms_sparse_max,
-    sms_idle_factor: f.value.sms_idle_factor,
-    sms_idle_after: f.value.sms_idle_after,
-    public_refresh_interval: Math.max(40, Number(f.value.public_refresh_interval) || 40),
+    sms_poll_min: f.value.sms_poll_min,
+    sms_poll_max: f.value.sms_poll_max,
+    public_refresh_interval: Math.max(30, Number(f.value.public_refresh_interval) || 40),
+    cf_turnstile_enabled: f.value.cf_turnstile_enabled,
+    cf_turnstile_site_key: f.value.cf_turnstile_site_key.trim(),
+    ...(f.value.cf_turnstile_secret.trim() ? { cf_turnstile_secret: f.value.cf_turnstile_secret.trim() } : {}),
     public_base_url: f.value.public_base_url.trim(),
     order_poll_interval: f.value.order_poll_interval,
     public_rate_limit: f.value.public_rate_limit,
@@ -527,15 +525,13 @@ async function load() {
     secretsSet.value.mail_admin_password = str(data, 'mail_admin_password', '') !== ''
     next.mail_domain = str(data, 'mail_domain', '')
 
-    next.sms_dense_start = num(data, 'sms_dense_start', 6)
-    next.sms_dense_end = num(data, 'sms_dense_end', 23)
-    next.sms_dense_min = num(data, 'sms_dense_min', 25)
-    next.sms_dense_max = num(data, 'sms_dense_max', 40)
-    next.sms_sparse_min = num(data, 'sms_sparse_min', 35)
-    next.sms_sparse_max = num(data, 'sms_sparse_max', 60)
-    next.sms_idle_factor = num(data, 'sms_idle_factor', 2)
-    next.sms_idle_after = num(data, 'sms_idle_after', 3)
+    next.sms_poll_min = num(data, 'sms_poll_min', 25)
+    next.sms_poll_max = num(data, 'sms_poll_max', 45)
     next.public_refresh_interval = num(data, 'public_refresh_interval', 40)
+    next.cf_turnstile_enabled = bool(data, 'cf_turnstile_enabled', false)
+    next.cf_turnstile_site_key = str(data, 'cf_turnstile_site_key', '')
+    secretsSet.value.cf_turnstile_secret = str(data, 'cf_turnstile_secret', '') !== ''
+    next.cf_turnstile_secret = ''
     next.public_base_url = str(data, 'public_base_url', '')
     next.order_poll_interval = num(data, 'order_poll_interval', 10)
     next.public_rate_limit = num(data, 'public_rate_limit', 6)
@@ -585,6 +581,15 @@ async function save() {
   const oauthRedirect = f.value.nodeloc_oauth_redirect_uri.trim()
   const oauthScopes = f.value.nodeloc_oauth_scopes.trim().split(/\s+/).filter(Boolean)
   const oauthEnabled = f.value.nodeloc_oauth_enabled
+  if (f.value.sms_poll_max < f.value.sms_poll_min) {
+    saveError.value = '私有号码最长间隔不能小于最短间隔。'
+    return
+  }
+  if (f.value.cf_turnstile_enabled && (!f.value.cf_turnstile_site_key.trim()
+      || (!f.value.cf_turnstile_secret.trim() && !secretsSet.value.cf_turnstile_secret))) {
+    saveError.value = '启用 Cloudflare 旋转门前请填写 Site Key 和 Secret Key。'
+    return
+  }
   const publicBase = f.value.public_base_url.trim()
   if (publicBase && !/^https?:\/\/[^/]+$/i.test(publicBase)) {
     saveError.value = '站点公开地址应为 http(s)://域名[:端口]，不要带路径。'
@@ -628,6 +633,7 @@ async function save() {
     if (data && 'tg_bot_token' in data) savedBotTokenMask.value = tokenMask(data.tg_bot_token)
     else if (values.tg_bot_token) savedBotTokenMask.value = '••••••••'
     if (values.mail_admin_password) secretsSet.value.mail_admin_password = true
+    if (values.cf_turnstile_secret) secretsSet.value.cf_turnstile_secret = true
     if (values.nodeloc_oauth_client_secret) secretsSet.value.nodeloc_oauth_client_secret = true
     f.value = { ...f.value, tg_bot_token: '', tg_bot_username: name, tg_chat_id: chat, tg_sms_number_ids: savedNumberIds(ids), mail_admin_password: '', nodeloc_oauth_client_secret: '' }
     baseline.value = { ...f.value }
@@ -690,12 +696,23 @@ onMounted(load)
 <style scoped>
 .settings-desk { display: grid; gap: 18px; min-width: 0; container-type: inline-size; }
 .settings-sheet { border: 1px solid var(--line); border-radius: var(--r-lg, 12px); background: var(--surface); min-width: 0; }
-.settings-index { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; border-block: 1px solid var(--line); }
-.settings-index a { display: inline-flex; align-items: center; min-height: 40px; color: var(--acc); font-size: var(--fs-13, 13px); font-weight: 600; }
-.settings-index a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.settings-index {
+  position: sticky; top: 0; z-index: 6; display: flex; flex-wrap: wrap; align-items: center;
+  gap: 2px 6px; padding: 4px 6px; border: 1px solid var(--line); border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px);
+}
+.settings-index a {
+  display: inline-flex; align-items: center; min-height: 34px; padding: 0 9px;
+  color: var(--acc); border-radius: var(--r-sm); font-size: var(--fs-13, 13px); font-weight: 600;
+}
+.settings-index a:hover { background: var(--acc-soft); text-decoration: none; }
 .config-fields, .nested-fields { min-inline-size: 0; padding: 0; margin: 0; border: 0; }
 .config-fields > section + section { border-top: 1px solid var(--line); }
-.nested-fields legend { font-weight: 600; padding: 0; margin-bottom: 7px; }
+.nested-fields {
+  padding: 11px 12px; border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--muted-surface);
+}
+.nested-fields legend { font-weight: 600; padding: 0 6px; margin-bottom: 7px; color: var(--ink-2); font-size: var(--fs-13, 13px); }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px 14px; }
 .form-wide { grid-column: 1 / -1; }
 .settings-field { display: grid; gap: 5px; min-width: 0; }

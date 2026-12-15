@@ -16,6 +16,9 @@ DEFAULTS: dict[str, Any] = {
     "nodeloc_oauth_scopes": env.nodeloc_oauth_scopes,
     "nodeloc_oauth_redirect_uri": env.nodeloc_oauth_redirect_uri,
     "public_base_url": env.public_base_url,
+    "cf_turnstile_enabled": env.cf_turnstile_enabled,
+    "cf_turnstile_site_key": env.cf_turnstile_site_key,
+    "cf_turnstile_secret": env.cf_turnstile_secret,
     "tg_enabled": env.tg_enabled,
     "tg_bot_token": env.tg_bot_token,
     "tg_bot_username": env.tg_bot_username,
@@ -26,14 +29,8 @@ DEFAULTS: dict[str, Any] = {
     "mail_base": env.mail_base,
     "mail_admin_password": env.mail_admin_password,
     "mail_domain": env.mail_domain,
-    "sms_dense_start": env.sms_dense_start,
-    "sms_dense_end": env.sms_dense_end,
-    "sms_dense_min": env.sms_dense_min,
-    "sms_dense_max": env.sms_dense_max,
-    "sms_sparse_min": env.sms_sparse_min,
-    "sms_sparse_max": env.sms_sparse_max,
-    "sms_idle_factor": env.sms_idle_factor,
-    "sms_idle_after": env.sms_idle_after,
+    "sms_poll_min": env.sms_poll_min,
+    "sms_poll_max": env.sms_poll_max,
     "public_refresh_interval": env.public_refresh_interval,
     "order_poll_interval": env.order_poll_interval,
     "order_poll_timeout": env.order_poll_timeout,
@@ -58,7 +55,8 @@ DEFAULTS: dict[str, Any] = {
     "renewal_reminder_enabled": env.renewal_reminder_enabled,
 }
 
-SECRET_KEYS = {"tg_bot_token", "mail_admin_password", "nodeloc_oauth_client_secret"}
+SECRET_KEYS = {"tg_bot_token", "mail_admin_password", "nodeloc_oauth_client_secret",
+               "cf_turnstile_secret"}
 
 _lock = threading.Lock()
 _cache: dict[str, Any] | None = None

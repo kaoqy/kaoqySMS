@@ -2,6 +2,7 @@
   <n-config-provider :theme="naiveTheme" :theme-overrides="overrides" abstract>
     <n-message-provider placement="top-right" :max="3" :duration="3200">
       <n-dialog-provider>
+        <div class="route-progress" :class="{ active: navigating }" aria-hidden="true"><span /></div>
         <router-view />
       </n-dialog-provider>
     </n-message-provider>
@@ -9,7 +10,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   NConfigProvider,
   NDialogProvider,
@@ -20,6 +22,24 @@ import {
 import { naivePalette, useTheme } from './theme'
 
 const { mode, accent } = useTheme()
+const router = useRouter()
+const navigating = ref(false)
+let progressTimer: number | undefined
+let progressDone: number | undefined
+const stopStart = router.beforeEach(() => {
+  window.clearTimeout(progressDone)
+  navigating.value = true
+})
+const stopEnd = router.afterEach(() => {
+  window.clearTimeout(progressDone)
+  progressDone = window.setTimeout(() => { navigating.value = false }, 180)
+})
+onBeforeUnmount(() => {
+  stopStart()
+  stopEnd()
+  window.clearTimeout(progressTimer)
+  window.clearTimeout(progressDone)
+})
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
 
@@ -54,3 +74,17 @@ const overrides = computed<GlobalThemeOverrides>(() => {
   }
 })
 </script>
+
+<style>
+.route-progress {
+  position: fixed; inset: 0 0 auto; z-index: 3000; height: 3px; pointer-events: none;
+  opacity: 0; transition: opacity .18s ease;
+}
+.route-progress.active { opacity: 1; }
+.route-progress span {
+  display: block; height: 100%; width: 38%; border-radius: 0 2px 2px 0;
+  background: linear-gradient(90deg, var(--acc), var(--acc-soft));
+  animation: route-slide 1.05s ease-in-out infinite;
+}
+@keyframes route-slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(300%); } }
+</style>

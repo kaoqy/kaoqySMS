@@ -4,7 +4,8 @@
     :class="{ error: kind === 'error' }"
     :role="kind === 'error' ? 'alert' : 'status'"
   >
-    <Icon :name="kind === 'error' ? 'alert' : icon" :size="19" class="state-icon" />
+    <span v-if="kind === 'loading'" class="state-spinner" aria-hidden="true" />
+    <Icon v-else :name="kind === 'error' ? 'alert' : icon" :size="19" class="state-icon" />
     <div class="state-copy">
       <p class="state-title">{{ title }}</p>
       <p v-if="hint" class="state-hint">{{ hint }}</p>
@@ -41,6 +42,13 @@ withDefaults(defineProps<{
 .desk-state.error {
   color: var(--bad);
 }
+
+.state-spinner {
+  flex: none; width: 18px; height: 18px; margin-top: 2px; border-radius: 50%;
+  border: 2px solid var(--line-strong); border-top-color: var(--acc);
+  animation: state-spin .75s linear infinite;
+}
+@keyframes state-spin { to { transform: rotate(360deg); } }
 
 .state-icon {
   flex: none;

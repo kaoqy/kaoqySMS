@@ -26,11 +26,16 @@ export const useSiteAuthStore = defineStore('siteAuth', {
     needsPassword: (state) => !!state.username && !state.passwordSet,
   },
   actions: {
-    async register(username: string, password: string, email?: string) {
-      await apiPost('/site/register', { username, password, email: email || undefined })
+    async register(username: string, password: string, email?: string, turnstileToken?: string) {
+      await apiPost('/site/register', {
+        username, password, email: email || undefined,
+        turnstile_token: turnstileToken || undefined,
+      })
     },
-    async login(username: string, password: string) {
-      const data = await apiPost<{ username: string }>('/site/login', { username, password })
+    async login(username: string, password: string, turnstileToken?: string) {
+      const data = await apiPost<{ username: string }>('/site/login', {
+        username, password, turnstile_token: turnstileToken || undefined,
+      })
       authEpoch++
       this.username = data.username
       this.passwordSet = true

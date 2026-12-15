@@ -1,6 +1,14 @@
-# kaoqySMS — 项目规范（v0.1.8 增补）
+# kaoqySMS — 项目规范（v0.1.9 增补）
 
-> 下列增补是 v0.1.8 的当前规范；后文为历史 v0.1.0 基线，冲突时以增补、[API](docs/API.md)和[部署指南](docs/DEPLOY.md)为准。不得把发放自有号码理解成绕过上游规则、代收或转售。
+> 下列增补是 v0.1.9 的当前规范；后文为历史 v0.1.0 基线，冲突时以增补、[API](docs/API.md)和[部署指南](docs/DEPLOY.md)为准。不得把发放自有号码理解成绕过上游规则、代收或转售。
+
+## v0.1.9 增补
+
+- **私有轮询固定区间**：后台只轮询 `is_public=false` 且已分配的私有号码；每个号码独立计时，统一随机 `sms_poll_min`–`sms_poll_max`（默认 25–45 秒），不再使用峰谷或空闲放宽。公开开关变化时同步清理排期与公开快照。
+- **短信批量去重**：抓取一批短信时先用一次 `IN` 查询取回已有 `remote_id`，再在内存中过滤，禁止逐条查询数据库。
+- **账号代理**：`AccountCreate`/`RegisterIn` 支持 `proxy_id`；注册任务与手动添加创建的账号直接绑定代理。账号列表返回 `numbers_count`/`proxy_name` 并支持 `has_numbers` 过滤；选号页自动排除持有号码的账号。
+- **Cloudflare 旋转门**：`cf_turnstile_enabled/site_key/secret` 设置，站点登录/注册携带 `turnstile_token` 并由服务端 `siteverify` 校验；未启用不影响现有流程。Secret 属于 SECRET_KEYS。
+- **后台概览**：`/api/admin/stats` 需提供今日短信/查询/新用户/兑换、账号状态、空账号、7 天内到期与旋转门开关。
 
 ## v0.1.8 增补
 

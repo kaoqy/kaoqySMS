@@ -13,7 +13,7 @@ from ..errors import fail
 from ..expiry import as_shanghai, shanghai_now, storage_time
 from ..models import Account, Admin, Number, NumberStatus, Order, Sms, User
 from ..schemas import EntitlementIn, NumberPatch, RenewIn
-from ..services import account_ops, entitlements, notify
+from ..services import account_ops, entitlements, notify, public_feed
 from ..services import order as order_service
 from ..services import sms as sms_service
 from ..services.kitesim import ApiError
@@ -139,9 +139,11 @@ def _patch_number(number_id: int, body: NumberPatch, db: Session, actor: str):
         if body.is_public and not n.is_public:
             db.query(Sms).filter(Sms.number_id == n.id, Sms.was_public.is_(False)).update(
                 {Sms.was_public: True}, synchronize_session=False)
-            # 公开号码不参与后台轮询，移除可能残留的排期。
+            # 公开号码不参与后台轮询，移除排期并让下一次前台请求重新刷新缓存。
             sms_service.forget_schedule(n.id)
+            public_feed.reset_throttle(n.id)
         elif not body.is_public and n.is_public and n.owner_user_id is None:
+            public_feed.invalidate(n.id)
             sms_service.restart_schedule(n.id)
         n.is_public = body.is_public
     if body.label is not None:
@@ -312,6 +314,8 @@ def release_from_user(number_id: int, request: Request, db: Session = Depends(ge
     n.user_expire_at = None
     n.is_public = False
     db.commit()
+    public_feed.invalidate(number_id)
+    sms_service.forget_schedule(number_id)
     audit(db, actor=f"admin:{admin.username}", action="number_release_user",
           target_type="number", target_id=number_id, payload={"previous_user_id": previous},
           ip=request.client.host if request.client else None)

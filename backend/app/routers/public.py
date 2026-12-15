@@ -12,7 +12,7 @@ from ..errors import fail
 from ..expiry import shanghai_now
 from ..models import Number, NumberStatus, Sms
 from ..security import rate_limiter
-from ..services import public_feed, settings_store
+from ..services import public_feed, settings_store, turnstile
 
 router = APIRouter()
 _WINDOW_SECONDS = 60
@@ -61,6 +61,11 @@ def _serialize(number: Number, now: datetime) -> dict:
 
 def public_refresh_interval() -> int:
     return max(_PUBLIC_MIN_INTERVAL, settings_store.get_int("public_refresh_interval", _PUBLIC_MIN_INTERVAL))
+
+
+@router.get("/turnstile")
+def turnstile_config():
+    return {"ok": True, "data": turnstile.public_config()}
 
 
 @router.get("/health")

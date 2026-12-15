@@ -97,7 +97,8 @@ def _run_batch(account_ids: list[int], password: str, invite: str) -> None:
 
 
 def register_batch(db: Session, count: int, password: str | None = None,
-                   invite: str = "", country: str | None = None) -> dict:
+                   invite: str = "", country: str | None = None,
+                   proxy_id: int | None = None) -> dict:
     """创建 N 个待注册账号并后台串行执行，立即返回 task_id。"""
     pwd = password or account_ops.gen_password()
     ids: list[int] = []
@@ -106,7 +107,8 @@ def register_batch(db: Session, count: int, password: str | None = None,
         acc = Account(email=placeholder, password_enc=encrypt(pwd),
                       status=AccountStatus.need_relogin.value,
                       register_state=RegisterState.fetching_mail.value,
-                      note=country or settings_store.get("register_default_country", "CA"))
+                      note=country or settings_store.get("register_default_country", "CA"),
+                      proxy_id=proxy_id)
         db.add(acc)
         db.flush()
         ids.append(acc.id)

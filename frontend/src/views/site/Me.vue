@@ -17,6 +17,31 @@
     </header>
     <SiteSessionNotice v-if="sessionInvalid" next="/me" @recovered="sessionInvalid = false" />
     <template v-else>
+      <section class="me-overview" aria-label="我的号码概览">
+        <div class="me-stat">
+          <span class="eyebrow">PRIVATE LINES</span>
+          <strong class="mono">{{ summary ? summary.numbers : '—' }}</strong>
+          <span class="faint">持有号码</span>
+        </div>
+        <div class="me-stat">
+          <span class="eyebrow">MESSAGES</span>
+          <strong class="mono">{{ summary ? formatInt(summary.sms) : '—' }}</strong>
+          <span class="faint">累计短信</span>
+        </div>
+        <div class="me-stat">
+          <span class="eyebrow">EXPIRING</span>
+          <strong class="mono">{{ summary ? summary.expiring : '—' }}</strong>
+          <span class="faint">7 天内到期</span>
+        </div>
+        <div class="me-stat">
+          <span class="eyebrow">LATEST</span>
+          <strong class="mono me-stat-time">{{ summary?.latest ? relativeTime(summary.latest) : '暂无' }}</strong>
+          <span class="faint">最晚到期</span>
+        </div>
+        <div v-if="summaryLoading" class="me-overview-loading" aria-hidden="true">
+          <span class="skeleton skeleton-line mid" /><span class="skeleton skeleton-line short" /><span class="skeleton skeleton-line mid" /><span class="skeleton skeleton-line short" />
+        </div>
+      </section>
       <div ref="tablist" class="private-tabs" role="tablist" aria-label="我的工作台分区" @focusout="leaveTabs">
         <button v-for="item in tabs" :id="`me-tab-${item.value}`" :key="item.value" type="button" role="tab"
           :aria-selected="tab === item.value" :aria-controls="`me-panel-${item.value}`" :tabindex="focusedTab === item.value ? 0 : -1"
@@ -53,7 +78,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import AppButton from '@/components/AppButton.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -66,8 +91,11 @@ import SiteNumbersLedger from '@/components/siteDesk/SiteNumbersLedger.vue'
 import SitePasswordForm from '@/components/siteDesk/SitePasswordForm.vue'
 import SiteSessionNotice from '@/components/siteDesk/SiteSessionNotice.vue'
 import SiteTelegramForm from '@/components/siteDesk/SiteTelegramForm.vue'
-import { ApiError } from '@/api/client'
+import { apiGet, ApiError } from '@/api/client'
 import type { SiteNumber } from '@/api/siteTypes'
+import type { Paged } from '@/api/types'
+import { formatInt } from '@/utils/format'
+import { relativeTime } from '@/utils/time'
 import { useSiteAuthStore } from '@/stores/siteAuth'
 
 const tabs = [
@@ -87,6 +115,27 @@ const focusedTab = ref<Tab>(initialTab)
 const tablist = ref<HTMLElement | null>(null)
 const inboxNumber = ref<SiteNumber | null>(null)
 const sessionInvalid = ref(false)
+const summary = ref<{ numbers: number; sms: number; expiring: number; latest: string | null } | null>(null)
+const summaryLoading = ref(true)
+
+async function loadSummary() {
+  summaryLoading.value = true
+  try {
+    const data = await apiGet<Paged<SiteNumber>>('/site/my/numbers', { page: 1, size: 100 })
+    const items = data.items
+    summary.value = {
+      numbers: data.total ?? items.length,
+      sms: items.reduce((sum, n) => sum + (n.sms_count || 0), 0),
+      expiring: items.filter((n) => !n.expired && n.days_left != null && n.days_left <= 7).length,
+      latest: items.map((n) => n.expire_at).filter(Boolean).sort().at(-1) ?? null,
+    }
+  } catch {
+    summary.value = null
+  } finally {
+    summaryLoading.value = false
+  }
+}
+onMounted(() => { void loadSummary() })
 
 async function onTabKey(event: KeyboardEvent, from: Tab) {
   const index = tabs.findIndex(item => item.value === from)
@@ -130,5 +179,21 @@ watch(() => auth.username, (username, previous) => {
 .private-tabs button[aria-selected='true'] { border-bottom-color: currentColor; font-weight: var(--fw-bold); }
 .desk-tabpanel { min-width: 0; }
 .account-origin { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; color: var(--ink-3); font-size: var(--fs-12); overflow-wrap: anywhere; }
+.me-overview {
+  position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface);
+  overflow: hidden;
+}
+.me-stat { display: grid; gap: 2px; padding: 11px 14px; border-inline-end: 1px solid var(--line); min-width: 0; }
+.me-stat:last-of-type { border-inline-end: 0; }
+.me-stat .eyebrow { font-size: var(--fs-10); letter-spacing: .11em; color: var(--ink-3); }
+.me-stat strong { font-size: clamp(1.25rem, 2.5vw, 1.75rem); line-height: 1.15; overflow-wrap: anywhere; }
+.me-stat .me-stat-time { font-size: var(--fs-15, 15px); }
+.me-overview-loading { position: absolute; inset: 0; display: grid; gap: 5px; align-content: center; padding: 10px 14px; background: var(--surface); }
+@media (max-width: 620px) {
+  .me-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .me-stat:nth-child(2n) { border-inline-end: 0; }
+  .me-stat:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+}
 .origin-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: var(--r-xs); color: var(--acc); background: var(--acc-soft); font-weight: 600; }
 </style>

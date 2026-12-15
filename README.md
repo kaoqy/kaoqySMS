@@ -1,49 +1,67 @@
 # kaoqySMS · 信号簿
 
-[部署指南](docs/DEPLOY.md) · [API 文档](docs/API.md) · [v0.1.8 发行说明](docs/releases/v0.1.8.md)
+[部署指南](docs/DEPLOY.md) · [API 文档](docs/API.md) · [v0.1.9 发行说明](docs/releases/v0.1.9.md)
 
 自托管的号码管理与短信收件箱。只管理你有权使用、合法购买的号码；仅向获授权的站点用户分配号码。**公开是逐号开启的**，公开后访客无需登录即可看短信。不要公开包含个人信息或敏感验证码的号码，也不要用于规避第三方平台的风控或条款。
 
 ## 界面截图
 
-以下为 v0.1.8 的实际页面截图，号码、短信和账号均为演示数据。
+以下为 v0.1.9 的实际页面截图，号码、短信和账号均为演示数据。
 
 ### 号码目录
 
 登录且持有私有号码时，公开目录上方会单列「我的私有号码」；公开号码的运营商日期与用户使用期分开显示。
 
-![公开号码目录：我的私有号码分组与公开号码清单](docs/screenshots/v0.1.8/home.jpg)
+![公开号码目录：我的私有号码分组与公开号码清单](docs/screenshots/v0.1.9/home.jpg)
 
 ### 号码兑换
 
 兑换目录无需登录即可浏览，不显示 KiteSim 的真实到期时间；兑换后的使用期按兑换码时长从兑换时开始计算。
 
-![号码兑换：卡片目录、脱敏号码与按月计费](docs/screenshots/v0.1.8/exchange.jpg)
+![号码兑换：卡片目录、脱敏号码与按月计费](docs/screenshots/v0.1.9/exchange.jpg)
 
 ### Agent 接入
 
 在用户中心创建带号码范围的 API Key，把 MCP 端点交给 Agent；刷新受速率限制，并会重排该号码的后台轮询。
 
-![API / MCP 接入：端点、Key 范围与客户端配置](docs/screenshots/v0.1.8/me-api.jpg)
+![API / MCP 接入：端点、Key 范围与客户端配置](docs/screenshots/v0.1.9/me-api.jpg)
 
 ### 管理后台
+
+概览汇总今日短信/查询/兑换、账号状态与旋转门开关；账号池更紧凑并显示持有号码数与代理。
+
+![管理后台概览：运营快照、今日数据与账号状态](docs/screenshots/v0.1.9/dashboard.jpg)
+
+| 账号池：代理绑定、持有号码数与紧凑清单 | 设置：私有轮询、公开快照与 CF 旋转门 |
+| --- | --- |
+| ![账号池：代理与号码计数](docs/screenshots/v0.1.9/accounts.jpg) | ![设置：轮询与 Cloudflare Turnstile](docs/screenshots/v0.1.9/settings.jpg) |
 
 号码清单把上游服务期和用户使用期分列，并标出需要去 KiteSim 真实续费的号码；详情页可调整使用期或收回号码。
 
 | 号码清单：双有效期与真实续费提醒 | 号码详情：站点使用期 |
 | --- | --- |
-| ![管理后台号码清单](docs/screenshots/v0.1.8/admin-numbers.jpg) | ![号码详情：上游服务期与站点使用期分开](docs/screenshots/v0.1.8/admin-number-detail.jpg) |
+| ![管理后台号码清单](docs/screenshots/v0.1.9/admin-numbers.jpg) | ![号码详情：上游服务期与站点使用期分开](docs/screenshots/v0.1.9/admin-number-detail.jpg) |
 
 <details>
 <summary>查看手机工作台与站点用户详情</summary>
 
-用户工作台只展示站点使用期、续期入口与服务状态；管理端站点用户详情汇总持有号码、API Key 和账号操作。
+用户工作台顶部新增持有号码、累计短信、7 天内到期与最晚到期概览，只展示站点使用期、续期入口与服务状态；管理端站点用户详情汇总持有号码、API Key 和账号操作。
 
-![手机工作台：使用期、续期与服务状态](docs/screenshots/v0.1.8/me-numbers-mobile.jpg)
+![手机工作台：使用期、续期与服务状态](docs/screenshots/v0.1.9/me-numbers-mobile.jpg)
 
-![站点用户详情：持有号码、API Key 与强制下线](docs/screenshots/v0.1.8/admin-site-user.jpg)
+![站点用户详情：持有号码、API Key 与强制下线](docs/screenshots/v0.1.9/admin-site-user.jpg)
 
 </details>
+
+## v0.1.9 更新
+
+- **短信轮询改为固定区间**：私有号码不再区分峰谷时段，每个号码各自独立排期，每次随机 25–45 秒（后台可调）。公开号码继续不进入队列：管理员切换公开开关会立即清空对应快照与节流，前台请求只读缓存，后台到 30 秒以上间隔才刷新一次。
+- **短信抓取性能**：一次 SQL 取回本次所有 `remote_id` 再批量去重，避免每条短信一次查询；公开快照读取与私有轮询共享同一上游节流，降低高并发下的数据库与上游压力。
+- **账号池**：手动添加与一键注册都可直接选择代理；账号列表更紧凑并显示持有号码数与代理名；支持按「是否持有号码」筛选。
+- **选号下单**：自动隐藏已持有号码的账号，只能从空账号中选择；空状态会说明原因。
+- **Cloudflare 旋转门（Turnstile）**：后台可开关并配置 Site Key / Secret Key，启用后站点登录与注册必须通过 Turnstile；管理员登录、MCP 与接口不受影响。
+- **后台数据与界面**：概览新增今日短信/查询/新用户/兑换、待重登/封禁/停用账号、空账号、7 天内到期与旋转门状态；账号池、设置、选号页排版更紧凑；新增路由进度条、骨架屏、加载动画与个人工作台概览。
+- **兼容 v0.1.8**：数据库结构不变；已有批量注册、私有轮询、公开快照与 MCP 逻辑保持兼容。
 
 ## v0.1.8 更新
 
@@ -91,9 +109,9 @@
 解压进入项目目录，在装有 Docker 的机器执行：
 
 ```bash
-docker build -t kaoqysms:0.1.8 .
+docker build -t kaoqysms:0.1.9 .
 docker run -d --name kaoqysms --restart unless-stopped \
-  -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" kaoqysms:0.1.8
+  -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" kaoqysms:0.1.9
 ```
 
 打开 [127.0.0.1:8000](http://127.0.0.1:8000)，按照 `/setup` 创建管理员。部署在远程服务器时，按[部署说明](docs/DEPLOY.md#2-反向代理)配置 HTTPS 和可信反代。
@@ -104,9 +122,9 @@ OAuth 需要先在 [NodeLoc 开放登录](https://www.nodeloc.com/oauth/apps)登
 
 ## 升级提醒
 
-从 v0.1.7 升级，**先备份 SQLite 和 `data/instance.json`**。本版不修改数据库结构，直接替换代码或镜像即可；已分配号码、使用期、公开开关、兑换码、代理与 MCP Key 不变。
+从 v0.1.8 升级，**先备份 SQLite 和 `data/instance.json`**。本版不修改数据库结构，直接替换代码或镜像即可；已分配号码、使用期、公开开关、兑换码、代理与 MCP Key 不变。
 
-公开号码不再由后台轮询，前台也不再有刷新按钮。请求始终立即返回缓存；后台每 30 秒（可调高）最多查询一次上游，完成后才替换缓存，因此页面刷新不会等待上游。可在「设置 → 轮询与保活」调整公开号码间隔与私有号码密度。
+私有号码后台轮询不再分峰谷：每个号码独立计时，固定 25–45 秒一次，可在「设置 → 轮询与保活」调整。公开号码仍不进入队列，前台无刷新按钮；每次请求立即返回缓存，后台至少间隔 30 秒（默认 40）才刷新一次快照。旧版 `sms_dense_*`/`sms_sparse_*` 配置不再读取，可忽略。
 
 已有 Telegram Bot Token、MCP Key 和续费提醒配置继续有效。若站点在反向代理后，建议在「设置 → NodeLoc 登录 → 站点公开地址」填写实际的 `https://域名`；未填写时也会优先使用浏览器协议并自动为公网域名生成 https 回调。
 
@@ -118,7 +136,7 @@ python -m pytest backend/tests
 (cd frontend && npm ci && npm run typecheck && npm test && npm run build)
 ```
 
-ZIP 包含[CI](.github/workflows/ci.yml)和[双架构镜像发布工作流](.github/workflows/docker-publish.yml)。需要正式发布时，在 `main` 对应提交打 `v0.1.8` 标签；CI 及镜像冒烟测试通过后才会更新 GHCR 与 GitHub Release。**源码 ZIP 本身不是已发布的 GHCR 镜像。**
+ZIP 包含[CI](.github/workflows/ci.yml)和[双架构镜像发布工作流](.github/workflows/docker-publish.yml)。需要正式发布时，在 `main` 对应提交打 `v0.1.9` 标签；CI 及镜像冒烟测试通过后才会更新 GHCR 与 GitHub Release。**源码 ZIP 本身不是已发布的 GHCR 镜像。**
 
 ## 许可证
 

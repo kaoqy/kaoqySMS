@@ -78,6 +78,13 @@ def invalidate(number_id: int) -> None:
         _cache.pop(number_id, None)
 
 
+def reset_throttle(number_id: int) -> None:
+    """管理员切换公开状态后，让下一次前台请求可以立即刷新。"""
+    with _lock:
+        _last_attempt.pop(number_id, None)
+        _cache.pop(number_id, None)
+
+
 def remaining(number_id: int, interval: int) -> int:
     with _lock:
         last = _last_attempt.get(number_id)

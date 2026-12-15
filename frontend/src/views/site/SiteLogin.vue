@@ -26,6 +26,8 @@
         <AppInput v-model="password" input-id="site-login-password" name="password" autocomplete="current-password"
           type="password" icon="lock" :maxlength="128" :disabled="loading" required />
       </div>
+      <TurnstileWidget v-if="turnstile?.enabled" ref="turnstileRef" :site-key="turnstile.site_key"
+        @update:token="turnstileToken = $event" />
       <p v-if="error" class="notice bad" role="alert"><Icon name="alert" :size="17" />{{ error }}</p>
       <AppButton type="submit" variant="primary" size="lg" block :loading="loading">
         {{ loading ? '正在登录…' : '登录' }}<Icon v-if="!loading" name="arrowRight" :size="16" />
@@ -47,7 +49,8 @@ import AppInput from '@/components/AppInput.vue'
 import AuthFrame from '@/components/AuthFrame.vue'
 import Icon from '@/components/Icon.vue'
 import { apiGet, ApiError } from '@/api/client'
-import type { SiteOAuthStatus } from '@/api/siteTypes'
+import TurnstileWidget from '@/components/TurnstileWidget.vue'
+import type { SiteOAuthStatus, TurnstileStatus } from '@/api/siteTypes'
 import { useSiteAuthStore } from '@/stores/siteAuth'
 import '@/components/siteDesk/siteAuth.css'
 
@@ -60,6 +63,9 @@ const loading = ref(false)
 const error = ref('')
 const oauthStatus = ref<SiteOAuthStatus | null>(null)
 const oauthLoading = ref(false)
+const turnstile = ref<TurnstileStatus | null>(null)
+const turnstileToken = ref('')
+const turnstileRef = ref<InstanceType<typeof TurnstileWidget> | null>(null)
 const registered = computed(() => route.query.registered === '1')
 const nextQuery = computed(() => route.query.next === '/shop' ? { next: '/shop' } : {})
 
@@ -88,12 +94,13 @@ const oauthMessage = computed(() => {
 let live = true
 onBeforeUnmount(() => { live = false; password.value = '' })
 onMounted(async () => {
-  try {
-    const data = await apiGet<SiteOAuthStatus>('/site/oauth/nodeloc/status')
-    if (live) oauthStatus.value = data
-  } catch {
-    if (live) oauthStatus.value = null
-  }
+  const [oauth, captcha] = await Promise.allSettled([
+    apiGet<SiteOAuthStatus>('/site/oauth/nodeloc/status'),
+    apiGet<TurnstileStatus>('/public/turnstile'),
+  ])
+  if (!live) return
+  oauthStatus.value = oauth.status === 'fulfilled' ? oauth.value : null
+  turnstile.value = captcha.status === 'fulfilled' ? captcha.value : null
 })
 function startOAuth() {
   if (oauthLoading.value || !oauthStatus.value?.enabled) return
@@ -107,13 +114,18 @@ async function submit() {
   const name = username.value.trim()
   if (!name || !password.value) { error.value = '请输入用户名和密码。'; return }
   if (!/^[A-Za-z0-9_.-]{3,32}$/.test(name) || password.value.length < 8) { error.value = '请核对站点用户名和密码。'; return }
+  if (turnstile.value?.enabled && !turnstileToken.value) {
+    error.value = '请先完成人机验证。'
+    return
+  }
   // No raw query value is ever passed to the router as a destination.
   const destination = route.query.next === '/shop' ? 'siteShop' : 'siteMe'
   loading.value = true
   try {
-    await auth.login(name, password.value)
+    await auth.login(name, password.value, turnstileToken.value)
     if (live) await router.replace({ name: destination })
   } catch (err) {
+    turnstileRef.value?.reset()
     if (live) error.value = err instanceof ApiError && err.status >= 400 && err.status < 500
       ? err.message : '登录失败，请稍后重试。'
   } finally {

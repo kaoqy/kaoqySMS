@@ -1,6 +1,8 @@
 """设置 / 统计 / 调度 / 审计日志。"""
 from __future__ import annotations
 
+from datetime import datetime, time, timedelta, timezone
+
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
@@ -9,7 +11,7 @@ from .. import jobs
 from ..db import get_db
 from ..deps import audit, current_admin, no_store, site_write_guard
 from ..errors import fail
-from ..expiry import shanghai_now, storage_time
+from ..expiry import SHANGHAI, shanghai_now, storage_time
 from ..models import (
     Account,
     Admin,
@@ -21,6 +23,7 @@ from ..models import (
     OrderStatus,
     Sms,
     User,
+    UserRedemption,
 )
 from ..schemas import SettingsIn
 from ..services import notify, oauth, settings_store
@@ -41,7 +44,7 @@ def put_settings(body: SettingsIn, request: Request, db: Session = Depends(get_d
         fail(422, "VALIDATION", f"不支持的配置项: {', '.join(unknown)}")
     values = body.values.copy()
     for key in ("tg_enabled", "tg_daily_report", "nodeloc_oauth_enabled", "mcp_enabled",
-                "renewal_reminder_enabled"):
+                "renewal_reminder_enabled", "cf_turnstile_enabled"):
         if key in values and not isinstance(values[key], bool):
             fail(422, "VALIDATION", f"{key} 必须是布尔值")
     # 未启用 NodeLoc 登录时，Issuer/Scopes 可以留空，配置页才能保存其它设置；
@@ -65,6 +68,26 @@ def put_settings(body: SettingsIn, request: Request, db: Session = Depends(get_d
                 values[key] = normalizer(values[key])
             except ValueError as exc:
                 fail(422, "VALIDATION", str(exc))
+    if "cf_turnstile_site_key" in values:
+        value = values["cf_turnstile_site_key"]
+        if not isinstance(value, str) or len(value.strip()) > 128 or "*" in value:
+            fail(422, "VALIDATION", "Turnstile Site Key 格式不正确")
+        values["cf_turnstile_site_key"] = value.strip()
+    if "cf_turnstile_secret" in values:
+        value = values["cf_turnstile_secret"]
+        if not isinstance(value, str) or len(value) > 255:
+            fail(422, "VALIDATION", "Turnstile Secret Key 格式不正确")
+        if "*" in value:
+            values.pop("cf_turnstile_secret")
+        else:
+            values["cf_turnstile_secret"] = value.strip()
+    if values.get("cf_turnstile_enabled") is True:
+        site_key = values.get("cf_turnstile_site_key",
+                              settings_store.get("cf_turnstile_site_key", ""))
+        secret = values.get("cf_turnstile_secret",
+                            settings_store.get("cf_turnstile_secret", ""))
+        if not str(site_key or "").strip() or not str(secret or "").strip():
+            fail(422, "VALIDATION", "启用 Cloudflare 旋转门前请填写 Site Key 和 Secret Key")
     if "public_base_url" in values:
         value = values["public_base_url"]
         if not isinstance(value, str):
@@ -110,26 +133,17 @@ def put_settings(body: SettingsIn, request: Request, db: Session = Depends(get_d
         ("mcp_refresh_limit", 1, 60, "MCP 每分钟刷新次数"),
         ("mcp_refresh_interval", 3, 120, "MCP 同号刷新间隔（秒）"),
         ("site_api_key_limit", 1, 50, "每个账号的 API Key 上限"),
-        ("sms_dense_start", 0, 23, "高密度开始小时"),
-        ("sms_dense_end", 0, 24, "高密度结束小时"),
-        ("sms_dense_min", 5, 600, "高密度最小间隔"),
-        ("sms_dense_max", 5, 900, "高密度最大间隔"),
-        ("sms_sparse_min", 5, 3600, "低密度最小间隔"),
-        ("sms_sparse_max", 5, 3600, "低密度最大间隔"),
-        ("sms_idle_factor", 1, 4, "空闲放宽倍数"),
-        ("sms_idle_after", 1, 50, "空闲放宽阈值"),
+        ("sms_poll_min", 5, 600, "私有号码最小轮询间隔"),
+        ("sms_poll_max", 5, 900, "私有号码最大轮询间隔"),
         ("public_refresh_interval", 30, 3600, "公开号码刷新间隔"),
     ):
         if key in values:
             value = values[key]
             if type(value) is not int or not low <= value <= high:
                 fail(422, "VALIDATION", f"{label}必须是 {low}–{high} 的整数")
-    if values.get("sms_dense_max", 0) and values.get("sms_dense_min", 0) \
-            and values["sms_dense_max"] < values["sms_dense_min"]:
-        fail(422, "VALIDATION", "高密度最大间隔不能小于最小间隔")
-    if values.get("sms_sparse_max", 0) and values.get("sms_sparse_min", 0) \
-            and values["sms_sparse_max"] < values["sms_sparse_min"]:
-        fail(422, "VALIDATION", "低密度最大间隔不能小于最小间隔")
+    if values.get("sms_poll_max", 0) and values.get("sms_poll_min", 0) \
+            and values["sms_poll_max"] < values["sms_poll_min"]:
+        fail(422, "VALIDATION", "私有号码最大轮询间隔不能小于最小间隔")
     if "tg_sms_number_ids" in values:
         ids = values["tg_sms_number_ids"]
         if (not isinstance(ids, list) or len(ids) > 200
@@ -167,12 +181,32 @@ def stats(db: Session = Depends(get_db), _: Admin = Depends(current_admin)):
     )
     public_polls = (db.query(func.coalesce(func.sum(Number.poll_count), 0))
                     .filter(Number.is_public.is_(True)).scalar()) or 0
+    now = shanghai_now()
+    local = storage_time(now)
     renewals_needed = db.query(Number).filter(
         Number.owner_user_id.is_not(None), Number.expire_at.is_not(None),
-        or_(Number.expire_at <= storage_time(shanghai_now()),
+        or_(Number.expire_at <= local,
             (Number.user_expire_at.is_not(None)) & (Number.user_expire_at > Number.expire_at)),
     ).count()
+    # 存储的 created_at/fetched_at 为 UTC naive；把上海自然日零点换算为 UTC。
+    day_start = (datetime.combine(now.date(), time.min, SHANGHAI)
+                 .astimezone(timezone.utc).replace(tzinfo=None))
+    accounts_with_numbers = db.query(Account.id).filter(Account.numbers.any()).count()
     return {"ok": True, "data": {
+        "accounts_need_relogin": db.query(Account).filter(Account.status == "need_relogin").count(),
+        "accounts_banned": db.query(Account).filter(Account.status == "banned").count(),
+        "accounts_disabled": db.query(Account).filter(Account.status == "disabled").count(),
+        "accounts_with_numbers": accounts_with_numbers,
+        "accounts_empty": db.query(Account).count() - accounts_with_numbers,
+        "numbers_private": db.query(Number).filter(Number.owner_user_id.is_not(None)).count(),
+        "numbers_expiring_7d": active_numbers.filter(
+            Number.expire_at.is_not(None),
+            Number.expire_at <= storage_time(now + timedelta(days=7))).count(),
+        "polls_today": db.query(Number).filter(Number.last_polled_at >= day_start).count(),
+        "sms_today": db.query(Sms).filter(Sms.fetched_at >= day_start).count(),
+        "site_users_today": db.query(User).filter(User.created_at >= day_start).count(),
+        "redemptions_today": db.query(UserRedemption).filter(UserRedemption.created_at >= day_start).count(),
+        "turnstile_enabled": settings_store.get_bool("cf_turnstile_enabled", False),
         "site_users": db.query(User).count(),
         "site_users_active": db.query(User).filter(User.status == "active").count(),
         "api_keys": db.query(ApiKey).filter(ApiKey.revoked_at.is_(None)).count(),

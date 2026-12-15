@@ -47,9 +47,10 @@ def test_invalid_subscription_is_rejected_without_echo():
 
 
 def test_subscription_import_deduplicates_and_never_returns_credentials(admin_client, monkeypatch):
-    content = f"""socks5://u:{uuid4().hex}@127.0.0.1:1080#local-a
-socks5://u:{uuid4().hex}@127.0.0.1:1080#duplicate
-127.0.0.2:1081
+    # 用专属网段，避免与 test_accounts_admin 里 host=127.0.0.1 的 pool-a 代理撞上（同一测试 DB）
+    content = f"""socks5://u:{uuid4().hex}@127.0.0.91:1080#local-a
+socks5://u:{uuid4().hex}@127.0.0.91:1080#duplicate
+127.0.0.92:1081
 """
     monkeypatch.setattr(proxy_subscription, "fetch_subscription", lambda url: content)
     response = admin_client.post("/api/admin/proxies/subscription",
@@ -65,7 +66,7 @@ socks5://u:{uuid4().hex}@127.0.0.1:1080#duplicate
     assert again["imported"] == 0 and again["skipped"] == 2 and again["total"] == 2
     with session_scope() as db:
         rows = db.query(Proxy).order_by(Proxy.id).all()
-        imported = [row for row in rows if row.host in ("127.0.0.1", "127.0.0.2")]
+        imported = [row for row in rows if row.host in ("127.0.0.91", "127.0.0.92")]
         assert len(imported) == 2
         assert imported[0].name == "local-a"
         assert imported[0].scheme == "socks5"

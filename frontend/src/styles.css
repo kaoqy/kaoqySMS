@@ -157,6 +157,20 @@ svg { flex-shrink: 0; }
 .notice.bad { border-left-color: var(--bad); color: var(--bad); background: var(--bad-soft); }
 .notice.info { border-left-color: var(--info); color: var(--info); background: var(--info-soft); }
 .sk { border-radius: var(--r-xs); background: var(--muted-surface-2); }
+.skeleton {
+  position: relative; overflow: hidden; min-height: 12px;
+  border-radius: var(--r-sm); background: var(--muted-surface-2);
+}
+.skeleton::after {
+  content: ''; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, var(--surface), transparent);
+  animation: skeleton-sweep 1.35s ease-in-out infinite;
+}
+@keyframes skeleton-sweep { 100% { transform: translateX(100%); } }
+.skeleton-line { height: 12px; width: 100%; }
+.skeleton-line.short { width: 42%; }
+.skeleton-line.mid { width: 68%; }
+.skeleton-card { height: 96px; border-radius: var(--r-md); }
 
 /* Also used by dialogs that are rendered by Naive UI. */
 .modal {

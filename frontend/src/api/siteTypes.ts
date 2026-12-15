@@ -1,5 +1,10 @@
 import type { Paged, PublicSms } from './types'
 
+export interface TurnstileStatus {
+  enabled: boolean
+  site_key: string
+}
+
 export interface SiteOAuthStatus {
   enabled: boolean
   provider: string

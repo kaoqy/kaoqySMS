@@ -36,10 +36,12 @@ class PasswordIn(BaseModel):
 class SiteLoginIn(BaseModel):
     username: str = Field(min_length=3, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
     password: str = Field(min_length=8, max_length=128)
+    turnstile_token: str | None = Field(default=None, max_length=2048)
 
 
 class SiteRegisterIn(SiteLoginIn):
     email: str | None = Field(default=None, max_length=255)
+    turnstile_token: str | None = Field(default=None, max_length=2048)
 
 
 class SitePasswordIn(BaseModel):
@@ -99,6 +101,7 @@ class RegisterIn(BaseModel):
     password: str | None = Field(default=None, max_length=64)
     invite: str = ""
     country: str | None = None
+    proxy_id: int | None = Field(default=None, ge=1, le=2**63 - 1)
 
 
 class AccountCreate(BaseModel):
@@ -108,6 +111,7 @@ class AccountCreate(BaseModel):
     note: str | None = None
     country: str | None = None
     try_login: bool = True
+    proxy_id: int | None = Field(default=None, ge=1, le=2**63 - 1)
 
 
 class AccountPatch(BaseModel):

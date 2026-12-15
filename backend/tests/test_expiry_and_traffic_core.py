@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from backend.app.expiry import SHANGHAI as SITE_TZ
 from backend.app.expiry import expiry_fields, expiry_iso, parse_upstream_time, service_expiry
-from backend.app.schedule import PollPlan, PollWindows
+from backend.app.schedule import PollPlan, PollWindows, windows_from_settings
 from backend.app.traffic import RateLimiter, RefreshCache
 from backend.app.upstream_throttle import UpstreamCooldown, UpstreamThrottle, retry_after_delay
 
@@ -54,41 +54,42 @@ class ExpiryTest(unittest.TestCase):
 
 
 class PollPlanTest(unittest.TestCase):
-    def test_density_windows_follow_shanghai_hours(self):
-        windows = PollWindows(dense_start=6, dense_end=23, dense_min=25, dense_max=40,
-                              sparse_min=35, sparse_max=60, idle_factor=1, idle_after=3)
+    def test_private_interval_is_25_to_45_without_peak_windows(self):
+        windows = PollWindows(min_interval=25, max_interval=45)
         dense = datetime(2040, 1, 1, 8, tzinfo=SITE_TZ).astimezone(timezone.utc)
-        sparse = datetime(2040, 1, 1, 2, tzinfo=SITE_TZ).astimezone(timezone.utc)
-        self.assertEqual(windows.interval_range(dense), (25, 40))
-        self.assertEqual(windows.interval_range(sparse), (35, 60))
+        night = datetime(2040, 1, 1, 2, tzinfo=SITE_TZ).astimezone(timezone.utc)
         with patch("backend.app.schedule.secrets.randbelow", return_value=0):
             self.assertEqual(windows.seconds(dense), 25)
-            self.assertEqual(windows.seconds(sparse), 35)
+            self.assertEqual(windows.seconds(night), 25)
         with patch("backend.app.schedule.secrets.randbelow", side_effect=lambda n: n - 1):
-            self.assertEqual(windows.seconds(dense), 40)
-            self.assertEqual(windows.seconds(sparse), 60)
+            self.assertEqual(windows.seconds(dense), 45)
+            self.assertEqual(windows.seconds(night), 45)
 
-    def test_idle_numbers_back_off_within_the_window(self):
-        windows = PollWindows(idle_factor=2, idle_after=3)
-        at = datetime(2040, 1, 1, 8, tzinfo=SITE_TZ).astimezone(timezone.utc)
-        with patch("backend.app.schedule.secrets.randbelow", side_effect=lambda n: n - 1):
-            self.assertEqual(windows.seconds(at, idle_polls=0), 40)
-            self.assertGreater(windows.seconds(at, idle_polls=4), 40)
-            self.assertEqual(windows.seconds(at, idle_polls=50), 80)
+    def test_windows_from_settings_reads_single_range(self):
+        windows = windows_from_settings({"sms_poll_min": 26, "sms_poll_max": 44})
+        self.assertEqual((windows.min_interval, windows.max_interval), (26, 44))
+        bad = windows_from_settings({"sms_poll_min": "oops", "sms_poll_max": 45})
+        self.assertEqual((bad.min_interval, bad.max_interval), (25, 45))
 
     def test_initial_spread_and_independent_intervals(self):
         plan = PollPlan()
-        windows = PollWindows(dense_min=25, dense_max=40, sparse_min=35, sparse_max=60,
-                              idle_factor=1, idle_after=3)
-        at = datetime(2040, 1, 1, 8, tzinfo=SITE_TZ).astimezone(timezone.utc)
-        with patch("backend.app.schedule.secrets.randbelow", side_effect=[0, 1999, 0, 9999]):
-            self.assertEqual(plan.due(100.0, {1: 0, 2: 0}, windows, at=at), [])
-        self.assertEqual(plan.due(102.0, {1: 0, 2: 0}, windows, at=at), [1])
-        with patch("backend.app.schedule.secrets.randbelow", return_value=0):
-            plan.finished(1, 103.0, windows, at=at, idle_polls=0)
-            plan.finished(2, 111.0, windows, at=at, idle_polls=0)
+        windows = PollWindows(min_interval=25, max_interval=25)
+        with patch("backend.app.schedule.secrets.randbelow", side_effect=lambda n: 0):
+            self.assertEqual(plan.due(100.0, {1: 0, 2: 0}, windows), [])
+            self.assertEqual(plan.due(101.0, {1: 0, 2: 0}, windows), [1, 2])
+            plan.finished(1, 103.0, windows)
+            plan.finished(2, 111.0, windows)
         self.assertEqual(plan.next_poll_at, {1: 128.0, 2: 136.0})
-        self.assertEqual(plan.due(129.0, {1: 0}, windows, at=at), [1])
+        self.assertEqual(plan.due(129.0, {1: 0}, windows), [1])
+        self.assertNotIn(2, plan.next_poll_at)
+
+    def test_public_number_is_dropped_from_private_plan(self):
+        plan = PollPlan()
+        windows = PollWindows(min_interval=25, max_interval=25)
+        with patch("backend.app.schedule.secrets.randbelow", return_value=0):
+            plan.due(10.0, {1: 0, 2: 0}, windows)
+            # 号码 2 切换为公开后不再出现在候选中。
+            plan.due(20.0, {1: 0}, windows)
         self.assertNotIn(2, plan.next_poll_at)
 
 
