@@ -1,15 +1,23 @@
 <template>
-  <section class="sd-stack" :aria-label="label">
+  <section class="sd-stack" :aria-label="label" :aria-busy="loading">
     <slot name="toolbar" :busy="loading" :reload="reload" />
-    <p v-if="loading" class="sd-waiting" role="status"><span class="spin" aria-hidden="true" />正在读取{{ label }}…</p>
-    <div v-else-if="error" class="notice bad" role="alert">
+    <p v-if="loading && data" class="sd-waiting" role="status">
+      <span class="spin" aria-hidden="true" />正在更新{{ label }}…
+    </p>
+    <div v-if="error" class="notice bad" role="alert">
       <Icon name="alert" :size="17" /><span>{{ error }}</span>
       <AppButton variant="outline" size="sm" @click="reload">重试</AppButton>
     </div>
-    <slot v-else-if="data?.items.length" :items="data.items" />
-    <slot v-else name="empty" />
-    <DeskPager v-if="data && data.total > 0" :label="`${label}分页`" :total="data.total" :size="data.size"
-      :page="data.page" :busy="loading" @change="load" />
+    <template v-if="data">
+      <slot v-if="data.items.length" :items="data.items" />
+      <slot v-else name="empty" />
+      <DeskPager v-if="data.total > 0" :label="`${label}分页`" :total="data.total" :size="data.size"
+        :page="data.page" :busy="loading" @change="load" />
+    </template>
+    <template v-else-if="loading">
+      <p class="sd-waiting" role="status"><span class="spin" aria-hidden="true" />正在读取{{ label }}…</p>
+    </template>
+    <slot v-else-if="!error" name="empty" />
   </section>
 </template>
 
@@ -40,35 +48,59 @@ const loading = ref(true)
 const error = ref('')
 let request = 0
 let page = 1
+let paramTimer: number | undefined
+let mounted = true
 
 // Only the latest request can update the list. Page shrinkage can follow a filter or a concurrent change.
 async function load(target = page) {
+  if (!mounted) return
+  if (paramTimer !== undefined) {
+    window.clearTimeout(paramTimer)
+    paramTimer = undefined
+  }
   const ticket = ++request
   loading.value = true
   error.value = ''
   page = target
   try {
     const result = await apiGet<ListResponse>(props.path, { ...props.params, page: target, size: 20 })
-    if (ticket !== request) return
+    if (!mounted || ticket !== request) return
     const last = Math.max(1, Math.ceil(result.total / Math.max(1, result.size)))
     if (target > last) { await load(last); return }
     data.value = result
     page = result.page
     emit('loaded', result)
   } catch (err) {
-    if (ticket !== request) return
-    data.value = null
+    if (!mounted || ticket !== request) return
+    // Keep the previous rows when a refresh fails; only a first load has nothing to show.
     error.value = err instanceof ApiError && err.status === 429
       ? '请求过于频繁，请稍后重试。'
       : `无法读取${props.label}，请重试。`
     emit('fail', err)
   } finally {
-    if (ticket === request) loading.value = false
+    if (mounted && ticket === request) loading.value = false
   }
 }
 function reload() { void load() }
-watch(() => props.params, () => { data.value = null; void load(1) })
+// Filter chips can be clicked in quick succession: wait for the burst to settle before
+// asking the server again. The ticket in load() still drops any older response.
+watch(() => [props.path, props.params], () => {
+  request++ // Invalidate the old response before the debounce window starts.
+  page = 1
+  error.value = ''
+  data.value = null
+  loading.value = true
+  if (paramTimer !== undefined) window.clearTimeout(paramTimer)
+  paramTimer = window.setTimeout(() => {
+    paramTimer = undefined
+    void load(1)
+  }, 180)
+})
 watch(() => props.revision, reload)
 onMounted(reload)
-onBeforeUnmount(() => { request++ })
+onBeforeUnmount(() => {
+  mounted = false
+  request++
+  if (paramTimer !== undefined) window.clearTimeout(paramTimer)
+})
 </script>

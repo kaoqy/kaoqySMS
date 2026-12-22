@@ -64,6 +64,9 @@ _cache: dict[str, Any] | None = None
 
 def _load() -> dict[str, Any]:
     global _cache
+    cache = _cache
+    if cache is not None:      # 快路径：整表替换的只读 dict，读路径不必拿锁
+        return cache
     with _lock:
         if _cache is None:
             data = dict(DEFAULTS)

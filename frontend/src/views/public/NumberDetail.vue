@@ -20,7 +20,7 @@
         <CopyButton v-if="detail" :text="detail.phone_number" label="复制号码" variant="outline" />
       </header>
 
-      <p v-if="detailError" class="notice bad" role="alert"><Icon name="alert" :size="16" />{{ detailError }}</p>
+      <p v-if="detailError" class="notice bad" role="alert"><Icon name="alert" :size="16" /><span>{{ detailError }}</span><button class="btn btn-outline btn-sm retry" type="button" @click="retryDetail">重试</button></p>
       <p v-else-if="!detail" class="waiting" role="status"><span class="spin" aria-hidden="true" />正在读取号码…</p>
 
       <div v-if="detail" class="inbox-grid">
@@ -34,7 +34,7 @@
 
           </header>
           <p id="refresh-note" class="auto-note">页面只显示已缓存的短信；每次打开时后台会检查一次新短信（间隔不低于 30 秒），稍后重新打开即可看到更新。</p>
-          <p v-if="smsError" role="alert" class="notice bad"><Icon name="alert" :size="16" />{{ smsError }}</p>
+          <p v-if="smsError" role="alert" class="notice bad"><Icon name="alert" :size="16" /><span>{{ smsError }}</span><button class="btn btn-outline btn-sm retry" type="button" @click="retrySms">重试</button></p>
           <SmsList v-if="fetchTime || !smsError" :items="items" :loading="!fetchTime && !smsError"
             empty-title="还没有短信" empty-hint="该号码暂未收到短信。" />
         </section>
@@ -87,6 +87,9 @@ const detailError = ref('')
 const smsError = ref('')
 const fetchTime = ref<string | null>(null)
 let live = true
+let smsLoading = false
+let detailTicket = 0
+let smsTicket = 0
 
 function markUnavailable() {
   notFound.value = true
@@ -97,24 +100,27 @@ function markUnavailable() {
 }
 async function loadDetail() {
   if (metadataLoading.value || !live) return
+  const ticket = ++detailTicket
   metadataLoading.value = true
   detailError.value = ''
   try {
     const data = await apiGet<PublicNumber>(path)
-    if (live) detail.value = data
+    if (live && ticket === detailTicket) detail.value = data
   } catch (err) {
-    if (!live) return
+    if (!live || ticket !== detailTicket) return
     if (err instanceof ApiError && err.status === 404) markUnavailable()
     else detailError.value = err instanceof ApiError ? err.message : '无法读取号码资料。'
-  } finally { metadataLoading.value = false }
+  } finally { if (ticket === detailTicket) metadataLoading.value = false }
 }
 
 async function loadSms() {
-  if (!live || notFound.value) return
+  if (!live || notFound.value || smsLoading) return
+  const ticket = ++smsTicket
+  smsLoading = true
   smsError.value = ''
   try {
     const data = await apiGet<PublicSmsResponse>(`${path}/sms`, { limit: 50 })
-    if (!live) return
+    if (!live || ticket !== smsTicket) return
     if (detail.value && data.number.expire_at !== undefined) {
       const { expire_at, days_left, remaining_seconds, expired, expiring_soon } = data.number
       detail.value = { ...detail.value, expire_at, days_left: days_left ?? null, remaining_seconds, expired, expiring_soon }
@@ -123,11 +129,13 @@ async function loadSms() {
     total.value = data.total ?? data.items.length
     fetchTime.value = data.fetched_at
   } catch (err) {
-    if (!live) return
+    if (!live || ticket !== smsTicket) return
     if (err instanceof ApiError && err.status === 404) markUnavailable()
     else smsError.value = err instanceof ApiError ? err.message : '暂时无法读取短信。'
-  }
+  } finally { if (ticket === smsTicket) smsLoading = false }
 }
+function retryDetail() { void loadDetail().then(() => { if (!notFound.value && detail.value) void loadSms() }) }
+function retrySms() { void loadSms() }
 
 onMounted(async () => {
   await loadDetail()

@@ -133,6 +133,7 @@
           <span>{{ auto ? '每 5 秒读取已保存的短信' : '自动刷新' }}</span>
         </div>
         <time v-if="fetchedAt" :datetime="fetchedAt" class="faint mono" :title="fullTime(fetchedAt)">上次读取 {{ shortTime(fetchedAt) }}</time>
+        <span v-if="auto && loading" class="faint" role="status">正在更新…</span>
       </div>
       <div v-if="detail?.last_error" class="notice bad poll-error" role="alert">
         <Icon name="alert" :size="16" /> <span>最近抓取错误：{{ detail.last_error }}</span>
@@ -177,6 +178,7 @@ import { apiGet, apiPatch, apiPost, ApiError } from '@/api/client'
 import type { AdminNumber, AdminNumberDetail, AdminSms, AdminSmsResponse } from '@/api/types'
 import { formatAmount, formatPhone } from '@/utils/format'
 import { fullTime, shortTime } from '@/utils/time'
+import { createVisibilityPoller } from '@/utils/polling'
 
 const route = useRoute()
 const message = useMessage()
@@ -196,7 +198,8 @@ const showRenew = ref(false)
 const adjustDays = ref(30)
 const adjusting = ref(false)
 const releasing = ref(false)
-let timer: number | undefined
+let poller: ReturnType<typeof createVisibilityPoller> | undefined
+let alive = true
 let loadingInFlight = false
 let reloadAfter = false
 
@@ -217,6 +220,7 @@ async function load() {
     apiGet<AdminSmsResponse>(`/admin/numbers/${id}/sms`, { limit: 200 }),
     apiGet<AdminNumberDetail>(`/admin/numbers/${id}`),
   ])
+  if (!alive) return
   if (info.status === 'fulfilled') {
     full.value = info.value
     detail.value = info.value
@@ -317,14 +321,20 @@ function release() {
 }
 
 watch(auto, (on) => {
-  if (timer !== undefined) window.clearInterval(timer)
-  timer = on ? window.setInterval(() => {
-    if (!document.hidden && !polling.value) void load()
-  }, 5000) : undefined
+  poller?.stop()
+  poller = undefined
+  if (!on) return
+  // 自动刷新只在标签页可见时计时；切回前台立刻读一次，避免最长 5 秒的旧数据。
+  poller = createVisibilityPoller({
+    intervalMs: 5000,
+    tick: () => load(),
+    onResume: () => load(),
+  })
+  poller.start()
 })
 
 onMounted(() => { void load() })
-onUnmounted(() => { if (timer !== undefined) window.clearInterval(timer) })
+onUnmounted(() => { alive = false; poller?.stop(); poller = undefined })
 </script>
 
 <style scoped>

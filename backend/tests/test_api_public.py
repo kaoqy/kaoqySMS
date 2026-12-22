@@ -125,6 +125,45 @@ def test_unknown_expiry_can_still_be_public(client, public_number):
     assert data["expired"] is data["expiring_soon"] is False
 
 
+def test_public_sms_total_not_truncated_to_requested_limit(client, public_number, monkeypatch):
+    monkeypatch.setattr(public.settings_store, "get_int", lambda key, default=0: default)
+    monkeypatch.setattr(public_feed, "maybe_refresh", lambda *_: False)
+    number_id, slug = public_number
+    with session_scope() as db:
+        for i in range(205):
+            db.add(Sms(number_id=number_id, remote_id=f"extra-{i}", content=f"extra {i}"))
+    body = client.get(f"/api/public/numbers/{slug}/sms", params={"limit": 3}).json()["data"]
+    assert len(body["items"]) == 3
+    assert body["total"] == 210
+
+
+def test_site_sms_total_not_truncated_to_requested_limit(client):
+    from backend.app.models import User
+
+    username = f"inbox-{uuid4().hex[:12]}"
+    assert client.post("/api/site/register", json={
+        "username": username, "password": "test-pass-2026"}).status_code == 201
+    assert client.post("/api/site/login", json={
+        "username": username, "password": "test-pass-2026"}).status_code == 200
+    with session_scope() as db:
+        user = db.query(User).filter_by(username=username).one()
+        account = Account(email=f"inbox-{uuid4().hex}@example.test", status="active")
+        db.add(account)
+        db.flush()
+        number = Number(account_id=account.id, phone_number=f"1613{uuid4().int % 10**7:07d}",
+                        status="active", owner_user_id=user.id,
+                        user_expire_at=datetime.now() + timedelta(days=30))
+        db.add(number)
+        db.flush()
+        number_id = number.id
+        for i in range(5):
+            db.add(Sms(number_id=number_id, owner_user_id=user.id, remote_id=f"owned-{i}",
+                       content=f"private {i}"))
+    body = client.get(f"/api/site/my/numbers/{number_id}/sms", params={"limit": 3}).json()["data"]
+    assert len(body["items"]) == 3
+    assert body["total"] == 5
+
+
 class _InlineThread:
     """测试里同步执行后台刷新，避免等待真实线程。"""
 
@@ -189,7 +228,8 @@ def test_public_sms_returns_snapshot_and_refreshes_in_background(client, monkeyp
         return
     # 到间隔后下一次请求会触发一次新的后台刷新。
     with public_feed._lock:
-        public_feed._last_attempt[number_id] -= 30
+        attempted, until = public_feed._last_attempt[number_id]
+        public_feed._last_attempt[number_id] = (attempted - 30, until - 30)
     third = client.get(path).json()["data"]
     assert third["refreshing"] is True
     assert calls == [number_id, number_id]

@@ -105,12 +105,14 @@ watch(() => props.number, (number) => {
   snapshot.value = null
   loading.value = false
   error.value = ''
-  unavailable.value = limited.value = false
-  if (!number) return
-  if (Date.now() < limitedUntil.value) {
-    limited.value = true
-    error.value = '读取过于频繁，请等待倒计时结束后重试。'
-  } else void read(false)
-})
+  if (number) {
+    until.value = 0
+    unavailable.value = false
+    if (Date.now() < limitedUntil.value) {
+      limited.value = true
+      error.value = '读取过于频繁，请等待倒计时结束后重试。'
+    } else void read(false)
+  }
+}, { immediate: true })
 onBeforeUnmount(() => { request++; snapshot.value = null })
 </script>

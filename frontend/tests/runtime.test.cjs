@@ -18,6 +18,7 @@ function loadPureModule(name) {
 const { expiryTimestamp, secondsBeforeExpiry, numberValidity } = loadPureModule('expiry')
 const { readRetryAfter, refreshDeadline, cooldownSeconds } = loadPureModule('refresh')
 const { formatPhone } = loadPureModule('format')
+const { createVisibilityPoller } = loadPureModule('polling')
 
 const instant = Date.UTC(2026, 11, 12, 4, 0, 0)
 
@@ -70,6 +71,35 @@ test('refresh cooldown uses a deadline and cannot be shortened by later response
   assert.equal(refreshDeadline(second, Number.NaN, instant), second)
 })
 
+test('visibility poller stops hidden ticks, resumes immediately, and avoids overlapping promises', async () => {
+  let hidden = false
+  const listeners = new Set()
+  const timers = new Map()
+  let nextTimer = 1
+  const visibility = {
+    hidden: () => hidden,
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
+  }
+  const fakeTimers = {
+    setInterval(handler) { const id = nextTimer++; timers.set(id, handler); return id },
+    clearInterval(id) { timers.delete(id) },
+  }
+  const pending = []
+  let ticks = 0
+  const poller = createVisibilityPoller({ intervalMs: 1000, visibility, timers: fakeTimers,
+    onResume: () => { ticks++; return new Promise(resolve => pending.push(resolve)) },
+    tick: () => { ticks++ },
+  })
+  poller.start()
+  assert.equal(timers.size, 1)
+  const first = [...timers.values()][0]
+  first(); assert.equal(ticks, 1)
+  hidden = true; listeners.forEach(fn => fn()); assert.equal(timers.size, 0)
+  hidden = false; listeners.forEach(fn => fn()); assert.equal(ticks, 2); assert.equal(timers.size, 1)
+  const resumed = [...timers.values()][0]; resumed(); assert.equal(ticks, 2)
+  pending.shift()?.(); await Promise.resolve(); resumed(); assert.equal(ticks, 3)
+  poller.stop(); assert.equal(timers.size, 0)
+})
 test('NANP phone presentation keeps the country code and accepts legacy formatting', () => {
   assert.equal(formatPhone('16134907519', '+1 6134907519'), '+1 (613) 490-7519')
   assert.equal(formatPhone('', '+1 6134907519'), '+1 (613) 490-7519')

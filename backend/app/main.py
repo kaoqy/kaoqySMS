@@ -5,7 +5,7 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -37,6 +37,43 @@ logging.basicConfig(level=settings.log_level,
 log = logging.getLogger("kaoqysms")
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+# Vite 构建出的 /assets/* 文件名带内容哈希：可长缓存；index.html 与其余入口文件
+# 必须每次重新验证，否则发版后浏览器会一直拿旧壳去请求已经删除的旧 chunk。
+ASSET_CACHE = "public, max-age=31536000, immutable"
+SHELL_CACHE = "no-cache"
+
+
+class _HashedAssets(StaticFiles):
+    """沿用 StaticFiles 的路径校验与 404 语义，只给成功响应补长缓存头。"""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = ASSET_CACHE
+        return response
+
+
+def _not_found_json() -> JSONResponse:
+    return JSONResponse(status_code=404, content={"ok": False, "error": {
+        "code": "NOT_FOUND", "message": "not found"}})
+
+
+def _index_response() -> Response:
+    index = STATIC_DIR / "index.html"
+    if not index.is_file():
+        return _not_found_json()
+    return FileResponse(index, headers={"Cache-Control": SHELL_CACHE})
+
+
+def _spa_response(full_path: str) -> Response:
+    if full_path.startswith("api/"):
+        return _not_found_json()
+    target = (STATIC_DIR / full_path).resolve()
+    if not target.is_relative_to(STATIC_DIR.resolve()):
+        return _not_found_json()
+    if target.is_file():
+        return FileResponse(target, headers={"Cache-Control": SHELL_CACHE})
+    return _index_response()
 
 
 @asynccontextmanager
@@ -108,21 +145,12 @@ async def unhandled(request: Request, exc: Exception):
 
 
 if STATIC_DIR.exists():
-    app.mount("/assets", StaticFiles(directory=STATIC_DIR / "assets"), name="assets")
+    app.mount("/assets", _HashedAssets(directory=STATIC_DIR / "assets"), name="assets")
 
     @app.get("/", include_in_schema=False)
     def spa_index():
-        return FileResponse(STATIC_DIR / "index.html")
+        return _index_response()
 
     @app.get("/{full_path:path}", include_in_schema=False)
     def spa_fallback(full_path: str):
-        if full_path.startswith("api/"):
-            return JSONResponse(status_code=404, content={"ok": False, "error": {
-                "code": "NOT_FOUND", "message": "not found"}})
-        target = (STATIC_DIR / full_path).resolve()
-        if not target.is_relative_to(STATIC_DIR.resolve()):
-            return JSONResponse(status_code=404, content={"ok": False, "error": {
-                "code": "NOT_FOUND", "message": "not found"}})
-        if target.is_file():
-            return FileResponse(target)
-        return FileResponse(STATIC_DIR / "index.html")
+        return _spa_response(full_path)

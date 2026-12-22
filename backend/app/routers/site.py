@@ -329,7 +329,8 @@ def _inbox(db: Session, user: User, number: Number, limit: int, *, refreshed: bo
     now = shanghai_now()
     query = db.query(Sms).filter(Sms.number_id == number.id, Sms.owner_user_id == user.id)
     rows = query.order_by(Sms.id.desc()).limit(limit).all()
-    total = max(len(rows), query.count())
+    # 未取满 limit 时行数就是总数；满页时对未限行的基础查询计数。
+    total = len(rows) if len(rows) < limit else query.count()
     items = [{"id": row.id, "sender": row.sender, "content": row.content,
               "code": row.code, "send_time": row.send_time} for row in rows]
     interval = max(5, settings_store.get_int("mcp_refresh_interval", 10))

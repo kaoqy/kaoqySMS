@@ -164,6 +164,7 @@ const name = ref('')
 const scope = ref('all')
 const expiry = ref('0')
 const picked = ref<number[]>([])
+let revokeTicket = 0
 
 const scopeOptions = [
   { label: '全部号码（含以后新兑换）', value: 'all' },
@@ -248,16 +249,19 @@ function confirmRevoke(key: SiteApiKey) {
   })
 }
 async function revoke(key: SiteApiKey) {
+  if (revoking.value !== null) return
+  const ticket = ++revokeTicket
   revoking.value = key.id
   try {
     await apiDelete(`/site/api-keys/${key.id}`)
+    if (ticket !== revokeTicket) return
     if (justCreated.value) justCreated.value = ''
     await load()
     message.success('API Key 已撤销')
   } catch (err) {
-    message.error(err instanceof ApiError ? err.message : '撤销失败')
+    if (ticket === revokeTicket) message.error(err instanceof ApiError ? err.message : '撤销失败')
   } finally {
-    revoking.value = null
+    if (ticket === revokeTicket) revoking.value = null
   }
 }
 onMounted(load)

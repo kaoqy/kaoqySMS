@@ -73,7 +73,7 @@ def fetch_subscription(url: str) -> str:
         with httpx.Client(timeout=12, follow_redirects=False, trust_env=False) as client:
             response = client.get(url, headers={
                 "Accept": "text/plain, application/yaml, text/yaml, application/octet-stream, */*",
-                "User-Agent": "kaoqySMS/0.1.9 proxy-subscription",
+                "User-Agent": "kaoqySMS/0.2.0 proxy-subscription",
             })
     except httpx.HTTPError:
         raise SubscriptionError("无法连接订阅地址") from None

@@ -58,7 +58,9 @@ def list_accounts(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=200
     ids = [row.id for row in rows]
     counts = dict(db.query(Number.account_id, func.count(Number.id))
                   .filter(Number.account_id.in_(ids)).group_by(Number.account_id).all()) if ids else {}
-    proxies = {p.id: p.name for p in db.query(Proxy).all()}
+    proxy_ids = {row.proxy_id for row in rows if row.proxy_id is not None}
+    proxies = (dict(db.query(Proxy.id, Proxy.name).filter(Proxy.id.in_(proxy_ids)).all())
+               if proxy_ids else {})
     items = []
     for row in rows:
         item = _serialize(row, counts.get(row.id, 0))

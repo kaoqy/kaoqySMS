@@ -1,57 +1,55 @@
 # kaoqySMS · 信号簿
 
-[部署指南](docs/DEPLOY.md) · [API 文档](docs/API.md) · [v0.1.9 发行说明](docs/releases/v0.1.9.md)
+[部署指南](docs/DEPLOY.md) · [API 文档](docs/API.md) · [v0.2.0 发行说明](docs/releases/v0.2.0.md)
 
 自托管的号码管理与短信收件箱。只管理你有权使用、合法购买的号码；仅向获授权的站点用户分配号码。**公开是逐号开启的**，公开后访客无需登录即可看短信。不要公开包含个人信息或敏感验证码的号码，也不要用于规避第三方平台的风控或条款。
 
 ## 界面截图
 
-以下为 v0.1.9 的实际页面截图，号码、短信和账号均为演示数据。
+以下为 v0.2.0 离线演示的实际页面截图；账号、号码和短信均为合成数据，演示环境不会连接真实上游。
 
-### 号码目录
+### 公开号码目录（桌面与手机）
 
-登录且持有私有号码时，公开目录上方会单列「我的私有号码」；公开号码的运营商日期与用户使用期分开显示。
+![桌面端公开号码目录](docs/screenshots/v0.2.0/home-desktop.png)
 
-![公开号码目录：我的私有号码分组与公开号码清单](docs/screenshots/v0.1.9/home.jpg)
+![手机端公开号码目录](docs/screenshots/v0.2.0/home-mobile.png)
 
-### 号码兑换
+### 号码兑换（手机）
 
-兑换目录无需登录即可浏览，不显示 KiteSim 的真实到期时间；兑换后的使用期按兑换码时长从兑换时开始计算。
+![手机端号码兑换目录](docs/screenshots/v0.2.0/shop-mobile.png)
 
-![号码兑换：卡片目录、脱敏号码与按月计费](docs/screenshots/v0.1.9/exchange.jpg)
+### 管理账号池（桌面与手机）
 
-### Agent 接入
+![桌面端管理账号池](docs/screenshots/v0.2.0/admin-accounts-desktop.png)
 
-在用户中心创建带号码范围的 API Key，把 MCP 端点交给 Agent；刷新受速率限制，并会重排该号码的后台轮询。
+![手机端管理账号池](docs/screenshots/v0.2.0/admin-accounts-mobile.png)
 
-![API / MCP 接入：端点、Key 范围与客户端配置](docs/screenshots/v0.1.9/me-api.jpg)
+### 管理号码列表（手机）
 
-### 管理后台
+![手机端管理号码列表](docs/screenshots/v0.2.0/admin-numbers-mobile.png)
 
-概览汇总今日短信/查询/兑换、账号状态与旋转门开关；账号池更紧凑并显示持有号码数与代理。
 
-![管理后台概览：运营快照、今日数据与账号状态](docs/screenshots/v0.1.9/dashboard.jpg)
+## v0.2.0 更新
 
-| 账号池：代理绑定、持有号码数与紧凑清单 | 设置：私有轮询、公开快照与 CF 旋转门 |
+- **公开刷新资源设上限**：公网短信快照后台最多 4 个 worker、32 个排队号码、快照上限 512；饱和时继续立即返回已缓存内容，不因请求突发创建无限线程/队列。
+- **准确分页总数并减少 DB 开销**：公开与私有收件箱不足一页时省略 `COUNT(*)`；满页时从未限行的基础查询计数，保证总数不会被分页上限截断。账号列表只读取当前页关联代理。
+- **减少后台唤醒**：管理账号列表、号码详情和时钟组件在标签页隐藏时暂停定时任务，恢复后即时同步；异步刷新单飞，避免请求重叠。筛选输入短防抖并丢弃旧响应。
+- **错误状态更可操作**：目录、号码详情、短信和列表刷新保留可见数据并提供重试；管理员对话框补齐可访问标题描述，分页禁用状态使用原生 disabled。
+- **密钥文件更稳健**：首次密钥创建在多个线程/worker 间互斥；写入采用原子替换。已有 `instance.json` 损坏或缺关键字段时拒绝覆盖，避免静默丢失历史数据可解密性。
+- **静态资源缓存**：内容哈希 assets 长期 immutable 缓存，HTML shell 使用 no-cache，避免发版后拿到陈旧入口。
+- **数据库 schema 不变**，无需迁移；升级前仍建议备份数据库与 `data/instance.json`。
+
+### v0.2.0 离线视觉校验
+
+合成数据只在本机离线演示服务中展示，不连接真实短信上游。桌面和手机页面：
+
+| 公开号码目录（手机） | 号码兑换（手机） |
 | --- | --- |
-| ![账号池：代理与号码计数](docs/screenshots/v0.1.9/accounts.jpg) | ![设置：轮询与 Cloudflare Turnstile](docs/screenshots/v0.1.9/settings.jpg) |
+| ![手机目录布局](docs/screenshots/v0.2.0/home-mobile.png) | ![手机号码兑换卡片](docs/screenshots/v0.2.0/shop-mobile.png) |
 
-号码清单把上游服务期和用户使用期分列，并标出需要去 KiteSim 真实续费的号码；详情页可调整使用期或收回号码。
+![桌面端管理账号池](docs/screenshots/v0.2.0/admin-accounts-desktop.png)
 
-| 号码清单：双有效期与真实续费提醒 | 号码详情：站点使用期 |
-| --- | --- |
-| ![管理后台号码清单](docs/screenshots/v0.1.9/admin-numbers.jpg) | ![号码详情：上游服务期与站点使用期分开](docs/screenshots/v0.1.9/admin-number-detail.jpg) |
-
-<details>
-<summary>查看手机工作台与站点用户详情</summary>
-
-用户工作台顶部新增持有号码、累计短信、7 天内到期与最晚到期概览，只展示站点使用期、续期入口与服务状态；管理端站点用户详情汇总持有号码、API Key 和账号操作。
-
-![手机工作台：使用期、续期与服务状态](docs/screenshots/v0.1.9/me-numbers-mobile.jpg)
-
-![站点用户详情：持有号码、API Key 与强制下线](docs/screenshots/v0.1.9/admin-site-user.jpg)
-
-</details>
+![手机端管理号码列表](docs/screenshots/v0.2.0/admin-numbers-mobile.png)
 
 ## v0.1.9 更新
 
@@ -109,9 +107,9 @@
 解压进入项目目录，在装有 Docker 的机器执行：
 
 ```bash
-docker build -t kaoqysms:0.1.9 .
+docker build -t kaoqysms:0.2.0 .
 docker run -d --name kaoqysms --restart unless-stopped \
-  -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" kaoqysms:0.1.9
+  -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" kaoqysms:0.2.0
 ```
 
 打开 [127.0.0.1:8000](http://127.0.0.1:8000)，按照 `/setup` 创建管理员。部署在远程服务器时，按[部署说明](docs/DEPLOY.md#2-反向代理)配置 HTTPS 和可信反代。
@@ -122,9 +120,11 @@ OAuth 需要先在 [NodeLoc 开放登录](https://www.nodeloc.com/oauth/apps)登
 
 ## 升级提醒
 
-从 v0.1.8 升级，**先备份 SQLite 和 `data/instance.json`**。本版不修改数据库结构，直接替换代码或镜像即可；已分配号码、使用期、公开开关、兑换码、代理与 MCP Key 不变。
+从 v0.1.9 升级，**先备份 SQLite 和 `data/instance.json`**。本版不修改数据库结构，直接替换代码或镜像即可；已有号码、使用期、公开开关、兑换码、代理与 MCP Key 不变。若 `instance.json` 已损坏或缺少密钥，新版会拒绝覆盖，请先从备份恢复；不要在未备份时删除它。
 
-私有号码后台轮询不再分峰谷：每个号码独立计时，固定 25–45 秒一次，可在「设置 → 轮询与保活」调整。公开号码仍不进入队列，前台无刷新按钮；每次请求立即返回缓存，后台至少间隔 30 秒（默认 40）才刷新一次快照。旧版 `sms_dense_*`/`sms_sparse_*` 配置不再读取，可忽略。
+v0.2.0 限制公开号码后台刷新为最多 4 个 worker、32 个排队任务；高峰时继续立即返回缓存，不创建无界线程。隐藏的管理标签页暂停周期轮询，恢复后立即刷新；列表请求会防抖并丢弃旧响应。公开与私有收件箱不足一页时省去一次 COUNT 查询，满页仍返回准确总数。数据库 schema 不变。
+
+升级前备份 `data/` 与 `data/instance.json`。若密钥文件损坏或缺少关键字段，新版会失败关闭、拒绝覆盖；先恢复备份再启动，不要直接删密钥文件，否则历史加密字段可能无法解密。
 
 已有 Telegram Bot Token、MCP Key 和续费提醒配置继续有效。若站点在反向代理后，建议在「设置 → NodeLoc 登录 → 站点公开地址」填写实际的 `https://域名`；未填写时也会优先使用浏览器协议并自动为公网域名生成 https 回调。
 
@@ -136,7 +136,7 @@ python -m pytest backend/tests
 (cd frontend && npm ci && npm run typecheck && npm test && npm run build)
 ```
 
-ZIP 包含[CI](.github/workflows/ci.yml)和[双架构镜像发布工作流](.github/workflows/docker-publish.yml)。需要正式发布时，在 `main` 对应提交打 `v0.1.9` 标签；CI 及镜像冒烟测试通过后才会更新 GHCR 与 GitHub Release。**源码 ZIP 本身不是已发布的 GHCR 镜像。**
+ZIP 包含[CI](.github/workflows/ci.yml)和[双架构镜像发布工作流](.github/workflows/docker-publish.yml)。正式发布时，在 `main` 对应提交打 `v0.2.0` 标签；CI 及镜像冒烟测试通过后才会更新 GHCR 与 GitHub Release。**源码 ZIP 本身不是已发布的 GHCR 镜像。**
 
 ## 许可证
 

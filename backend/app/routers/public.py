@@ -98,9 +98,10 @@ def number_detail(slug: str, response: Response, db: Session = Depends(get_db)):
 def read_sms(db: Session, number_id: int, limit: int) -> tuple[list[dict], int]:
     query = db.query(Sms).filter(Sms.number_id == number_id)
     rows = query.order_by(Sms.id.desc()).limit(limit).all()
+    # 未取满 limit 时行数就是总数；满页时对未限行的基础查询计数。
+    total = len(rows) if len(rows) < limit else query.count()
     return ([{"id": s.id, "sender": s.sender, "content": s.content,
-              "code": s.code, "send_time": s.send_time} for s in rows],
-            max(len(rows), query.count()))
+              "code": s.code, "send_time": s.send_time} for s in rows], total)
 
 
 @router.get("/numbers/{slug}/sms")

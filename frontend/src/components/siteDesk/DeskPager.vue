@@ -2,10 +2,10 @@
   <nav class="desk-pager sd-pager" :aria-label="label" :aria-busy="busy || undefined">
     <p class="desk-pager-count mono" role="status">共 {{ formatInt(total) }} 项 · 第 {{ page }} / {{ last }} 页</p>
     <div v-if="last > 1" class="desk-pager-actions">
-      <button type="button" class="btn btn-outline btn-sm" :aria-disabled="busy || page <= 1" @click="move(-1)">
+      <button type="button" class="btn btn-outline btn-sm" :disabled="busy || page <= 1" @click="move(-1)">
         <Icon name="arrowLeft" :size="14" />上一页
       </button>
-      <button type="button" class="btn btn-outline btn-sm" :aria-disabled="busy || page >= last" @click="move(1)">
+      <button type="button" class="btn btn-outline btn-sm" :disabled="busy || page >= last" @click="move(1)">
         下一页<Icon name="arrowRight" :size="14" />
       </button>
     </div>

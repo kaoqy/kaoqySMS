@@ -1,12 +1,12 @@
 <template>
   <Teleport to="body">
-    <dialog ref="dialog" class="modal dialog-panel" :class="{ wide }" :aria-label="title"
+    <dialog ref="dialog" class="modal dialog-panel" :class="{ wide }" :aria-labelledby="titleId" :aria-describedby="subtitle ? subtitleId : undefined"
       @cancel.prevent="requestClose" @close="onClose" @click.self="onBackdrop">
       <div class="dialog-content">
         <header class="modal-head">
           <div>
-            <h3>{{ title }}</h3>
-            <p v-if="subtitle">{{ subtitle }}</p>
+            <h3 :id="titleId">{{ title }}</h3>
+            <p v-if="subtitle" :id="subtitleId">{{ subtitle }}</p>
           </div>
           <button type="button" class="btn btn-ghost btn-icon" aria-label="关闭弹窗" autofocus @click="requestClose">
             <Icon name="x" :size="19" />
@@ -27,7 +27,11 @@ const props = withDefaults(defineProps<{ modelValue: boolean; title: string; sub
   { subtitle: '', wide: false, closeOnBackdrop: true })
 const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void }>()
 const dialog = ref<HTMLDialogElement | null>(null)
+const uid = Math.random().toString(36).slice(2)
+const titleId = `app-modal-title-${uid}`
+const subtitleId = `app-modal-subtitle-${uid}`
 let opener: HTMLElement | null = null
+let disposing = false
 
 function requestClose() { emit('update:modelValue', false) }
 function onBackdrop(event: MouseEvent) {
@@ -37,8 +41,8 @@ function onBackdrop(event: MouseEvent) {
 }
 function onClose() {
   if (dialog.value?.open) return
-  if (props.modelValue) requestClose()
-  if (opener?.isConnected) opener.focus({ preventScroll: true })
+  if (!disposing && props.modelValue) requestClose()
+  if (!disposing && opener?.isConnected) opener.focus({ preventScroll: true })
   opener = null
 }
 watch([dialog, () => props.modelValue], ([el, open]) => {
@@ -50,7 +54,12 @@ watch([dialog, () => props.modelValue], ([el, open]) => {
     el.close()
   }
 }, { flush: 'post' })
-onBeforeUnmount(() => { if (dialog.value?.open) dialog.value.close() })
+onBeforeUnmount(() => {
+  if (!dialog.value?.open) return
+  disposing = true
+  opener = null
+  dialog.value.close()
+})
 </script>
 
 <style scoped>

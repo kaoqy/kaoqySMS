@@ -26,6 +26,8 @@
       <p v-if="!loading && !error" class="result-count faint" role="status">
         显示 <strong class="mono">{{ accounts.length }}</strong> / <strong class="mono">{{ total }}</strong> 个账号
         <template v-if="appliedQuery"> · 搜索「{{ appliedQuery }}」</template>
+        <template v-if="lastUpdated"> · 上次更新 <span class="mono">{{ clockTime(lastUpdated) }}</span></template>
+        <template v-if="refreshing"> · 正在更新…</template>
       </p>
       <DeskState v-if="error" kind="error" title="无法读取账号池" :hint="error">
         <template #action><AppButton variant="outline" size="sm" @click="load()">重试</AppButton></template>
@@ -257,7 +259,8 @@ import { type AccountProxyBinding, type AdminProxy, proxyEndpoint } from '@/api/
 import type { Account, AccountDetail, AccountPassword, ManualAccountResult, Paged, SyncResult } from '@/api/types'
 import { formatPhone } from '@/utils/format'
 import { ACCOUNT_STATUS_FILTERS, REGISTER_STEPS, registerLabel, registerProgress } from '@/utils/labels'
-import { shortTime } from '@/utils/time'
+import { createVisibilityPoller } from '@/utils/polling'
+import { clockTime, shortTime } from '@/utils/time'
 
 const message = useMessage()
 const accounts = ref<Account[]>([])
@@ -316,15 +319,18 @@ const unavailableProxy = computed(() => {
 const showRemove = ref(false)
 const removeTarget = ref<Account | null>(null)
 const STATUS_OPTIONS = ACCOUNT_STATUS_FILTERS.filter((option) => option.value !== '')
-let timer: number | undefined
+let poller: ReturnType<typeof createVisibilityPoller> | undefined
 let listVersion = 0
+let alive = true
 let detailVersion = 0
 let pwdVersion = 0
 let silentLoading = false
+const lastUpdated = ref('')
+const refreshing = ref(false)
 
 async function load(silent = false) {
   if (silent && (loading.value || silentLoading)) return
-  if (silent) silentLoading = true
+  if (silent) { silentLoading = true; refreshing.value = true }
   else {
     loading.value = true
     error.value = ''
@@ -334,15 +340,17 @@ async function load(silent = false) {
     const data = await apiGet<Paged<Account>>('/admin/accounts', {
       page: 1, size: 100, status: status.value || undefined, q: appliedQuery.value || undefined,
     })
-    if (version !== listVersion) return
+    if (!alive || version !== listVersion) return
     accounts.value = data.items
     total.value = data.total
     error.value = ''
+    lastUpdated.value = new Date().toISOString()
   } catch (err) {
-    if (!silent && version === listVersion) error.value = err instanceof ApiError ? err.message : '加载账号失败'
+    if (!alive || version !== listVersion) return
+    if (!silent) error.value = err instanceof ApiError ? err.message : '加载账号失败'
   } finally {
-    if (silent) silentLoading = false
-    else if (version === listVersion) loading.value = false
+    if (silent) { silentLoading = false; refreshing.value = false }
+    else if (alive && version === listVersion) loading.value = false
   }
 }
 
@@ -676,9 +684,20 @@ async function remove() {
 
 onMounted(() => {
   void load()
-  timer = window.setInterval(() => { if (!document.hidden) void load(true) }, 8000)
+  // 只有标签页可见时才轮询；切回来时立刻补一次静默刷新，不必再等 8 秒。
+  poller = createVisibilityPoller({
+    intervalMs: 8000,
+    tick: () => load(true),
+    onResume: () => load(true),
+  })
+  poller.start()
 })
-onUnmounted(() => { if (timer !== undefined) window.clearInterval(timer) })
+onUnmounted(() => {
+  alive = false
+  listVersion++
+  poller?.stop()
+  poller = undefined
+})
 </script>
 
 <style scoped>

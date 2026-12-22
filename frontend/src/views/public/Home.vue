@@ -19,6 +19,10 @@
       <div><dt>目录更新</dt><dd class="mono at" :title="updatedAt ? fullTime(updatedAt) : undefined">{{ dateTime(updatedAt) }}</dd></div>
     </dl>
 
+    <p v-if="mineError" class="notice bad" role="alert">
+      <Icon name="alert" :size="16" /><span>{{ mineError }}</span>
+      <button class="btn btn-outline btn-sm" type="button" @click="retryMine">重试读取私有号码</button>
+    </p>
     <section v-if="mine.length" id="my-numbers" class="my-lines" aria-labelledby="my-lines-title">
       <header class="ledger-head my-head">
         <div>
@@ -57,7 +61,7 @@
         </div>
       </header>
 
-      <p v-if="error" class="notice bad" role="alert"><Icon name="alert" :size="17" />{{ error }}</p>
+      <p v-if="error" class="notice bad" role="alert"><Icon name="alert" :size="17" /><span>{{ error }}</span><button class="btn btn-outline btn-sm" type="button" @click="retry">重试</button></p>
       <div v-if="!loaded && !error && loading" class="waiting directory-skeleton" role="status" aria-label="正在读取号码目录">
         <span class="sr-only">正在读取号码目录…</span>
         <div v-for="i in 4" :key="i" class="dir-skeleton-row" aria-hidden="true">
@@ -111,7 +115,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import AppInput from '@/components/AppInput.vue'
 import CopyButton from '@/components/CopyButton.vue'
@@ -128,6 +132,7 @@ import { dateTime, fullTime, relativeTime } from '@/utils/time'
 
 const site = useSiteAuthStore()
 const mine = ref<SiteNumber[]>([])
+const mineError = ref('')
 const numbers = ref<PublicNumber[]>([])
 const updatedAt = ref<string | null>(null)
 const loaded = ref(false)
@@ -135,6 +140,8 @@ const loading = ref(true)
 const error = ref('')
 const query = ref('')
 const ledger = ref<HTMLElement | null>(null)
+let live = true
+let requestTicket = 0
 const totalSms = computed(() => numbers.value.reduce((sum, n) => sum + n.sms_count, 0))
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -148,26 +155,60 @@ function clearQuery() {
   ledger.value?.querySelector('input')?.focus()
 }
 async function load() {
+  const ticket = ++requestTicket
   loading.value = true
   error.value = ''
   try {
     const data = await apiGet<PublicNumbersResponse>('/public/numbers')
+    if (!live || ticket !== requestTicket) return
     numbers.value = data.items
     updatedAt.value = data.updated_at
     loaded.value = true
   } catch (err) {
+    if (!live || ticket !== requestTicket) return
     error.value = err instanceof ApiError ? err.message : '暂时无法读取目录，请稍后重试。'
-  } finally { loading.value = false }
+  } finally {
+    if (live && ticket === requestTicket) loading.value = false
+  }
 }
-async function loadMine() {
-  if (!site.username || site.needsPassword) { mine.value = []; return }
+let mineLoading = false
+let mineTicket = 0
+async function loadMine(force = false) {
+  if (!live) return
+  const username = site.username
+  if (!username || site.needsPassword) {
+    mineTicket++
+    mineLoading = false
+    mine.value = []
+    mineError.value = ''
+    return
+  }
+  if (!force && mineLoading) return
+  const ticket = ++mineTicket
+  mineLoading = true
+  mineError.value = ''
   try {
     const data = await apiGet<{ items: SiteNumber[] }>('/site/my/numbers', { size: 50 })
-    mine.value = data.items
-  } catch { mine.value = [] }
+    if (live && ticket === mineTicket && site.username === username) mine.value = data.items
+  } catch (err) {
+    if (!live || ticket !== mineTicket) return
+    if (err instanceof ApiError && [401, 403].includes(err.status)) mine.value = []
+    mineError.value = '暂时无法读取私有号码，请重试。'
+  } finally {
+    if (ticket === mineTicket) mineLoading = false
+  }
 }
-watch(() => site.username, () => { void loadMine() })
+function retryMine() { void loadMine(true) }
+function retry() { void load() }
+watch(() => [site.username, site.needsPassword], () => {
+  mineTicket++
+  mine.value = []
+  mineError.value = ''
+  mineLoading = false
+  void loadMine()
+}, { flush: 'sync' })
 onMounted(async () => { await site.me(false); await Promise.all([load(), loadMine()]) })
+onUnmounted(() => { live = false; requestTicket++; mineTicket++ })
 </script>
 
 <style scoped>

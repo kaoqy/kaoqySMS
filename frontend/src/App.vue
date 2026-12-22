@@ -24,7 +24,6 @@ import { naivePalette, useTheme } from './theme'
 const { mode, accent } = useTheme()
 const router = useRouter()
 const navigating = ref(false)
-let progressTimer: number | undefined
 let progressDone: number | undefined
 const stopStart = router.beforeEach(() => {
   window.clearTimeout(progressDone)
@@ -37,7 +36,6 @@ const stopEnd = router.afterEach(() => {
 onBeforeUnmount(() => {
   stopStart()
   stopEnd()
-  window.clearTimeout(progressTimer)
   window.clearTimeout(progressDone)
 })
 

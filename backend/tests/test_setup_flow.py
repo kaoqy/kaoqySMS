@@ -1,6 +1,8 @@
 """初始化向导 + 实例密钥。"""
 from __future__ import annotations
 
+from threading import Barrier, Thread
+
 from backend.app.config import settings
 from backend.app.services import instance
 
@@ -32,6 +34,33 @@ def test_instance_secrets_generated_and_stable(tmp_path, monkeypatch):
     assert second["session_secret"] == first["session_secret"]
     assert second["fernet_key"] == first["fernet_key"]
     assert second["instance_id"] == first["instance_id"]
+
+
+def test_instance_concurrent_first_start_returns_same_keys(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", str(tmp_path))
+    barrier = Barrier(6)
+    results = []
+    failures = []
+
+    def create():
+        try:
+            barrier.wait(timeout=3)
+            results.append(instance.load_or_create())
+        except BaseException as exc:
+            failures.append(exc)
+
+    threads = [Thread(target=create) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=4)
+
+    assert not failures
+    assert all(not thread.is_alive() for thread in threads)
+    assert len(results) == 6
+    assert len({row["session_secret"] for row in results}) == 1
+    assert len({row["fernet_key"] for row in results}) == 1
+    assert len({row["instance_id"] for row in results}) == 1
 
 
 def test_apply_to_settings_fills_missing_secret(tmp_path, monkeypatch):
