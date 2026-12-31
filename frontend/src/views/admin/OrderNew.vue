@@ -39,7 +39,7 @@
           <header class="step-head">
             <p class="eyebrow">01 / SOURCE</p>
             <h2 id="purchase-source-title" class="section-title" tabindex="-1">选择账号与国家</h2>
-            <p class="faint">只有正常状态且未持有号码的账号可以选号；已占号账号自动过滤。加拿大与美国可同时拉取、分组选号。</p>
+            <p class="faint">只有正常状态且未持有号码的账号可以选号；已占号账号自动过滤。加拿大可挑具体号码，美国与澳大利亚由系统随机分配；三国可同时拉取、同屏分组选号。</p>
           </header>
           <DeskState v-if="accountsError" kind="error" title="无法读取账号池" :hint="accountsError">
             <template #action><AppButton size="sm" variant="outline" @click="loadAccounts">重试</AppButton></template>
@@ -59,21 +59,21 @@
               </select>
             </div>
             <fieldset class="source-field country-field" :disabled="loadingNumbers || ordering">
-              <legend class="field-name">国家（可双选）</legend>
+              <legend class="field-name">国家（可多选）</legend>
               <div class="country-toggle" role="group" aria-label="选择国家" aria-describedby="country-toggle-hint">
                 <label v-for="c in COUNTRIES" :key="c.code" class="country-chip"
                   :class="{ active: selectedCountries.includes(c.code) }">
                   <input type="checkbox" :checked="selectedCountries.includes(c.code)"
                     :disabled="loadingNumbers || ordering || (selectedCountries.length === 1 && selectedCountries.includes(c.code))"
                     :aria-label="`${c.name} ${c.code}`" @change="toggleSelectedCountry(c.code)" />
-                  <span>{{ c.name }}</span><span class="mono country-code">{{ c.code }}</span>
+                  <span>{{ c.name }}</span><span class="mono country-code">{{ c.code }}</span><span v-if="c.assignment === 'random'" class="country-mode">随机</span>
                 </label>
               </div>
-              <p id="country-toggle-hint" class="faint country-hint">至少选一个；双开时两国号码同屏分组展示。</p>
+              <p id="country-toggle-hint" class="faint country-hint">至少选一个；三国同屏分组展示。加拿大挑具体号码，美国、澳大利亚随机分配、不可挑选。</p>
             </fieldset>
             <AppButton type="submit" variant="primary" :loading="loadingNumbers" :disabled="accountId === null || ordering" class="fetch-action">
               <template #icon><Icon name="refresh" :size="15" /></template>
-              {{ matchingBatch && candidates.length ? '换一批号码' : '拉取号码' }}
+              {{ fetchLabel }}
             </AppButton>
             <p v-if="!activeAccountCount" class="faint long-field">当前没有正常账号。<RouterLink to="/admin/accounts" class="text-link">去账号池查看</RouterLink></p>
           </form>
@@ -84,7 +84,7 @@
             <div>
               <p class="eyebrow">02 / SELECTION</p>
               <h2 id="purchase-selection-title" class="section-title">选择号码与套餐</h2>
-              <p class="faint">已购套餐不可重复购买。</p>
+              <p class="faint">已购套餐不可重复购买；美国与澳大利亚随机分配号码，不可挑选具体号码。</p>
             </div>
             <p v-if="matchingBatch && fetchedAt" class="faint batch-time mono">本批 {{ shortTime(fetchedAt) }}</p>
           </header>
@@ -92,46 +92,48 @@
           <DeskState v-if="numbersError" kind="error" title="号码拉取失败" :hint="numbersError">
             <template #action><AppButton size="sm" variant="outline" :disabled="accountId === null || ordering" @click="loadNumbers">重试</AppButton></template>
           </DeskState>
-          <DeskState v-else-if="loadingNumbers" kind="loading" icon="clock" title="正在拉取可购买号码…" />
+          <DeskState v-else-if="loadingNumbers" kind="loading" icon="clock" title="正在拉取可选号码与随机选项…" />
           <DeskState v-else-if="!matchingBatch" icon="phone" title="尚未拉取当前号码批次" hint="确认账号与国家后，点击「拉取号码」。" />
-          <DeskState v-else-if="!candidates.length && !countryErrors.length" icon="search" title="当前没有可选号码" hint="可以重新拉取，或调整国家选择后再试。" />
+          <DeskState v-else-if="!candidates.length && !countryErrors.length" icon="search" title="当前没有可选号码或随机选项" hint="可以重新拉取，或调整国家选择后再试。" />
 
           <div v-else class="candidate-pick">
             <div class="candidate-toolbar">
               <div class="candidate-title">
-                <span class="field-name">可选号码</span>
-                <p class="faint">{{ candidates.length }} 个号码（{{ groupSummary }}）<template v-if="candidateQuery.trim()"> · 匹配 {{ filteredCount }} 个</template></p>
+                <span class="field-name">可选号码与随机选项</span>
+                <p class="faint">{{ candidates.length }} 个选项（{{ groupSummary }}）<template v-if="candidateQuery.trim()"> · 匹配 {{ filteredCount }} 个</template></p>
               </div>
-              <AppInput v-model="candidateQuery" type="search" icon="search" size="sm" placeholder="筛选号码 / 国家" aria-label="筛选号码或国家" />
+              <AppInput v-model="candidateQuery" type="search" icon="search" size="sm" placeholder="筛选号码 / 国家 / 随机" aria-label="筛选号码、国家或随机分配" />
             </div>
             <p v-if="countryErrors.length" class="notice warn partial-note" role="status">
               <Icon name="alert" :size="15" />
-              <span>{{ countryErrors.map((g) => `${g.label}拉取失败`).join('、') }}，其余国家号码可正常选购；可重新拉取重试失败国家。</span>
+              <span>{{ countryErrors.map((g) => `${g.label}拉取失败`).join('、') }}，其余国家可正常选购；可重新拉取重试失败国家。</span>
               <AppButton size="sm" variant="outline" :disabled="accountId === null || ordering || loadingNumbers" @click="loadNumbers">重新拉取</AppButton>
             </p>
             <fieldset class="candidate-board" :disabled="ordering">
-              <legend class="sr-only">选择号码（按国家分组）</legend>
-              <p v-if="candidates.length && !filteredCount" class="candidate-empty faint">没有匹配的号码，清除筛选后再试。</p>
+              <legend class="sr-only">选择号码或随机分配选项（按国家分组）</legend>
+              <p v-if="candidates.length && !filteredCount" class="candidate-empty faint">没有匹配的选项，清除筛选后再试。</p>
               <section v-for="group in candidateGroups" :key="group.code" class="candidate-group"
                 :aria-label="`${group.label}号码`">
                 <header class="candidate-group-head">
                   <span class="country-badge mono">{{ group.code }}</span>
                   <strong>{{ group.name }}</strong>
-                  <span class="faint">{{ group.error ? '拉取失败' : `${group.total} 个号码` }}<template v-if="candidateQuery.trim() && !group.error"> · 匹配 {{ group.items.length }} 个</template></span>
+                  <span class="faint">{{ groupMeta(group) }}<template v-if="candidateQuery.trim() && !group.error"> · 匹配 {{ group.items.length }} 个</template></span>
                 </header>
                 <p v-if="group.error" class="candidate-group-error" role="alert">
                   <Icon name="alert" :size="14" /><span>{{ group.label }}：{{ group.error }}</span>
                 </p>
                 <p v-else-if="!group.items.length" class="candidate-empty faint">
-                  {{ candidateQuery.trim() ? '本组没有匹配的号码。' : '本组暂无可选号码。' }}
+                  {{ candidateQuery.trim() ? '本组没有匹配的选项。' : group.assignment === 'random' ? '本组暂无可分配的随机选项。' : '本组暂无可选号码。' }}
                 </p>
                 <label v-for="c in group.items" :key="candidateKey(c)" class="candidate-row"
-                  :class="{ selected: candidateKey(c) === selected, unavailable: !hasPackage(c) }">
+                  :class="{ selected: candidateKey(c) === selected, unavailable: !hasPackage(c), 'random-card': isRandomCandidate(c) }">
                   <input v-model="selected" type="radio" name="purchase-number" :value="candidateKey(c)"
-                    :disabled="ordering || !hasPackage(c)" @change="setDefaultPackage" />
+                    :disabled="ordering || !hasPackage(c)" :aria-label="candidateAriaLabel(c)" @change="setDefaultPackage" />
                   <span class="candidate-main">
-                    <strong class="mono">{{ formatPhone(c.phone_number, c.phone_display) }}</strong>
-                    <span class="faint">{{ packageSummary(c) }}</span>
+                    <strong v-if="isRandomCandidate(c)">随机分配</strong>
+                    <strong v-else class="mono">{{ formatPhone(c.phone_number, c.phone_display) }}</strong>
+                    <span v-if="isRandomCandidate(c)" class="faint">号码由系统随机分配，不可挑选具体号码，支付后确认 · {{ packageSummary(c) }}</span>
+                    <span v-else class="faint">{{ packageSummary(c) }}</span>
                   </span>
                   <span class="country-badge mono" :aria-label="`国家 ${countryLabel(c.country_code)}`">{{ normalizeCountryCode(c.country_code) }}</span>
                   <span class="candidate-price mono">{{ packagePrice(c.buy_price) }}</span>
@@ -141,9 +143,10 @@
             </fieldset>
             <div v-if="selectedCandidate" class="selected-strip">
               <span class="eyebrow">SELECTED LINE</span>
-              <strong class="mono">{{ formatPhone(selectedCandidate.phone_number, selectedCandidate.phone_display) }}</strong>
+              <strong v-if="selectedRandom">随机分配</strong>
+              <strong v-else class="mono">{{ formatPhone(selectedCandidate.phone_number, selectedCandidate.phone_display) }}</strong>
               <span class="country-badge mono">{{ normalizeCountryCode(selectedCandidate.country_code) }}</span>
-              <span class="faint">{{ countryLabel(selectedCandidate.country_code) }} · {{ packageSummary(selectedCandidate) }}</span>
+              <span class="faint">{{ countryLabel(selectedCandidate.country_code) }}<template v-if="selectedRandom"> · 号码由系统随机分配，不可挑选，支付后确认</template> · {{ packageSummary(selectedCandidate) }}</span>
             </div>
             <fieldset v-if="selectedCandidate?.packages.length" class="packages" :disabled="ordering">
               <legend class="field-name">可用套餐</legend>
@@ -155,7 +158,7 @@
                 <strong class="mono">{{ packagePrice(p.buy_price) }}</strong>
               </label>
             </fieldset>
-            <p v-if="selectedCandidate && !hasPackage(selectedCandidate)" class="faint">此号码没有可购买的套餐，请改选其他号码。</p>
+            <p v-if="selectedCandidate && !hasPackage(selectedCandidate)" class="faint">此选项没有可购买的套餐，请改选其他号码或随机选项。</p>
           </div>
         </section>
       </div>
@@ -166,7 +169,7 @@
         <dl class="summary-lines">
           <div><dt>账号</dt><dd class="mono">{{ accountLabel }}</dd></div>
           <div><dt>国家</dt><dd>{{ summaryCountry }}</dd></div>
-          <div><dt>号码</dt><dd class="mono">{{ selectedCandidate ? formatPhone(selectedCandidate.phone_number, selectedCandidate.phone_display) : '未选择' }}</dd></div>
+          <div><dt>号码</dt><dd :class="{ mono: !selectedRandom }">{{ summaryPhone }}</dd></div>
           <div><dt>套餐</dt><dd>{{ selectedPkg?.label ?? '未选择' }}</dd></div>
         </dl>
         <div class="summary-total">
@@ -178,6 +181,7 @@
           <template #icon><Icon name="wallet" :size="16" /></template>
           下单并生成支付链接
         </AppButton>
+        <p v-if="selectedRandom" class="faint pay-note">{{ summaryCountry }}号码由系统随机分配，不可挑选具体号码，支付后确认实际号码。</p>
         <p class="faint pay-note">此操作只创建订单，不会自动扣款。实际支付金额以下单后的渠道金额为准。</p>
       </aside>
     </div>
@@ -196,8 +200,10 @@ import PaymentTicket from '@/components/admin/PaymentTicket.vue'
 import { apiGet, apiPost, ApiError } from '@/api/client'
 import type { Account, AvailableCountry, AvailableNumbers, Candidate, OrderCheckResult, OrderCreated, Paged } from '@/api/types'
 import {
-  COUNTRIES, candidateKey, countriesParam, countryLabel, groupCandidates,
-  normalizeCountryCode, pickDefaultCandidate, toggleCountry, type CountryCode,
+  COUNTRIES, DEFAULT_SELECTED_COUNTRIES, RANDOM_SUMMARY, candidateKey, countriesParam,
+  countryLabel, groupCandidates, isRandomCandidate, normalizeCountryCode,
+  orderPhoneNumber, pickDefaultCandidate, toggleCountry,
+  type CandidateGroup, type CountryCode,
 } from '@/utils/candidates'
 import { statusMeta } from '@/utils/labels'
 import { formatAmount, formatPhone } from '@/utils/format'
@@ -208,7 +214,7 @@ const accounts = ref<Account[]>([])
 const loadingAccounts = ref(true)
 const accountsError = ref('')
 const accountId = ref<number | null>(null)
-const selectedCountries = ref<CountryCode[]>(['CA', 'US'])
+const selectedCountries = ref<CountryCode[]>([...DEFAULT_SELECTED_COUNTRIES])
 const candidates = ref<Candidate[]>([])
 const selected = ref('')
 const candidateQuery = ref('')
@@ -242,7 +248,16 @@ const candidateGroups = computed(() =>
 const filteredCount = computed(() => candidateGroups.value.reduce((sum, g) => sum + g.items.length, 0))
 const countryErrors = computed(() => candidateGroups.value.filter((g) => g.error))
 const groupSummary = computed(() => candidateGroups.value
-  .map((g) => `${g.code} ${g.error ? '失败' : g.total}`).join(' · '))
+  .map((g) => `${g.code} ${g.error ? '失败' : g.assignment === 'random' ? (g.total ? '随机' : '0') : g.total}`).join(' · '))
+const selectedRandom = computed(() => !!selectedCandidate.value && isRandomCandidate(selectedCandidate.value))
+const summaryPhone = computed(() => !selectedCandidate.value
+  ? '未选择'
+  : selectedRandom.value
+    ? RANDOM_SUMMARY
+    : formatPhone(selectedCandidate.value.phone_number, selectedCandidate.value.phone_display))
+const fetchLabel = computed(() => !matchingBatch.value || !candidates.value.length
+  ? '拉取号码'
+  : selectedCountries.value.includes('CA') ? '换一批号码' : '重新拉取')
 const summaryCountry = computed(() => selectedCandidate.value
   ? countryLabel(selectedCandidate.value.country_code)
   : selectedCountries.value.map((code) => countryLabel(code)).join(' + '))
@@ -260,6 +275,22 @@ function packagePrice(value: number) {
 
 function hasPackage(candidate: Candidate) {
   return candidate.packages.some((p) => !p.already_bought)
+}
+
+function groupMeta(group: CandidateGroup<Candidate>) {
+  if (group.error) return '拉取失败'
+  if (group.assignment === 'random') {
+    const pool = group.availableCount !== null && group.availableCount > 1
+      ? ` · ${group.availableCount} 个可分配` : ''
+    return `随机分配 · 不可挑选${pool}`
+  }
+  return `${group.total} 个号码`
+}
+
+function candidateAriaLabel(candidate: Candidate) {
+  return isRandomCandidate(candidate)
+    ? `${countryLabel(candidate.country_code)}随机分配，不可挑选具体号码，支付后确认`
+    : `${countryLabel(candidate.country_code)} ${formatPhone(candidate.phone_number, candidate.phone_display)}`
 }
 
 function packageSummary(candidate: Candidate) {
@@ -344,7 +375,7 @@ async function loadNumbers() {
     })
     // 过期响应（账号/国家已切换或已发起更新的拉取）直接丢弃，不回填、不改选中。
     if (ticket !== numbersSeq || accountId.value !== id || requestCountries.value !== markets) return
-    // 旧后端可能不带 country_code/countries：按请求国家兜底标注，单国时准确、双开时不误标分组外号码。
+    // 旧后端可能不带 country_code/countries：按请求国家兜底标注，单国时准确、多选时不误标分组外号码。
     const fallback = selectedCountries.value.length === 1 ? selectedCountries.value[0] : ''
     candidates.value = (data.items ?? []).map((item) => ({
       ...item,
@@ -386,7 +417,8 @@ async function submit() {
   try {
     const created = await apiPost<OrderCreated>('/admin/orders', {
       account_id: account,
-      phone_number: candidate.phone_number,
+      // US/AU 随机分配传空字符串，CA 传具体号码。
+      phone_number: orderPhoneNumber(candidate),
       country: normalizeCountryCode(candidate.country_code) || selectedCountries.value[0],
       package_id: pkg.id,
       pay_method_id: 2,
@@ -553,7 +585,7 @@ onMounted(loadAccounts)
 .selected-strip .eyebrow { flex: none; }
 .selected-strip .faint { font-size: var(--fs-12, 12px); }
 
-/* CA/US 双选与分组 */
+/* CA/US/AU 多选与分组 */
 .country-field { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
 .country-field legend { padding: 0; margin-bottom: 5px; }
 .country-toggle { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -569,6 +601,14 @@ onMounted(loadAccounts)
 .country-chip:has(:disabled) { cursor: not-allowed; opacity: .72; }
 .country-chip input { width: 17px; height: 17px; margin: 0; accent-color: var(--acc); flex: none; }
 .country-code { font-size: var(--fs-11); letter-spacing: .06em; }
+.country-mode {
+  padding: 1px 6px; border-radius: var(--r-xs); background: var(--muted-surface);
+  color: var(--ink-2); font-size: var(--fs-11); font-weight: 650; white-space: nowrap;
+}
+.country-chip.active .country-mode { background: var(--surface); color: var(--acc); }
+.candidate-row.random-card { background: var(--muted-surface); }
+.candidate-row.random-card.selected { background: var(--acc-soft); }
+.candidate-row.random-card .candidate-main strong { letter-spacing: .02em; }
 .country-hint { margin-top: 5px; font-size: var(--fs-12); }
 .country-badge {
   padding: 2px 7px; border-radius: var(--r-xs); color: var(--acc); background: var(--acc-soft);
@@ -600,6 +640,8 @@ onMounted(loadAccounts)
   .fetch-action { margin-top: 0; width: 100%; }
   .purchase-progress li { padding-inline: 6px; }
   .summary-sheet { position: static; }
+  .candidate-toolbar { flex-direction: column; align-items: stretch; }
+  .candidate-toolbar :deep(.inp) { width: 100%; }
   .candidate-row { grid-template-columns: auto minmax(0, 1fr) auto auto; }
   .candidate-badge { grid-column: 2 / -1; justify-self: start; }
   .candidate-price { grid-column: 4; grid-row: 1; }

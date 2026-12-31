@@ -49,5 +49,9 @@ input:focus-visible { outline: none; } /* The whole control takes focus above. *
 input::placeholder { color: var(--ink-3); }
 .is-mono input { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .reveal { margin-right: -9px; }
-@media (pointer: coarse) { input { font-size: max(16px, var(--fs-13)); } }
+@media (pointer: coarse) {
+  input { font-size: max(16px, var(--fs-13)); }
+  .inp.is-sm { min-height: 44px; }
+  .inp.is-sm input { min-height: 42px; }
+}
 </style>

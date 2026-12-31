@@ -141,23 +141,33 @@ export interface SyncResult {
   total: number
 }
 
+/** 分配方式：CA 挑具体号码；US/AU 随机分配，候选项不带具体号码。 */
+export type NumberAssignment = 'selected' | 'random'
+
 export interface Candidate {
+  /** CA 为具体号码；US/AU 随机分配时为空字符串，下单原样传空。 */
   phone_number: string
+  /** CA 为展示号码；US/AU 随机分配时为「随机分配」。 */
   phone_display: string
   buy_price: number
-  /** 号码所属国家（CA/US）；下单 country 以此为准。 */
+  /** 号码所属国家（CA/US/AU）；下单 country 以此为准。 */
   country_code: string
+  assignment?: NumberAssignment | string
   packages: Pkg[]
 }
 
 /** 单个国家的拉取结果；partial 成功时失败国家 error 有值、count 为 0。 */
 export interface AvailableCountry {
   country_code: string
+  assignment?: NumberAssignment | string
+  /** 本批返回的候选项数（随机国家至多 1 个）。 */
   count: number
+  /** 上游可分配数量（随机国家）；缺失时前端不展示。 */
+  available_count?: number | null
   error?: string | null
 }
 
-/** GET /admin/accounts/{id}/available-numbers?countries=CA,US（旧 country=CA 兼容） */
+/** GET /admin/accounts/{id}/available-numbers?countries=CA,US,AU（旧 country=CA 兼容） */
 export interface AvailableNumbers {
   batch_id: string
   fetched_at: string
@@ -169,8 +179,11 @@ export interface OrderCreated {
   order_no: string
   order_id: number | null
   number_id: number
+  /** 随机分配（US/AU）支付确认前可能为空，支付后才是实际号码。 */
   phone_number: string
   phone_display: string
+  assignment?: NumberAssignment | string
+  country_code?: string
   paid_amount: number
   /** 续费接口用 amount 表示订单金额（与 paid_amount 同义），故可选 */
   amount?: number

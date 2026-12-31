@@ -14,6 +14,7 @@ from ..expiry import is_expired, parse_upstream_time, service_expiry, shanghai_n
 from ..models import Account, Number, NumberStatus, nanoid
 from . import account_ops
 from .kitesim import ApiError
+from .phone import format_phone_display
 
 log = logging.getLogger("kaoqysms.sync")
 
@@ -88,11 +89,12 @@ def sync_account_numbers(db: Session, account: Account, service=None) -> dict:
                   .first())
 
         if number is None:
+            country_code = str(rec.get("countryCode") or "CA").strip().upper()
             number = Number(
                 account_id=account.id,
-                country_code=str(rec.get("countryCode") or "CA"),
+                country_code=country_code,
                 phone_number=phone,
-                phone_display=f"+{phone[0]} {phone[1:]}" if phone else phone,
+                phone_display=format_phone_display(phone, country_code),
                 order_no=order_no,
                 order_id=order_id,
                 package_id=str(rec.get("packageId")) if rec.get("packageId") else None,

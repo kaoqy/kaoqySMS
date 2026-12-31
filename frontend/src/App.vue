@@ -75,7 +75,7 @@ const overrides = computed<GlobalThemeOverrides>(() => {
 
 <style>
 .route-progress {
-  position: fixed; inset: 0 0 auto; z-index: 3000; height: 3px; pointer-events: none;
+  position: fixed; inset: 0 0 auto; z-index: 3000; height: 3px; pointer-events: none; overflow: hidden;
   opacity: 0; transition: opacity .18s ease;
 }
 .route-progress.active { opacity: 1; }

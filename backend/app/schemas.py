@@ -121,10 +121,17 @@ class AccountPatch(BaseModel):
 
 class OrderIn(BaseModel):
     account_id: int
-    phone_number: str
+    # US/AU 上游随机分配，可省略/传空；CA 等选号国必须传具体号码，
+    # 缺失时由下单服务明确报错（422），见 services/order.create_order。
+    phone_number: str = ""
     country: str = "CA"
     package_id: str | None = None
     pay_method_id: int = 2
+
+    @field_validator("phone_number", mode="before")
+    @classmethod
+    def _normalize_phone(cls, value):
+        return "" if value is None else str(value).strip()
 
     @field_validator("country", mode="before")
     @classmethod
@@ -134,7 +141,7 @@ class OrderIn(BaseModel):
             return "CA"
         code = str(value).strip().upper()
         if len(code) != 2 or not code.isalpha() or not code.isascii():
-            raise ValueError("country 须为 2 个字母的国家码，如 CA、US")
+            raise ValueError("country 须为 2 个字母的国家码，如 CA、US、AU")
         return code
 
 

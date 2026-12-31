@@ -3,7 +3,7 @@
     <div class="ticket-id">
       <div class="ticket-id-copy">
         <p class="eyebrow">PAYMENT TICKET</p>
-        <p class="ticket-phone mono">{{ formatPhone(order.phone_number, order.phone_display) }}</p>
+        <p class="ticket-phone" :class="{ mono: !randomPending }">{{ ticketPhone }}</p>
         <p class="faint">订单号 <span class="mono">{{ order.order_no }}</span></p>
       </div>
       <StatusTag :status="order.status" />
@@ -41,6 +41,7 @@ import Icon from '@/components/Icon.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import type { OrderCreated } from '@/api/types'
 import { formatAmount, formatPhone } from '@/utils/format'
+import { RANDOM_SUMMARY, normalizeAssignment } from '@/utils/candidates'
 import { fullTime, shortTime } from '@/utils/time'
 import { paymentHref } from './paymentHref'
 
@@ -48,6 +49,12 @@ const props = withDefaults(defineProps<{ order: OrderCreated; openLabel?: string
   openLabel: '打开支付宝付款',
 })
 
+// US/AU 随机分配：支付确认前没有具体号码，不展示空号码。
+const randomPending = computed(() =>
+  normalizeAssignment(props.order.assignment) === 'random' && !props.order.phone_number.trim())
+const ticketPhone = computed(() => randomPending.value
+  ? RANDOM_SUMMARY
+  : formatPhone(props.order.phone_number, props.order.phone_display) || '—')
 const url = computed(() => paymentHref(props.order.pay_url))
 const canPay = computed(() => props.order.status === 'created' || props.order.status === 'pending')
 const base = computed(() => formatAmount(props.order.amount ?? props.order.paid_amount, props.order.currency))

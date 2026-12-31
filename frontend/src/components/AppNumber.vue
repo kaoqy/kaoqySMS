@@ -83,6 +83,11 @@ function onBlur() {
 }
 
 .num.is-sm { min-height: 40px; border-radius: var(--r-xs); }
+.num.is-sm input { min-height: 38px; }
+@media (pointer: coarse) {
+  .num.is-sm { min-height: 44px; }
+  .num.is-sm input { min-height: 42px; }
+}
 .num.is-disabled { opacity: .58; }
 
 .num:hover {
@@ -98,7 +103,7 @@ function onBlur() {
 .num input {
   width: 100%;
   min-width: 0;
-  height: 100%;
+  min-height: calc(var(--control-h) - 2px);
   background: transparent;
   border: 0;
   outline: 0;

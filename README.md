@@ -4,7 +4,7 @@
 
 核心功能：
 
-- **号码与账号池**：多账号管理、CA + US 双国同屏选号下单、账号级 SOCKS5 / HTTP(S) 代理（支持订阅导入）、保活与到期提醒
+- **号码与账号池**：多账号管理、CA / US / AU 三国同屏选号下单（加拿大挑具体号码，美国、澳大利亚随机分配）、账号级 SOCKS5 / HTTP(S) 代理（支持订阅导入）、保活与到期提醒
 - **短信收件箱**：后台有界并行轮询、公开号码快照缓存、验证码快速查看；公开是**逐号开启**的，开启后访客无需登录即可看短信
 - **站点用户**：注册 / NodeLoc OAuth 登录、兑换码领取与续期、私有号码隔离、Telegram 私聊推送
 - **Agent 接入**：MCP 端点 `/api/mcp` 与带号码范围的 API Key（查号码、读短信、等验证码）
@@ -15,17 +15,17 @@
 
 ## 界面截图
 
-以下为 v0.2.1 离线演示的实际页面截图；账号、号码和短信均为合成数据（号码为 555-01xx 虚构号段），演示环境不会连接真实上游。
+以下为 v0.2.2 离线演示的实际页面截图；账号、号码和短信均为合成数据（号码为 555-01xx 虚构号段），演示环境不会连接真实上游。
 
-### 选号下单：CA + US 双国同屏（桌面）
+### 选号下单：CA / US / AU 三国同屏
 
-![桌面端 CA+US 双国分组选号](docs/screenshots/v0.2.1/order-new-desktop.png)
+![三国分组选号：CA 挑号、US/AU 随机分配](docs/screenshots/v0.2.2/order-new-desktop.png)
 
 ### 选号下单（手机与深色主题）
 
-![手机端 CA+US 分组选号](docs/screenshots/v0.2.1/order-new-mobile.png)
+![手机端三国分组选号](docs/screenshots/v0.2.2/order-new-mobile.png)
 
-![深色主题 CA+US 双国分组选号](docs/screenshots/v0.2.1/order-new-dark.png)
+![深色主题三国选号](docs/screenshots/v0.2.2/order-new-dark.png)
 
 ### 公开号码目录（桌面与手机）
 
@@ -54,7 +54,7 @@ curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/install.sh | ba
 自定义目录 / 端口 / 版本：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/install.sh | KAOQYSMS_DIR=/opt/kaoqysms KAOQYSMS_PORT=8080 KAOQYSMS_TAG=0.2.1 bash
+curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/install.sh | KAOQYSMS_DIR=/opt/kaoqysms KAOQYSMS_PORT=8080 KAOQYSMS_TAG=0.2.2 bash
 ```
 
 ## 一键更新
@@ -65,7 +65,7 @@ curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/install.sh | KA
 curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/update.sh | bash
 ```
 
-脚本会自动检测安装位置（当前目录、运行中的容器、常见目录），装在非默认目录也可直接跑；检测不到时用 `KAOQYSMS_DIR=/你的/安装目录` 指定。钉版本更新：`... | KAOQYSMS_TAG=0.2.1 bash`。升级前仍建议手动备份整个 `data/` 目录（尤其是 `data/instance.json` 密钥文件，损坏或丢失会导致历史加密字段无法解密）。
+脚本会自动检测安装位置（当前目录、运行中的容器、常见目录），装在非默认目录也可直接跑；检测不到时用 `KAOQYSMS_DIR=/你的/安装目录` 指定。钉版本更新：`... | KAOQYSMS_TAG=0.2.2 bash`。升级前仍建议手动备份整个 `data/` 目录（尤其是 `data/instance.json` 密钥文件，损坏或丢失会导致历史加密字段无法解密）。
 
 ## 一键卸载
 
@@ -94,7 +94,7 @@ docker compose ps             # 状态
 | --- | --- | --- |
 | `KAOQYSMS_DIR` | 安装默认 `~/kaoqysms`；更新/卸载自动检测 | 安装目录（数据在 `$KAOQYSMS_DIR/data`，备份这个目录即可） |
 | `KAOQYSMS_PORT` | `8000` | 宿主端口（仅安装时） |
-| `KAOQYSMS_TAG` | `latest` | 镜像 tag，可钉版本如 `0.2.1` |
+| `KAOQYSMS_TAG` | `latest` | 镜像 tag，可钉版本如 `0.2.2` |
 | `KAOQYSMS_IMAGE` | `ghcr.io/kaoqy/kaoqysms:<tag>` | 完全自定义镜像地址 |
 | `KAOQYSMS_PURGE` | `0` | 卸载时设为 `1` 连数据一起删 |
 | `KAOQYSMS_REMOVE_IMAGE` | `0` | 卸载时设为 `1` 同时删除本地镜像 |
@@ -105,9 +105,9 @@ docker compose ps             # 状态
 
 ```bash
 git clone https://github.com/kaoqy/kaoqySMS.git && cd kaoqySMS
-docker build -t kaoqysms:0.2.1 .
+docker build -t kaoqysms:0.2.2 .
 docker run -d --name kaoqysms --restart unless-stopped \
-  -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" kaoqysms:0.2.1
+  -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" kaoqysms:0.2.2
 ```
 
 打开 http://127.0.0.1:8000 按 `/setup` 创建管理员。
@@ -118,7 +118,7 @@ docker run -d --name kaoqysms --restart unless-stopped \
 python -m pip install -r requirements-dev.txt
 python -m pytest backend/tests
 (cd frontend && npm ci && npm run typecheck && npm test && npm run build)
-python scripts/check_release.py 0.2.1   # 校验各处版本号一致
+python scripts/check_release.py 0.2.2   # 校验各处版本号一致
 ```
 
 发布：在 `main` 对应提交打 `vX.Y.Z` 标签，CI 与镜像冒烟测试通过后自动发布 GHCR 双架构镜像（`linux/amd64` / `linux/arm64`）并创建 GitHub Release，更新日志写在 Release 页面，仓库里不再维护发行说明文件。

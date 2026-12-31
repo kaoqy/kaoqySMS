@@ -1,5 +1,7 @@
-"""v0.2.1 CA+US 选号后端：多国并行、partial errors、401 只重登一次。
+"""选号后端：多国并行、partial errors、401 只重登一次。
 
+v0.2.1 起 CA+US 双国；其后新增 AU，且 US/AU 为上游随机分配
+（不暴露候选号码、每国至多 1 个随机项），CA 仍为选号。
 全部 mock 上游（account_ops.get_client / login_account），不发真实请求。
 """
 from __future__ import annotations
@@ -39,6 +41,7 @@ class FakeKite:
         self.packages = packages or {}
         self.number_calls: Counter = Counter()
         self.package_calls: Counter = Counter()
+        self.package_phones: dict[str, list[str]] = {}
 
     def available_numbers(self, country: str) -> list[dict]:
         self.number_calls[country] += 1
@@ -51,6 +54,7 @@ class FakeKite:
 
     def number_packages(self, country: str, phone_number: str) -> list[dict]:
         self.package_calls[country] += 1
+        self.package_phones.setdefault(country, []).append(phone_number)
         value = self.packages.get(country, [])
         if callable(value):
             return value(country, phone_number)
@@ -92,17 +96,27 @@ def test_dual_country_merged_grouped_with_per_country_packages_and_limit(
         params={"countries": "CA,US", "limit": 2})
     assert resp.status_code == 200, resp.text
     data = resp.json()["data"]
-    # limit 是每国上限：2 + 2
-    assert [item["country_code"] for item in data["items"]] == ["CA", "CA", "US", "US"]
+    # limit 是选号国每国上限（CA 2 条）；US 随机分配至多 1 个随机项
+    assert [item["country_code"] for item in data["items"]] == ["CA", "CA", "US"]
     assert data["items"][0]["phone_number"].startswith("1613555")
-    assert data["items"][2]["phone_number"].startswith("1212555")
-    # 每国独立套餐（取该国首号复用）
+    assert data["items"][0]["assignment"] == "selected"
+    us_item = data["items"][2]
+    assert us_item["phone_number"] == ""
+    assert us_item["phone_display"] == "随机分配"
+    assert us_item["assignment"] == "random"
+    assert us_item["buy_price"] == 1.0  # 首个候选的 buyPrice
+    # 候选号码绝不暴露给前端
+    assert "1212555" not in resp.text
+    # 每国独立套餐（取该国首号复用；US 首号只作内部占位查套餐）
     assert data["items"][0]["packages"][0]["id"] == "ca-pkg"
-    assert data["items"][2]["packages"][0]["id"] == "us-pkg"
+    assert us_item["packages"][0]["id"] == "us-pkg"
     assert kite.package_calls == Counter({"CA": 1, "US": 1})
+    assert kite.package_phones["US"] == ["12125550000"]
     assert data["countries"] == [
-        {"country_code": "CA", "count": 2, "error": None},
-        {"country_code": "US", "count": 2, "error": None},
+        {"country_code": "CA", "assignment": "selected",
+         "available_count": 3, "count": 2, "error": None},
+        {"country_code": "US", "assignment": "random",
+         "available_count": 3, "count": 1, "error": None},
     ]
     assert data["batch_id"] and data["fetched_at"]
 
@@ -136,8 +150,11 @@ def test_legacy_single_country_call_stays_compatible(admin_client, monkeypatch):
         item = data["items"][0]
         assert {"phone_number", "phone_display", "buy_price", "packages"} <= set(item)
         assert item["country_code"] == "CA"
+        assert item["assignment"] == "selected"
         assert item["packages"][0]["id"] == "ca-pkg"
-        assert data["countries"] == [{"country_code": "CA", "count": 2, "error": None}]
+        assert data["countries"] == [
+            {"country_code": "CA", "assignment": "selected",
+             "available_count": 2, "count": 2, "error": None}]
         assert data["batch_id"] and data["fetched_at"]
 
 
@@ -153,8 +170,11 @@ def test_single_country_failure_is_partial_not_fatal(admin_client, monkeypatch):
     assert resp.status_code == 200, resp.text
     data = resp.json()["data"]
     assert [item["country_code"] for item in data["items"]] == ["CA"]
-    assert data["countries"][0] == {"country_code": "CA", "count": 1, "error": None}
+    assert data["countries"][0] == {"country_code": "CA", "assignment": "selected",
+                                    "available_count": 1, "count": 1, "error": None}
     assert data["countries"][1]["country_code"] == "US"
+    assert data["countries"][1]["assignment"] == "random"
+    assert data["countries"][1]["available_count"] == 0
     assert data["countries"][1]["count"] == 0
     assert "us upstream down" in data["countries"][1]["error"]
 
@@ -260,3 +280,111 @@ def test_package_failure_keeps_items_with_empty_packages(admin_client, monkeypat
         params={"country": "CA"})
     assert resp.status_code == 200, resp.text
     assert resp.json()["data"]["items"][0]["packages"] == []
+
+
+def test_three_countries_ca_selected_us_au_random_grouped(admin_client, monkeypatch):
+    account_id = _make_account()
+    kite = FakeKite(
+        {"CA": _numbers("1613555", 2), "US": _numbers("1212555", 5),
+         "AU": _numbers("61412", 4)},
+        {"CA": _packages("ca-pkg", 2.0), "US": _packages("us-pkg", 3.0),
+         "AU": _packages("au-pkg", 4.0)},
+    )
+    _install(monkeypatch, kite)
+
+    resp = admin_client.get(
+        f"/api/admin/accounts/{account_id}/available-numbers",
+        params={"countries": "CA,US,AU"})
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    # CA 具体号码 + US/AU 各 1 个随机项，按请求顺序分组
+    assert [(i["country_code"], i["assignment"]) for i in data["items"]] == [
+        ("CA", "selected"), ("CA", "selected"),
+        ("US", "random"), ("AU", "random")]
+    for item in data["items"][2:]:
+        assert item["phone_number"] == ""
+        assert item["phone_display"] == "随机分配"
+    assert data["items"][3]["packages"][0]["id"] == "au-pkg"
+    # US/AU 候选号码不出现在响应任何位置
+    assert "1212555" not in resp.text and "61412" not in resp.text
+    assert data["countries"] == [
+        {"country_code": "CA", "assignment": "selected",
+         "available_count": 2, "count": 2, "error": None},
+        {"country_code": "US", "assignment": "random",
+         "available_count": 5, "count": 1, "error": None},
+        {"country_code": "AU", "assignment": "random",
+         "available_count": 4, "count": 1, "error": None},
+    ]
+
+
+def test_au_failure_is_partial_not_fatal(admin_client, monkeypatch):
+    account_id = _make_account()
+    kite = FakeKite(
+        {"CA": _numbers("1613555", 1), "US": _numbers("1212555", 2),
+         "AU": ApiError(500, "au upstream down")},
+        {"CA": _packages("ca-pkg", 2.0), "US": _packages("us-pkg", 3.0)},
+    )
+    _install(monkeypatch, kite)
+
+    resp = admin_client.get(
+        f"/api/admin/accounts/{account_id}/available-numbers",
+        params={"countries": "CA,US,AU"})
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert [i["country_code"] for i in data["items"]] == ["CA", "US"]
+    au_meta = data["countries"][2]
+    assert au_meta["country_code"] == "AU"
+    assert au_meta["assignment"] == "random"
+    assert au_meta["available_count"] == 0 and au_meta["count"] == 0
+    assert "au upstream down" in au_meta["error"]
+
+
+def test_random_country_without_candidates_uses_empty_phone_packages(
+        admin_client, monkeypatch):
+    account_id = _make_account()
+    kite = FakeKite(
+        {"AU": [], "US": []},
+        {"AU": [{"id": "au-pkg", "buyPrice": 5.0, "durationType": 1,
+                 "durationValue": 1},
+                {"id": "au-pkg-2", "buyPrice": 3.5, "durationType": 2,
+                 "durationValue": 3}],
+         "US": []},
+    )
+    _install(monkeypatch, kite)
+
+    resp = admin_client.get(
+        f"/api/admin/accounts/{account_id}/available-numbers",
+        params={"countries": "AU,US"})
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    # AU 无候选但空号查到套餐 → 仍给随机项，buy_price 取最低套餐价；
+    # US 无候选且无套餐 → 无 item（但不算 error）。
+    assert len(data["items"]) == 1
+    item = data["items"][0]
+    assert item["country_code"] == "AU" and item["assignment"] == "random"
+    assert item["phone_number"] == "" and item["phone_display"] == "随机分配"
+    assert item["buy_price"] == 3.5
+    assert kite.package_phones == {"AU": [""], "US": [""]}
+    assert data["countries"] == [
+        {"country_code": "AU", "assignment": "random",
+         "available_count": 0, "count": 1, "error": None},
+        {"country_code": "US", "assignment": "random",
+         "available_count": 0, "count": 0, "error": None},
+    ]
+
+
+def test_random_buy_price_falls_back_to_lowest_package(admin_client, monkeypatch):
+    account_id = _make_account()
+    kite = FakeKite(
+        {"AU": [{"phoneNumber": "61412345678"}]},  # 候选无 buyPrice
+        {"AU": _packages("au-pkg", 4.5)},
+    )
+    _install(monkeypatch, kite)
+
+    resp = admin_client.get(
+        f"/api/admin/accounts/{account_id}/available-numbers",
+        params={"countries": "AU"})
+    assert resp.status_code == 200, resp.text
+    item = resp.json()["data"]["items"][0]
+    assert item["buy_price"] == 4.5
+    assert "61412345678" not in resp.text

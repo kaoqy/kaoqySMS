@@ -20,8 +20,11 @@ const { readRetryAfter, refreshDeadline, cooldownSeconds } = loadPureModule('ref
 const { formatPhone } = loadPureModule('format')
 const { createVisibilityPoller } = loadPureModule('polling')
 const {
-  COUNTRY_OPTIONS, candidateKey, candidateMatches, countriesParam, countryLabel,
-  groupCandidates, normalizeCountries, pickDefaultCandidate, toggleCountry,
+  COUNTRIES, COUNTRY_OPTIONS, DEFAULT_SELECTED_COUNTRIES, RANDOM_SUMMARY,
+  assignmentForCountry, candidateAssignment, candidateKey, candidateMatches,
+  countriesParam, countryLabel, groupCandidates, isRandomCandidate,
+  isRandomCountry, normalizeCountries, orderPhoneNumber, pickDefaultCandidate,
+  toggleCountry,
 } = loadPureModule('candidates')
 
 const instant = Date.UTC(2026, 11, 12, 4, 0, 0)
@@ -115,6 +118,17 @@ test('NANP phone presentation keeps the country code and accepts legacy formatti
   assert.equal(formatPhone('+1 (613) 490-****'), '+1 (613) 490-****')
 })
 
+test('AU +61 presentation does not use NANP grouping', () => {
+  assert.equal(formatPhone('61412345678'), '+61 412 345 678')
+  assert.equal(formatPhone('', '+61 412345678'), '+61 412 345 678')
+  assert.equal(formatPhone('+61 412 345 678'), '+61 412 345 678')
+  assert.equal(formatPhone('61212345678'), '+61 2 1234 5678')
+  assert.equal(formatPhone('61398765432'), '+61 3 9876 5432')
+  assert.equal(formatPhone('+61 412 345 ****'), '+61 412 345 ****')
+  // 随机分配占位不被当成号码改写
+  assert.equal(formatPhone('', '随机分配'), '随机分配')
+})
+
 // Use the real route records and guard with in-memory history and SFC loader fixtures.
 // A browser/build still exercises the emitted chunks and actual component rendering.
 test('new route components compile and resolve with the expected role guards', async () => {
@@ -185,46 +199,98 @@ test('new route components compile and resolve with the expected role guards', a
   await go('/unmatched/test', 'notFound', '页面未找到')
 })
 
-test('CA/US selection defaults to both, keeps at least one, and stays in CA,US order', () => {
-  assert.deepEqual(normalizeCountries([]), ['CA', 'US'])
-  assert.deepEqual(normalizeCountries(['us', 'ca', 'CA', 'FR']), ['CA', 'US'])
-  assert.equal(countriesParam(['US', 'CA']), 'CA,US')
+test('CA/US/AU selection defaults to all three, keeps at least one, and stays in CA,US,AU order', () => {
+  assert.deepEqual(DEFAULT_SELECTED_COUNTRIES, ['CA', 'US', 'AU'])
+  assert.deepEqual(normalizeCountries([]), ['CA', 'US', 'AU'])
+  assert.deepEqual(normalizeCountries(['au', 'us', 'ca', 'CA', 'FR']), ['CA', 'US', 'AU'])
+  assert.deepEqual(normalizeCountries(['AU']), ['AU'])
+  assert.equal(countriesParam(['AU', 'US', 'CA']), 'CA,US,AU')
+  assert.equal(countriesParam(['AU', 'CA']), 'CA,AU')
   assert.equal(countriesParam(['US']), 'US')
-  assert.deepEqual(toggleCountry(['CA', 'US'], 'CA'), ['US'])
-  assert.deepEqual(toggleCountry(['US'], 'CA'), ['CA', 'US'])
-  assert.deepEqual(toggleCountry(['US'], 'US'), ['US']) // 至少选一
+  assert.deepEqual(toggleCountry(['CA', 'US', 'AU'], 'CA'), ['US', 'AU'])
+  assert.deepEqual(toggleCountry(['US', 'AU'], 'CA'), ['CA', 'US', 'AU'])
+  assert.deepEqual(toggleCountry(['AU'], 'AU'), ['AU']) // 至少选一
   assert.deepEqual(toggleCountry(['CA'], 'FR'), ['CA'])
+  assert.deepEqual(COUNTRIES.map(c => [c.code, c.name, c.english, c.assignment]), [
+    ['CA', '加拿大', 'Canada', 'selected'],
+    ['US', '美国', 'United States', 'random'],
+    ['AU', '澳大利亚', 'Australia', 'random'],
+  ])
+  // Accounts 添加/注册下拉共用 COUNTRY_OPTIONS，自动含 AU
   assert.deepEqual(COUNTRY_OPTIONS, [
     { label: '加拿大 CA', value: 'CA' },
     { label: '美国 US', value: 'US' },
+    { label: '澳大利亚 AU', value: 'AU' },
   ])
+  assert.equal(countryLabel('au'), '澳大利亚 AU')
   assert.equal(countryLabel('us'), '美国 US')
   assert.equal(countryLabel('GB'), 'GB') // 未知国家不误标
+  assert.equal(isRandomCountry('CA'), false)
+  assert.equal(isRandomCountry('US'), true)
+  assert.equal(isRandomCountry('au'), true)
+  assert.equal(isRandomCountry('GB'), false)
+  assert.equal(assignmentForCountry('AU'), 'random')
+  assert.equal(assignmentForCountry('GB'), undefined)
 })
 
-test('candidate grouping shows both countries, partial errors, and zero-count groups', () => {
+test('random assignment semantics: empty phone, order payload, and keys do not collide', () => {
+  const ca = { phone_number: '16135550142', phone_display: '+1 6135550142', country_code: 'CA', assignment: 'selected' }
+  const us = { phone_number: '', phone_display: '随机分配', country_code: 'US', assignment: 'random' }
+  const au = { phone_number: '', phone_display: '随机分配', country_code: 'AU', assignment: 'random' }
+  assert.equal(candidateAssignment(ca), 'selected')
+  assert.equal(candidateAssignment(us), 'random')
+  assert.equal(isRandomCandidate(au), true)
+  assert.equal(isRandomCandidate(ca), false)
+  // 下单：随机传空字符串，CA 传具体号码
+  assert.equal(orderPhoneNumber(us), '')
+  assert.equal(orderPhoneNumber(au), '')
+  assert.equal(orderPhoneNumber(ca), '16135550142')
+  // US/AU 随机项号码同为空，key 仍不撞；与具体号码也不撞
+  assert.notEqual(candidateKey(us), candidateKey(au))
+  assert.notEqual(candidateKey(us), candidateKey(ca))
+  assert.equal(candidateKey(us), 'US:random:random')
+  assert.equal(candidateKey(au), 'AU:random:random')
+  // 缺 assignment 时：空号码视为随机，有具体号码视为挑选（兼容旧后端）
+  assert.equal(candidateAssignment({ phone_number: '', country_code: 'AU' }), 'random')
+  assert.equal(candidateAssignment({ phone_number: '12125550184', country_code: 'US' }), 'selected')
+  assert.equal(orderPhoneNumber({ phone_number: '12125550184', country_code: 'US' }), '12125550184')
+  assert.equal(RANDOM_SUMMARY, '随机分配（支付后确认）')
+})
+
+test('candidate grouping keeps CA/US/AU, random batches, partial errors, and zero-count groups', () => {
   const items = [
-    { phone_number: '16135550142', phone_display: '+1 6135550142', country_code: 'CA' },
-    { phone_number: '12125550184', phone_display: '+1 2125550184', country_code: 'US' },
-    { phone_number: '14165550117', phone_display: '+1 4165550117', country_code: 'ca' },
+    { phone_number: '16135550142', phone_display: '+1 6135550142', country_code: 'CA', assignment: 'selected' },
+    { phone_number: '', phone_display: '随机分配', country_code: 'US', assignment: 'random' },
+    { phone_number: '14165550117', phone_display: '+1 4165550117', country_code: 'ca', assignment: 'selected' },
+    { phone_number: '', phone_display: '随机分配', country_code: 'AU', assignment: 'random' },
   ]
   const groups = groupCandidates(items, [
-    { country_code: 'CA', count: 2, error: null },
-    { country_code: 'US', count: 1, error: null },
-  ], ['CA', 'US'])
-  assert.deepEqual(groups.map(g => [g.code, g.name, g.total, g.items.length, g.error]), [
-    ['CA', '加拿大', 2, 2, null],
-    ['US', '美国', 1, 1, null],
+    { country_code: 'CA', count: 2, assignment: 'selected', error: null },
+    { country_code: 'US', count: 1, available_count: 37, assignment: 'random', error: null },
+    { country_code: 'AU', count: 1, available_count: 12, assignment: 'random', error: null },
+  ], ['CA', 'US', 'AU'])
+  assert.deepEqual(groups.map(g => [g.code, g.name, g.assignment, g.total, g.availableCount, g.items.length, g.error]), [
+    ['CA', '加拿大', 'selected', 2, null, 2, null],
+    ['US', '美国', 'random', 1, 37, 1, null],
+    ['AU', '澳大利亚', 'random', 1, 12, 1, null],
   ])
-  // partial：US 失败时 CA 号码保留，US 组头带错误
-  const partial = groupCandidates(items.slice(0, 1), [
-    { country_code: 'CA', count: 1, error: null },
-    { country_code: 'US', count: 0, error: '上游超时' },
-  ], ['CA', 'US'])
+  // partial：AU 失败时 CA/US 保留，AU 组头带错误且仍标随机
+  const partial = groupCandidates(items.slice(0, 2), [
+    { country_code: 'CA', count: 1, assignment: 'selected', error: null },
+    { country_code: 'US', count: 1, assignment: 'random', error: null },
+    { country_code: 'AU', count: 0, assignment: 'random', error: '上游超时' },
+  ], ['CA', 'US', 'AU'])
   assert.equal(partial[0].items.length, 1)
-  assert.deepEqual([partial[1].total, partial[1].items.length, partial[1].error], [0, 0, '上游超时'])
-  // 单选时不出现另一国组；后端多返回的国家不丢弃
-  assert.deepEqual(groupCandidates(items, null, ['US']).map(g => g.code), ['US', 'CA'])
+  assert.equal(partial[1].items.length, 1)
+  assert.deepEqual([partial[2].total, partial[2].items.length, partial[2].assignment, partial[2].error],
+    [0, 0, 'random', '上游超时'])
+  // 无批次信息时按候选项/国家语义推断分配方式
+  const inferred = groupCandidates(items, null, ['CA', 'US', 'AU'])
+  assert.deepEqual(inferred.map(g => g.assignment), ['selected', 'random', 'random'])
+  assert.deepEqual(groupCandidates([], null, ['US', 'AU']).map(g => [g.code, g.assignment, g.total]),
+    [['US', 'random', 0], ['AU', 'random', 0]])
+  // 单选时不出现其余国家组；后端多返回的国家不丢弃
+  assert.deepEqual(groupCandidates(items, null, ['AU']).map(g => g.code), ['AU', 'CA', 'US'])
   assert.deepEqual(groupCandidates([], null, ['CA']).map(g => [g.code, g.total]), [['CA', 0]])
 })
 
@@ -244,4 +310,22 @@ test('candidate filter matches number digits and country code/name together', ()
   assert.equal(pickDefaultCandidate([ca, us], c => c.country_code === 'US'), us)
   assert.equal(pickDefaultCandidate([ca, us], () => false), ca)
   assert.equal(pickDefaultCandidate([], () => true), undefined)
+})
+
+test('candidate filter matches AU names and random assignment', () => {
+  const ca = { phone_number: '16135550142', phone_display: '+1 (613) 555-0142', country_code: 'CA', assignment: 'selected' }
+  const us = { phone_number: '', phone_display: '随机分配', country_code: 'US', assignment: 'random' }
+  const au = { phone_number: '', phone_display: '随机分配', country_code: 'AU', assignment: 'random' }
+  for (const q of ['AU', 'au', '澳大利亚', '澳洲', 'australia', '随机', '随机分配', 'random', 'AU 随机', '澳大利亚 随机']) {
+    assert.equal(candidateMatches(au, q), true, q)
+  }
+  assert.equal(candidateMatches(us, '随机'), true)
+  assert.equal(candidateMatches(us, '美国 随机'), true)
+  assert.equal(candidateMatches(ca, '随机'), false)
+  assert.equal(candidateMatches(ca, '澳大利亚'), false)
+  assert.equal(candidateMatches(au, '613'), false)
+  const randomOnly = groupCandidates([ca, us, au], null, ['CA', 'US', 'AU'], '随机')
+  assert.deepEqual(randomOnly.map(g => [g.code, g.items.length]), [['CA', 0], ['US', 1], ['AU', 1]])
+  const auOnly = groupCandidates([ca, us, au], null, ['CA', 'US', 'AU'], '澳大利亚')
+  assert.deepEqual(auOnly.map(g => [g.code, g.items.length]), [['CA', 0], ['US', 0], ['AU', 1]])
 })

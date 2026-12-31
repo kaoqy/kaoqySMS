@@ -42,10 +42,17 @@ def create_order(body: OrderIn, request: Request, db: Session = Depends(get_db),
         result = order_service.create_order(db, account, body.phone_number, body.country,
                                             body.package_id, body.pay_method_id)
     except order_service.OrderError as exc:
-        fail(400 if exc.code in ("9105", "9108", "9116") else 502, exc.code, exc.message)
+        # VALIDATION：选号国（CA 等）空号码；NO_AVAILABLE_NUMBER：随机国
+        # 无候选可占位。其余沿用旧映射（业务冲突 400、上游失败 502）。
+        status = {"VALIDATION": 422, "NO_AVAILABLE_NUMBER": 409}.get(
+            exc.code, 400 if exc.code in ("9105", "9108", "9116") else 502)
+        fail(status, exc.code, exc.message)
     audit(db, actor=f"admin:{admin.username}", action="order_create",
           target_type="order", target_id=result["order_no"],
-          payload={"phone": body.phone_number, "package": body.package_id},
+          payload={"phone": result.get("phone_number"),
+                   "country": result.get("country_code") or body.country,
+                   "assignment": result.get("assignment"),
+                   "package": body.package_id},
           ip=request.client.host if request.client else None)
     return {"ok": True, "data": result}
 

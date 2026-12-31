@@ -342,7 +342,9 @@ onMounted(load)
 @container (max-width: 650px) {
   .order-columns { display: none; }
   .orders-list { border-top: 1px solid var(--line); }
-  .orders-sheet { --order-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .orders-sheet { --order-columns: minmax(0, 1.4fr) minmax(0, .6fr); }
+  .order-link { font-size: var(--fs-15, 15px); white-space: nowrap; }
+  .order-no { white-space: nowrap; }
   .order-status { justify-self: end; }
   .order-times { justify-self: end; }
   .row-actions { border-top: 1px solid var(--line); padding-top: 7px; }

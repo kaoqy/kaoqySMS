@@ -22,6 +22,7 @@ from ..models import Account, Number, NumberStatus, Order, OrderStatus
 from . import account_ops, settings_store
 from . import sms as sms_service
 from .kitesim import ApiError, KitesimService, alipay_form, alipay_url
+from .phone import assignment_for_country, format_phone_display, normalize_country
 
 log = logging.getLogger("kaoqysms.order")
 
@@ -53,17 +54,53 @@ def _kite(db: Session, account: Account) -> KitesimService:
     return kite
 
 
-def create_order(db: Session, account: Account, phone_number: str, country: str = "CA",
+def create_order(db: Session, account: Account, phone_number: str | None = "",
+                 country: str = "CA",
                  package_id: str | None = None, pay_method_id: int | None = None,
                  ) -> dict:
+    """下单。CA 等选号国必须传具体号码；US/AU 上游随机分配，可传空号。
+
+    随机国空号时内部拉候选、取首个作上游 ``phoneNumber`` 占位（buy
+    接口要求该字段）；实际号码以 buy 响应为准，其次订单详情，最后
+    占位号。旧调用带具体号码下 US/AU 单仍兼容（该号作占位）。
+    """
+    country = normalize_country(country) or "CA"
+    phone_number = str(phone_number or "").strip()
+    assignment = assignment_for_country(country)
+    if not phone_number and assignment != "random":
+        raise OrderError(
+            "VALIDATION",
+            f"{country} 为选号下单，phone_number 不能为空，请先选择具体号码")
     if account.status != "active":
         raise OrderError("ACCOUNT_DISABLED", "账号不可用，请先重新登录或启用")
 
     kite = _kite(db, account)
 
-    packages = kite.number_packages(country, phone_number)
+    # placeholder 是实际传给上游套餐/buy 的号码；随机国空号时取候选首号。
+    placeholder = phone_number
+    if assignment == "random" and not placeholder:
+        try:
+            candidates = kite.available_numbers(country) or []
+        except ApiError as exc:
+            raise OrderError(str(exc.code),
+                             UPSTREAM_HINTS.get(str(exc.code), exc.message)) from exc
+        rows = [row for row in candidates
+                if isinstance(row, dict) and row.get("phoneNumber")] \
+            if isinstance(candidates, list) else []
+        placeholder = str(rows[0]["phoneNumber"]) if rows else ""
+
+    try:
+        # 无候选时 placeholder 为空：套餐用空号查（实测可查），随后明确报错。
+        packages = kite.number_packages(country, placeholder)
+    except ApiError as exc:
+        raise OrderError(str(exc.code),
+                         UPSTREAM_HINTS.get(str(exc.code), exc.message)) from exc
     if not packages:
         raise OrderError("NO_PACKAGE", "该号码没有可买套餐")
+    if not placeholder:
+        raise OrderError(
+            "NO_AVAILABLE_NUMBER",
+            f"上游暂无可随机分配的 {country} 号码，请稍后重试")
     pkg = None
     if package_id:
         pkg = next((p for p in packages if str(p["id"]) == str(package_id)), None)
@@ -71,16 +108,23 @@ def create_order(db: Session, account: Account, phone_number: str, country: str 
         pkg = min(packages, key=lambda p: float(p.get("buyPrice") or 0))
 
     try:
-        upstream = kite.buy_number(country, phone_number, str(pkg["id"]))
+        upstream = kite.buy_number(country, placeholder, str(pkg["id"]))
     except ApiError as exc:
         raise OrderError(str(exc.code), UPSTREAM_HINTS.get(str(exc.code), exc.message)) from exc
 
     order_no = upstream["orderNo"]
     detail = kite.order_detail(order_no) or {}
 
+    # 随机分配的实际号码：buy 响应优先，其次订单详情，最后占位号。
+    actual_phone = str(upstream.get("phoneNumber") or "").strip() \
+        or str(detail.get("phoneNumber") or "").strip() or placeholder
+    actual_country = normalize_country(
+        upstream.get("countryCode") or detail.get("countryCode")) or country
+
     number = Number(
-        account_id=account.id, country_code=country, phone_number=phone_number,
-        phone_display=f"+{phone_number[0]} {phone_number[1:]}",
+        account_id=account.id, country_code=actual_country,
+        phone_number=actual_phone,
+        phone_display=format_phone_display(actual_phone, actual_country),
         order_no=order_no, order_id=detail.get("id"), package_id=str(pkg["id"]),
         status=NumberStatus.unpaid.value,
     )
@@ -110,7 +154,7 @@ def create_order(db: Session, account: Account, phone_number: str, country: str 
     form = alipay_form(pay_info)
 
     order = Order(
-        account_id=account.id, number_id=number.id, phone_number=phone_number,
+        account_id=account.id, number_id=number.id, phone_number=actual_phone,
         order_no=order_no, order_id=detail.get("id"), package_id=str(pkg["id"]),
         amount=float(upstream.get("paidAmount") or 0), currency="USD",
         pay_method_id=method_id, pay_url=url, pay_form_html=form,
@@ -124,14 +168,17 @@ def create_order(db: Session, account: Account, phone_number: str, country: str 
     )
     db.add(order)
     db.commit()
-    log.info("下单成功 order=%s phone=%s", order_no, phone_number)
+    log.info("下单成功 order=%s phone=%s assignment=%s",
+             order_no, actual_phone, assignment)
 
     return {
         "order_no": order_no,
         "order_id": detail.get("id"),
         "number_id": number.id,
-        "phone_number": phone_number,
+        "phone_number": actual_phone,
         "phone_display": number.phone_display,
+        "country_code": actual_country,
+        "assignment": assignment,
         "paid_amount": order.amount,
         "currency": order.currency,
         "channel_amount": order.channel_amount,
@@ -220,10 +267,16 @@ def _activate_number(db: Session, order: Order, detail: dict) -> Number:
     if number is None:
         number = (db.query(Number).populate_existing()
                   .filter(Number.order_no == order.order_no).first())
+    # 随机分配（US/AU）支付后才确认实际号码：详情带 phoneNumber /
+    # countryCode 且与下单占位不同时，以详情为准同步 Number 与 Order。
+    detail_phone = str(detail.get("phoneNumber") or "").strip()
+    detail_country = normalize_country(detail.get("countryCode"))
     if number is None:
-        number = Number(account_id=order.account_id, country_code="CA",
+        country_code = detail_country or "CA"
+        number = Number(account_id=order.account_id, country_code=country_code,
                         phone_number=order.phone_number,
-                        phone_display=f"+{order.phone_number[0]} {order.phone_number[1:]}",
+                        phone_display=format_phone_display(order.phone_number,
+                                                           country_code),
                         order_no=order.order_no)
         db.add(number)
     current = storage_time(number.expire_at) if number.expire_at is not None else None
@@ -231,6 +284,15 @@ def _activate_number(db: Session, order: Order, detail: dict) -> Number:
     if can_update:
         candidate = service_expiry(detail)
         same_order = number.order_no in (None, order.order_no)
+        if same_order and (detail_phone or detail_country):
+            # 续费订单（same_order 为假）不改号码身份，避免详情异常串号。
+            if detail_phone:
+                number.phone_number = detail_phone
+                order.phone_number = detail_phone
+            if detail_country:
+                number.country_code = detail_country
+            number.phone_display = format_phone_display(number.phone_number,
+                                                        number.country_code)
         initial = number.status in (None, NumberStatus.selected.value, NumberStatus.unpaid.value)
         extends = candidate is not None and (current is None or candidate > current)
         if initial and same_order:
@@ -365,6 +427,9 @@ def _paid_payload(order: Order, number: Number | None, detail: dict | None = Non
             "id": number.id if number else None,
             "phone_number": number.phone_number if number else order.phone_number,
             "phone_display": number.phone_display if number else None,
+            "country_code": number.country_code if number else None,
+            "assignment": assignment_for_country(number.country_code)
+            if number else None,
             "status": number.effective_status(now) if number else None,
             **(number.validity(now) if number else expiry_fields(None, now)),
             "is_public": number.is_public if number else None,
