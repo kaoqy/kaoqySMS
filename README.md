@@ -65,7 +65,7 @@ curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/install.sh | KA
 curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/update.sh | bash
 ```
 
-钉版本更新：`... | KAOQYSMS_TAG=0.2.1 bash`。升级前仍建议手动备份整个 `data/` 目录（尤其是 `data/instance.json` 密钥文件，损坏或丢失会导致历史加密字段无法解密）。
+脚本会自动检测安装位置（当前目录、运行中的容器、常见目录），装在非默认目录也可直接跑；检测不到时用 `KAOQYSMS_DIR=/你的/安装目录` 指定。钉版本更新：`... | KAOQYSMS_TAG=0.2.1 bash`。升级前仍建议手动备份整个 `data/` 目录（尤其是 `data/instance.json` 密钥文件，损坏或丢失会导致历史加密字段无法解密）。
 
 ## 一键卸载
 
@@ -75,7 +75,7 @@ curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/update.sh | bas
 curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/uninstall.sh | bash
 ```
 
-彻底删除（含数据，不可恢复）或同时删镜像：
+同样会自动检测安装位置，装在非默认目录也可直接跑；检测不到时用 `KAOQYSMS_DIR=/你的/安装目录` 指定。彻底删除（含数据，不可恢复）或同时删镜像：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/uninstall.sh | KAOQYSMS_PURGE=1 KAOQYSMS_REMOVE_IMAGE=1 bash
@@ -92,7 +92,7 @@ docker compose ps             # 状态
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `KAOQYSMS_DIR` | `~/kaoqysms` | 安装目录（数据在 `$KAOQYSMS_DIR/data`，备份这个目录即可） |
+| `KAOQYSMS_DIR` | 安装默认 `~/kaoqysms`；更新/卸载自动检测 | 安装目录（数据在 `$KAOQYSMS_DIR/data`，备份这个目录即可） |
 | `KAOQYSMS_PORT` | `8000` | 宿主端口（仅安装时） |
 | `KAOQYSMS_TAG` | `latest` | 镜像 tag，可钉版本如 `0.2.1` |
 | `KAOQYSMS_IMAGE` | `ghcr.io/kaoqy/kaoqysms:<tag>` | 完全自定义镜像地址 |

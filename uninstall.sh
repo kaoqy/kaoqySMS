@@ -2,18 +2,93 @@
 # kaoqySMS 一键卸载：停并删除容器与 compose 配置，默认保留数据目录
 #   curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/uninstall.sh | bash
 # 可选环境变量：
-#   KAOQYSMS_DIR           安装目录（默认 ~/kaoqysms）
+#   KAOQYSMS_DIR           安装目录（不设则自动检测：当前目录/容器/常见位置）
 #   KAOQYSMS_PURGE=1       连数据目录一起彻底删除（不可恢复，默认不删）
 #   KAOQYSMS_REMOVE_IMAGE=1  同时删除本地镜像（默认保留）
 set -euo pipefail
 
-DIR="${KAOQYSMS_DIR:-$HOME/kaoqysms}"
+SCRIPT_NAME="uninstall.sh"
+DIR="${KAOQYSMS_DIR:-}"
 PURGE="${KAOQYSMS_PURGE:-0}"
 REMOVE_IMAGE="${KAOQYSMS_REMOVE_IMAGE:-0}"
 
 say()  { printf '\033[1;36m%s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33m%s\033[0m\n' "$*"; }
 die()  { printf '\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
+
+# ---- 安装目录自动探测（未设 KAOQYSMS_DIR 时）----
+# 优先级：当前目录/父级 compose > kaoqysms 容器 label/挂载 > 常见位置。
+# 多个候选：交互终端让用户选；非交互取容器 label 指向的目录。
+_is_install_dir() {
+  [ -f "$1/docker-compose.yml" ] && grep -q 'kaoqysms' "$1/docker-compose.yml" 2>/dev/null
+}
+detect_install_dir() {
+  local candidates=() label_dir="" d p
+  _add_candidate() {
+    local c="$1" x
+    [ -n "$c" ] && [ -d "$c" ] || return 0
+    for x in ${candidates[@]+"${candidates[@]}"}; do [ "$x" = "$c" ] && return 0; done
+    candidates+=("$c")
+  }
+  # a) 当前目录及其父级
+  p="$PWD"
+  while :; do
+    _is_install_dir "$p" && _add_candidate "$p"
+    [ "$p" = "/" ] && break
+    p="$(dirname "$p")"
+  done
+  # b) kaoqysms 容器：compose working_dir label，其次 /data 挂载源的父目录
+  if command -v docker >/dev/null 2>&1; then
+    label_dir="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' kaoqysms 2>/dev/null || true)"
+    [ "$label_dir" = "<no value>" ] && label_dir=""
+    if [ -z "$label_dir" ]; then
+      local mount_src
+      mount_src="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' kaoqysms 2>/dev/null || true)"
+      [ -n "$mount_src" ] && label_dir="$(dirname "$mount_src")"
+    fi
+    _add_candidate "$label_dir"
+  fi
+  # c) 常见位置 + $HOME 下一层
+  for d in "$HOME/kaoqysms" /opt/kaoqysms /srv/kaoqysms /root/kaoqysms; do
+    _is_install_dir "$d" && _add_candidate "$d"
+  done
+  for d in "$HOME"/*/; do
+    d="${d%/}"
+    _is_install_dir "$d" && _add_candidate "$d"
+  done
+
+  if [ "${#candidates[@]}" -eq 0 ]; then
+    die "检测不到 kaoqySMS 安装目录。请确认已安装，或手动指定目录后重试：
+  curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/${SCRIPT_NAME} | KAOQYSMS_DIR=/你的/安装目录 bash"
+  fi
+  if [ "${#candidates[@]}" -eq 1 ]; then
+    DIR="${candidates[0]}"
+  elif [ "${KAOQYSMS_NONINTERACTIVE:-0}" != "1" ] && [ -r /dev/tty ] && [ -w /dev/tty ]; then
+    {
+      echo "检测到多个 kaoqySMS 安装目录，请选择："
+      local i=1
+      for d in "${candidates[@]}"; do echo "  $i) $d"; i=$((i+1)); done
+      printf '输入序号 [1]: '
+    } > /dev/tty
+    local choice=""
+    read -r choice < /dev/tty || choice=""
+    case "$choice" in
+      ''|*[!0-9]*) DIR="${candidates[0]}" ;;
+      *) if [ "$choice" -ge 1 ] && [ "$choice" -le "${#candidates[@]}" ]; then
+           DIR="${candidates[$((choice-1))]}"
+         else DIR="${candidates[0]}"; fi ;;
+    esac
+  elif [ -n "$label_dir" ] && [ -d "$label_dir" ]; then
+    DIR="$label_dir"
+    warn "检测到多个安装目录（${candidates[*]}），非交互模式使用容器指向的：$DIR"
+  else
+    DIR="${candidates[0]}"
+    warn "检测到多个安装目录（${candidates[*]}），非交互模式使用：$DIR"
+  fi
+  say "→ 检测到安装目录：$DIR"
+}
+
+[ -n "$DIR" ] || detect_install_dir
 
 # 安全护栏：拒绝把系统目录/家目录本身当安装目录删
 case "$DIR" in

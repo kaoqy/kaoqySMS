@@ -27,6 +27,14 @@ else
   die "没有找到 docker compose 插件，请升级 Docker（需要 compose v2）"
 fi
 
+# 已有容器装在别处时提示，避免重复安装冲突
+if [ -z "${KAOQYSMS_DIR:-}" ]; then
+  EXISTING="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' kaoqysms 2>/dev/null || true)"
+  if [ -n "$EXISTING" ] && [ "$EXISTING" != "<no value>" ] && [ "$EXISTING" != "$DIR" ]; then
+    die "检测到 kaoqySMS 已安装在 $EXISTING。更新请跑 update.sh（会自动检测该目录）；确要在 $DIR 新装请显式指定：KAOQYSMS_DIR=$DIR bash install.sh"
+  fi
+fi
+
 say "→ 安装目录：$DIR"
 mkdir -p "$DIR/data"
 cd "$DIR"
