@@ -404,7 +404,7 @@ onUnmounted(() => { alive = false; poller?.stop(); poller = undefined })
 .inbox { display: grid; gap: 12px; }
 .inbox-head h2 { margin: 2px 0 4px; }
 .inbox-preferences { border-block: 1px solid var(--line); padding: 7px 0; }
-.auto-refresh { min-height: 32px; }
+.auto-refresh { min-height: var(--touch); }
 .poll-error { overflow-wrap: anywhere; }
 .poll-error svg { flex-shrink: 0; }
 .sms-error { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg, 12px); }

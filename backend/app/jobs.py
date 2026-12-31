@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import logging
 import os
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import timedelta
 from threading import Lock
 
@@ -19,6 +21,11 @@ from .services import sms as sms_service
 log = logging.getLogger("kaoqysms.jobs")
 _scheduler: BackgroundScheduler | None = None
 _lifecycle_lock = Lock()
+# 订单轮询编排上限：单轮最旧优先取 20 单，至多 4 个 worker 并行。
+_ORDER_BATCH = 20
+_ORDER_WORKERS = 4
+# 定时轮询与手动 run_job 共用同一把非阻塞锁，避免同一批订单被重复检查。
+_order_lock = Lock()
 
 
 def _queue_sms(sched: BackgroundScheduler) -> None:
@@ -44,22 +51,53 @@ def _sms_job(sched: BackgroundScheduler) -> None:
                 _queue_sms(sched)
 
 
-def _order_job() -> None:
+def _check_one_order(order_no: str) -> None:
+    """每订单独立 session，避免并行 worker 共享同一 SQLAlchemy session。"""
+    with session_scope() as db:
+        order_service.check_paid(db, order_no)
+
+
+def _order_job() -> dict:
+    """单轮最旧优先处理至多 20 个待支付订单，4 worker 有界并行、失败隔离。
+
+    手动 run_job 与定时触发共用非阻塞锁：已有一轮在跑时直接跳过，
+    不排队、不重复检查同一批订单。返回本轮统计供日志/测试使用。
+    """
+    if not _order_lock.acquire(blocking=False):
+        log.debug("order_watcher 已在运行，跳过本轮")
+        return {"processed": 0, "failed": 0, "skipped": True}
+    started = time.monotonic()
+    processed = failed = 0
     try:
         with session_scope() as db:
             from .models import Order, OrderStatus
 
-            pending = (db.query(Order)
-                       .filter(Order.status.in_([OrderStatus.created.value,
-                                                 OrderStatus.pending.value]))
-                       .limit(20).all())
-            for order in pending:
-                try:
-                    order_service.check_paid(db, order.order_no)
-                except Exception as exc:
-                    log.warning("订单轮询失败 %s: %s", order.order_no, exc)
+            order_nos = [row[0] for row in
+                         db.query(Order.order_no)
+                         .filter(Order.status.in_([OrderStatus.created.value,
+                                                   OrderStatus.pending.value]))
+                         .order_by(Order.created_at.asc(), Order.id.asc())
+                         .limit(_ORDER_BATCH).all()]
+            db.rollback()  # 不在上游 I/O 期间持有候选列表的读快照。
+        if order_nos:
+            with ThreadPoolExecutor(max_workers=min(_ORDER_WORKERS, len(order_nos)),
+                                    thread_name_prefix="order-watch") as pool:
+                futures = {pool.submit(_check_one_order, order_no): order_no
+                           for order_no in order_nos}
+                for future in as_completed(futures):
+                    try:
+                        future.result()
+                        processed += 1
+                    except Exception as exc:
+                        failed += 1
+                        log.warning("订单轮询失败 %s: %s", futures[future], exc)
     except Exception as exc:
         log.exception("order_watcher 异常: %s", exc)
+    finally:
+        _order_lock.release()
+        log.info("订单轮询完成 处理=%s 失败=%s 耗时=%.2fs",
+                 processed, failed, time.monotonic() - started)
+    return {"processed": processed, "failed": failed, "skipped": False}
 
 
 def _keepalive_job() -> None:

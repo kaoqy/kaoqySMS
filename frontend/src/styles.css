@@ -1,6 +1,11 @@
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #app { min-height: 100%; }
-html { background: var(--bg); }
+html {
+  background: var(--bg);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scrollbar-gutter: stable;
+}
 body {
   margin: 0;
   min-height: 100vh;
@@ -8,16 +13,28 @@ body {
   color: var(--ink-1);
   font: var(--fs-14)/var(--lh-base) var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  /* 兜底防横向溢出；clip 不破坏 sticky 侧栏/表头。 */
+  overflow-x: clip;
 }
 html:has(dialog[open]) { overflow: hidden; }
 h1, h2, h3, h4, h5, p, figure, dl, dd { margin: 0; }
 ul, ol { margin: 0; padding: 0; list-style: none; }
 a { color: inherit; text-decoration: none; }
 button, input, select, textarea { font: inherit; }
-img, svg { display: block; }
+img, svg, video { display: block; max-width: 100%; }
+img, video { height: auto; }
 svg { flex-shrink: 0; }
 ::selection { color: var(--ink-1); background: var(--acc-soft); }
 :focus-visible { outline: 2px solid var(--focus-color, var(--acc)); outline-offset: 3px; }
+/* 程序化聚焦的标题/容器（tabindex=-1）不画焦点框，避免跳转后出现描边。 */
+[tabindex='-1']:focus { outline: none; }
+::placeholder { color: var(--ink-3); opacity: 1; }
+input[type='checkbox'], input[type='radio'] {
+  width: 18px; height: 18px; flex: none; margin: 0; accent-color: var(--acc); cursor: pointer;
+}
+input[type='checkbox']:disabled, input[type='radio']:disabled { cursor: not-allowed; }
+button:disabled, select:disabled, input:disabled, textarea:disabled { cursor: not-allowed; }
+summary { cursor: pointer; }
 
 .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .muted { color: var(--ink-2); }
@@ -63,9 +80,12 @@ svg { flex-shrink: 0; }
   border-radius: var(--r-sm);
 }
 .divider { height: 1px; border: 0; margin: var(--sp-4) 0; background: var(--line); }
+.truncate { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.break-anywhere { overflow-wrap: anywhere; }
+.text-balance { text-wrap: balance; }
 
 .card { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); }
-.panel { padding: var(--sp-5); }
+.panel { padding: var(--card-pad); }
 .card-hover { transition: border-color var(--t); }
 .card-hover:hover, .edge-glow { border-color: var(--acc-line); }
 .pill, .chip {
@@ -96,8 +116,9 @@ svg { flex-shrink: 0; }
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: 44px;
+  min-height: var(--touch);
   padding: 7px 14px;
+  overflow-wrap: anywhere;
   border: 1px solid transparent;
   border-radius: var(--r-sm);
   background: transparent;
@@ -119,10 +140,11 @@ svg { flex-shrink: 0; }
 .btn-danger { background: var(--bad-soft); color: var(--bad); border-color: var(--bad); }
 .btn-danger:not(:disabled):hover { background: var(--bad); color: var(--on-bad); }
 .btn:disabled, .btn[aria-disabled='true'] { opacity: .62; cursor: not-allowed; }
-.btn-sm { padding-inline: 10px; font-size: var(--fs-12); }
+.btn-sm { min-height: 40px; padding-inline: 10px; font-size: var(--fs-12); }
+@media (pointer: coarse) { .btn-sm { min-height: var(--touch); } }
 .btn-lg { min-height: 48px; padding-inline: 18px; font-size: var(--fs-14); }
 .btn-block { width: 100%; }
-.btn-icon { width: 44px; min-width: 44px; padding-inline: 0; flex: none; }
+.btn-icon { width: var(--touch); min-width: var(--touch); padding-inline: 0; flex: none; }
 .spin {
   display: inline-block;
   width: 14px;
@@ -136,6 +158,28 @@ svg { flex-shrink: 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* 表单原语（各管理页共用，避免每页各写一份密度/断点）。 */
+.form-field { display: grid; gap: 5px; min-width: 0; }
+.form-field > :is(span, label) { color: var(--ink-2); font-weight: var(--fw-semibold); font-size: var(--fs-13); }
+.form-hint { color: var(--ink-3); font-size: var(--fs-12); line-height: var(--lh-snug); overflow-wrap: anywhere; }
+.field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; min-width: 0; }
+.form-actions {
+  display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px;
+  padding-top: 12px; border-top: 1px solid var(--line);
+}
+.form-select {
+  width: 100%; min-width: 0; min-height: var(--control-h); padding: 7px 11px;
+  border: 1px solid var(--control-line); border-radius: var(--r-sm);
+  background: var(--surface); color: var(--ink-1); font-size: var(--fs-13);
+  text-overflow: ellipsis;
+}
+.form-select:hover:not(:disabled) { border-color: var(--acc); }
+.form-select:focus-visible { outline: none; border-color: var(--acc); box-shadow: var(--sh-focus); }
+.form-select:disabled { opacity: .6; }
+@media (max-width: 520px) {
+  .field-grid { grid-template-columns: minmax(0, 1fr); }
+  .form-actions > .btn { flex: 1 1 auto; }
+}
 .field-label { color: var(--ink-1); font-size: var(--fs-13); font-weight: var(--fw-semibold); }
 .field-hint { color: var(--ink-3); font-size: var(--fs-12); line-height: var(--lh-snug); }
 .notice {
@@ -189,11 +233,23 @@ svg { flex-shrink: 0; }
 .modal-head p { color: var(--ink-3); font-size: var(--fs-12); margin-top: 4px; }
 .modal-body { padding: 18px clamp(14px, 4vw, 22px); display: flex; flex-direction: column; gap: var(--sp-4); overflow: auto; }
 .modal-foot { flex-wrap: wrap; justify-content: flex-end; border-top: 1px solid var(--line); background: var(--muted-surface); }
-.n-modal-scroll-content { padding: 16px; }
+.n-modal-scroll-content { padding: clamp(10px, 3vw, 16px); }
 .n-modal-mask { background: var(--overlay) !important; }
 .n-message, .n-dialog, .n-drawer { box-shadow: var(--sh-2) !important; }
 .n-message { max-width: calc(100vw - 32px); overflow-wrap: anywhere; }
-.table { width: 100%; border-collapse: collapse; }
+.table-wrap { overflow-x: auto; min-width: 0; scrollbar-gutter: stable; }
+.table { width: 100%; border-collapse: collapse; font-size: var(--fs-13); }
+.table th, .table td {
+  padding: var(--row-pad-y) var(--sp-3); text-align: start; vertical-align: middle;
+  border-bottom: 1px solid var(--line); overflow-wrap: anywhere;
+}
+.table th { color: var(--ink-3); font-size: var(--fs-12); font-weight: var(--fw-semibold); background: var(--muted-surface); }
+.table tbody tr:hover { background: var(--acc-soft-2); }
+
+@media (pointer: coarse) {
+  input, select, textarea { font-size: max(16px, var(--fs-13)); }
+  .pill, .chip { min-height: 28px; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }

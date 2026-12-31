@@ -40,7 +40,8 @@
   --font-display: 'Songti SC', 'Noto Serif CJK SC', 'Noto Serif SC', STSong, SimSun, Georgia, serif;
   --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --fs-10: .6875rem; --fs-11: .75rem; --fs-12: .8125rem; --fs-13: .875rem;
-  --fs-14: .9375rem; --fs-16: 1rem; --fs-18: 1.125rem; --fs-21: 1.3125rem;
+  --fs-14: .9375rem; --fs-15: .96875rem; --fs-16: 1rem; --fs-18: 1.125rem;
+  --fs-20: 1.25rem; --fs-21: 1.3125rem; --fs-24: 1.5rem;
   --fs-26: 1.625rem; --fs-34: 2.125rem;
   --lh-tight: 1.12; --lh-snug: 1.4; --lh-base: 1.55; --lh-loose: 1.75;
   --fw-regular: 400; --fw-medium: 500; --fw-semibold: 600; --fw-bold: 700;
@@ -52,6 +53,11 @@
   --ease-out: ease-out; --ease-in-out: ease-in-out;
   --t: var(--dur-2) var(--ease-out); --t-slow: var(--dur-3) var(--ease-out);
   --maxw: 1200px; --sidebar-w: 230px; --header-h: 68px;
+  /* 触摸与密度：所有可点控件至少 --touch 高；卡片/页面间距统一走 token。 */
+  --touch: 44px; --control-h: 44px;
+  --card-pad: clamp(14px, 2.4vw, 24px);
+  --page-gap: clamp(16px, 2.6vw, 28px);
+  --row-pad-y: 12px;
   --z-behind: -1; --z-base: 0; --z-raised: 1; --z-sticky: 10; --z-header: 40;
   --z-drawer: 60; --z-overlay: 70; --z-modal: 80; --z-toast: 90; --z-tooltip: 100;
 }
@@ -83,7 +89,13 @@ html[data-theme='dark'] {
   --accent-water: #a9dcdf;
   --focus-forest: #b5dba3;
   --edition: #f5b690;
-  --desk: #152b23;
+  --desk: #12241c;
+  --desk-ink: #f3f1e5;
+  --desk-dim: #b9cabd;
+  --desk-line: #3d5a4b;
+  --desk-soft: #223f32;
+  --desk-signal: #dded9d;
+  --desk-orange: #fac080;
   --sh-2: 0 16px 48px rgb(0 0 0 / 35%);
 }
 
@@ -106,6 +118,7 @@ html[data-accent='mint'] { --acc-1: var(--accent-water); }
   --info-soft: color-mix(in srgb, var(--info) 10%, var(--surface));
   --mute-soft: var(--muted-surface);
   --sh-focus: 0 0 0 2px var(--acc);
+  --focus-color: var(--acc);
   --sh-glow: 0 0 0 1px var(--acc-line);
 
   /* Transitional aliases for shared controls. Surfaces are opaque, never glass. */

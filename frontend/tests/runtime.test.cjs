@@ -19,6 +19,10 @@ const { expiryTimestamp, secondsBeforeExpiry, numberValidity } = loadPureModule(
 const { readRetryAfter, refreshDeadline, cooldownSeconds } = loadPureModule('refresh')
 const { formatPhone } = loadPureModule('format')
 const { createVisibilityPoller } = loadPureModule('polling')
+const {
+  COUNTRY_OPTIONS, candidateKey, candidateMatches, countriesParam, countryLabel,
+  groupCandidates, normalizeCountries, pickDefaultCandidate, toggleCountry,
+} = loadPureModule('candidates')
 
 const instant = Date.UTC(2026, 11, 12, 4, 0, 0)
 
@@ -179,4 +183,65 @@ test('new route components compile and resolve with the expected role guards', a
   await go('/admin/site-users', 'siteUsers', '站点用户')
   await go('/admin/proxies', 'proxies', 'SOCKS 代理')
   await go('/unmatched/test', 'notFound', '页面未找到')
+})
+
+test('CA/US selection defaults to both, keeps at least one, and stays in CA,US order', () => {
+  assert.deepEqual(normalizeCountries([]), ['CA', 'US'])
+  assert.deepEqual(normalizeCountries(['us', 'ca', 'CA', 'FR']), ['CA', 'US'])
+  assert.equal(countriesParam(['US', 'CA']), 'CA,US')
+  assert.equal(countriesParam(['US']), 'US')
+  assert.deepEqual(toggleCountry(['CA', 'US'], 'CA'), ['US'])
+  assert.deepEqual(toggleCountry(['US'], 'CA'), ['CA', 'US'])
+  assert.deepEqual(toggleCountry(['US'], 'US'), ['US']) // 至少选一
+  assert.deepEqual(toggleCountry(['CA'], 'FR'), ['CA'])
+  assert.deepEqual(COUNTRY_OPTIONS, [
+    { label: '加拿大 CA', value: 'CA' },
+    { label: '美国 US', value: 'US' },
+  ])
+  assert.equal(countryLabel('us'), '美国 US')
+  assert.equal(countryLabel('GB'), 'GB') // 未知国家不误标
+})
+
+test('candidate grouping shows both countries, partial errors, and zero-count groups', () => {
+  const items = [
+    { phone_number: '16135550142', phone_display: '+1 6135550142', country_code: 'CA' },
+    { phone_number: '12125550184', phone_display: '+1 2125550184', country_code: 'US' },
+    { phone_number: '14165550117', phone_display: '+1 4165550117', country_code: 'ca' },
+  ]
+  const groups = groupCandidates(items, [
+    { country_code: 'CA', count: 2, error: null },
+    { country_code: 'US', count: 1, error: null },
+  ], ['CA', 'US'])
+  assert.deepEqual(groups.map(g => [g.code, g.name, g.total, g.items.length, g.error]), [
+    ['CA', '加拿大', 2, 2, null],
+    ['US', '美国', 1, 1, null],
+  ])
+  // partial：US 失败时 CA 号码保留，US 组头带错误
+  const partial = groupCandidates(items.slice(0, 1), [
+    { country_code: 'CA', count: 1, error: null },
+    { country_code: 'US', count: 0, error: '上游超时' },
+  ], ['CA', 'US'])
+  assert.equal(partial[0].items.length, 1)
+  assert.deepEqual([partial[1].total, partial[1].items.length, partial[1].error], [0, 0, '上游超时'])
+  // 单选时不出现另一国组；后端多返回的国家不丢弃
+  assert.deepEqual(groupCandidates(items, null, ['US']).map(g => g.code), ['US', 'CA'])
+  assert.deepEqual(groupCandidates([], null, ['CA']).map(g => [g.code, g.total]), [['CA', 0]])
+})
+
+test('candidate filter matches number digits and country code/name together', () => {
+  const ca = { phone_number: '16135550142', phone_display: '+1 (613) 555-0142', country_code: 'CA' }
+  const us = { phone_number: '12125550184', phone_display: '+1 (212) 555-0184', country_code: 'US' }
+  assert.equal(candidateMatches(ca, ''), true)
+  assert.equal(candidateMatches(ca, '613'), true)
+  assert.equal(candidateMatches(ca, 'CA 613'), true)
+  assert.equal(candidateMatches(ca, '加拿大'), true)
+  assert.equal(candidateMatches(ca, 'US 613'), false)
+  assert.equal(candidateMatches(us, '美国 212'), true)
+  assert.equal(candidateMatches(us, 'canada'), false)
+  const groups = groupCandidates([ca, us], null, ['CA', 'US'], 'us')
+  assert.deepEqual(groups.map(g => [g.code, g.items.length, g.total]), [['CA', 0, 1], ['US', 1, 1]])
+  assert.notEqual(candidateKey(ca), candidateKey({ ...ca, country_code: 'US' }))
+  assert.equal(pickDefaultCandidate([ca, us], c => c.country_code === 'US'), us)
+  assert.equal(pickDefaultCandidate([ca, us], () => false), ca)
+  assert.equal(pickDefaultCandidate([], () => true), undefined)
 })

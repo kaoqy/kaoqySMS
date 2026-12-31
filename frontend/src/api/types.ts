@@ -145,13 +145,24 @@ export interface Candidate {
   phone_number: string
   phone_display: string
   buy_price: number
+  /** 号码所属国家（CA/US）；下单 country 以此为准。 */
+  country_code: string
   packages: Pkg[]
 }
 
+/** 单个国家的拉取结果；partial 成功时失败国家 error 有值、count 为 0。 */
+export interface AvailableCountry {
+  country_code: string
+  count: number
+  error?: string | null
+}
+
+/** GET /admin/accounts/{id}/available-numbers?countries=CA,US（旧 country=CA 兼容） */
 export interface AvailableNumbers {
   batch_id: string
   fetched_at: string
   items: Candidate[]
+  countries?: AvailableCountry[]
 }
 
 export interface OrderCreated {

@@ -15,7 +15,10 @@
         :page="data.page" :busy="loading" @change="load" />
     </template>
     <template v-else-if="loading">
-      <p class="sd-waiting" role="status"><span class="spin" aria-hidden="true" />正在读取{{ label }}…</p>
+      <div class="sd-skeleton" role="status" :aria-label="`正在读取${label}`">
+        <span class="skeleton skeleton-line mid" /><span class="skeleton skeleton-line" />
+        <span class="skeleton skeleton-line short" /><span class="skeleton skeleton-card" />
+      </div>
     </template>
     <slot v-else-if="!error" name="empty" />
   </section>

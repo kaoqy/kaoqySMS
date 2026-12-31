@@ -1,6 +1,10 @@
 """账号池 + 选号。"""
 from __future__ import annotations
 
+import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -310,70 +314,194 @@ def delete_account(account_id: int, force: bool = False, db: Session = Depends(g
     return {"ok": True, "data": {"deleted": account_id}}
 
 
+# ---------------------------------------------------------------- 选号（多国）
+_MAX_COUNTRIES = 4
+_COUNTRY_CODE = re.compile(r"^[A-Z]{2}$")
+# 同一账号的并发请求在 401 重登时串行化，避免重复登录互相顶掉 token。
+# 账号池规模小，锁表按账号 id 增长可接受。
+_relogin_locks: dict[int, threading.Lock] = {}
+_relogin_locks_guard = threading.Lock()
+
+
+def _relogin_lock(account_id: int) -> threading.Lock:
+    with _relogin_locks_guard:
+        return _relogin_locks.setdefault(account_id, threading.Lock())
+
+
+def _parse_country_codes(country: str | None,
+                         countries: list[str] | None) -> list[str]:
+    """规范化国家码：逗号分隔、大写、去重（保序）、2 字母、最多 4 个。
+
+    ``countries=CA,US`` 与旧 ``country=CA`` / ``country=CA,US`` 都支持；
+    两者同时给出时合并（countries 在前）。都不给时默认 CA（旧行为）。
+    """
+    raw_parts: list[str] = []
+    for value in countries or []:
+        raw_parts.extend(value.split(","))
+    if country is not None:
+        raw_parts.extend(country.split(","))
+    if not raw_parts:
+        return ["CA"]
+    codes: list[str] = []
+    for part in raw_parts:
+        code = part.strip().upper()
+        if not _COUNTRY_CODE.match(code):
+            fail(422, "VALIDATION",
+                 f"国家码不合法：{part.strip()[:16]!r}（须为 2 个字母，如 CA、US）")
+        if code not in codes:
+            codes.append(code)
+    if len(codes) > _MAX_COUNTRIES:
+        fail(422, "VALIDATION", f"一次最多查询 {_MAX_COUNTRIES} 个国家")
+    return codes
+
+
+def _fetch_country(kite, code: str) -> dict:
+    """单国拉取：号码 + 该国套餐（取首号套餐复用，省 N-1 次上游调用）。
+
+    套餐非 401 失败时降级为空套餐（旧行为）；401 上抛，由调用方统一
+    重登一次后重试该国。任何单国失败都收进 error，不拖垮其他国家。
+    """
+    try:
+        raw = kite.available_numbers(code) or []
+        if not isinstance(raw, list):
+            raise ApiError("BAD_UPSTREAM", "上游号码列表格式异常")
+        rows = [row for row in raw
+                if isinstance(row, dict) and row.get("phoneNumber")]
+        packages: list[dict] = []
+        if rows:
+            try:
+                packages = kite.number_packages(code, rows[0]["phoneNumber"]) or []
+            except ApiError as exc:
+                if str(exc.code) == "401":
+                    raise
+                packages = []
+        return {"country_code": code, "rows": rows, "packages": packages,
+                "error": None}
+    except ApiError as exc:
+        return {"country_code": code, "rows": [], "packages": [], "error": exc}
+    except Exception as exc:  # 单国意外错误也只算该国失败
+        return {"country_code": code, "rows": [], "packages": [],
+                "error": ApiError("UPSTREAM_ERROR", str(exc) or type(exc).__name__)}
+
+
+def _fetch_countries(kite, codes: list[str]) -> dict[str, dict]:
+    """有界线程池并行查多国；结果按国家码索引，调用方按请求顺序组装。"""
+    if len(codes) == 1:
+        result = _fetch_country(kite, codes[0])
+        return {codes[0]: result}
+    with ThreadPoolExecutor(max_workers=min(len(codes), _MAX_COUNTRIES),
+                            thread_name_prefix="available-numbers") as pool:
+        futures = {code: pool.submit(_fetch_country, kite, code) for code in codes}
+        return {code: future.result() for code, future in futures.items()}
+
+
+def _relogin_once(db: Session, account: Account, token_snapshot: str) -> None:
+    """串行化重登：并发请求中若已有别人刷新了 token，就不再重复登录。"""
+    with _relogin_lock(account.id):
+        try:
+            db.refresh(account)
+        except Exception:
+            pass
+        if (account.token_enc or "") != (token_snapshot or ""):
+            return  # 并发请求已重登过，直接用新 token 重试
+        account_ops.login_account(db, account)
+
+
 @router.get("/accounts/{account_id}/available-numbers")
-def available_numbers(account_id: int, country: str = "CA",
+def available_numbers(account_id: int, country: str | None = None,
+                      countries: list[str] | None = Query(default=None),
                       limit: int = Query(30, ge=1, le=60),
                       db: Session = Depends(get_db), _: Admin = Depends(current_admin)):
-    """拉一批待选号码。每次真打上游（号码池是共享的，必须实时）。"""
+    """拉一批待选号码。每次真打上游（号码池是共享的，必须实时）。
+
+    支持多国：``?countries=CA,US``（或旧参数 ``?country=CA,US`` /
+    ``?country=CA``）。``limit`` 是**每国**上限（保持旧单国行为），
+    双国 limit=30 最多返回 60 条。单国失败返回 partial（该国 error
+    非空、其余正常）；全部失败才 502。401 时只重登一次并重试失败国家。
+    """
     account = db.get(Account, account_id)
     if not account:
         fail(404, "NOT_FOUND", "账号不存在")
+    codes = _parse_country_codes(country, countries)
+    token_snapshot = account.token_enc or ""
 
     try:
         kite = account_ops.get_client(account)
-        try:
-            raw = kite.available_numbers(country)
-        except ApiError as exc:
-            if str(exc.code) != "401":
-                raise
-            account_ops.login_account(db, account)
-            kite = account_ops.get_client(account)
-            raw = kite.available_numbers(country)
     except ApiError as exc:
         fail(502, "UPSTREAM_ERROR", f"拉取号码失败：{exc.message}")
 
-    if not raw:
-        return {"ok": True, "data": {"items": [], "batch_id": None,
-                                     "fetched_at": account_ops.utcnow().isoformat()}}
+    results = _fetch_countries(kite, codes)
+    unauthorized = [code for code in codes
+                    if results[code]["error"] is not None
+                    and str(results[code]["error"].code) == "401"]
+    if unauthorized:
+        try:
+            _relogin_once(db, account, token_snapshot)
+            kite = account_ops.get_client(account)
+        except (ApiError, RuntimeError) as exc:
+            message = exc.message if isinstance(exc, ApiError) else str(exc)
+            for code in unauthorized:
+                results[code]["error"] = ApiError(
+                    "401", f"token 已失效且重新登录失败：{message}")
+        else:
+            # 只重试 401 失败的国家，已成功的国家不重复打上游。
+            results.update(_fetch_countries(kite, unauthorized))
 
-    # 同一国家的套餐对每个号码都一样，取第一个号码的套餐复用（省 N-1 次上游调用）
-    packages: list[dict] = []
-    try:
-        packages = kite.number_packages(country, raw[0]["phoneNumber"])
-    except ApiError:
-        packages = []
+    if all(results[code]["error"] is not None for code in codes):
+        detail = "；".join(
+            f"{code}: {results[code]['error'].message}" for code in codes)
+        fail(502, "UPSTREAM_ERROR", f"拉取号码失败：{detail}")
 
     bought = {str(o.package_id) for o in db.query(Order)
               .filter(Order.account_id == account_id,
                       Order.status.in_([OrderStatus.paid.value,
                                         OrderStatus.pending.value])).all()}
-
+    trial_package_id = str(settings_store.get("kitesim_trial_package_id", ""))
     kinds = {1: "月", 2: "季", 3: "半年"}
-    items = []
-    for row in raw[:limit]:
-        pkgs = []
-        for p in packages:
-            pid = str(p.get("id"))
-            pkgs.append({
-                "id": pid,
-                "buy_price": float(p.get("buyPrice") or 0),
-                "duration_type": p.get("durationType"),
-                "duration_value": p.get("durationValue"),
-                "label": f"{kinds.get(p.get('durationType'), '?')}×{p.get('durationValue')}",
-                "recommended": pid == str(settings_store.get(
-                    "kitesim_trial_package_id", "")),
-                "already_bought": pid in bought,
+
+    def _price(value) -> float:
+        try:
+            return float(value or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    items: list[dict] = []
+    countries_meta: list[dict] = []
+    for code in codes:  # 按请求顺序分组，不按完成顺序
+        result = results[code]
+        pkgs = [{
+            "id": str(p.get("id")),
+            "buy_price": _price(p.get("buyPrice")),
+            "duration_type": p.get("durationType"),
+            "duration_value": p.get("durationValue"),
+            "label": f"{kinds.get(p.get('durationType'), '?')}×{p.get('durationValue')}",
+            "recommended": str(p.get("id")) == trial_package_id,
+            "already_bought": str(p.get("id")) in bought,
+        } for p in result["packages"] if isinstance(p, dict)]
+        country_items = []
+        for row in result["rows"][:limit]:  # limit 为每国上限
+            phone = str(row.get("phoneNumber"))
+            country_items.append({
+                "phone_number": row.get("phoneNumber"),
+                "phone_display": f"+{phone[0]} {phone[1:]}",
+                "buy_price": _price(row.get("buyPrice")),
+                "country_code": code,
+                "packages": pkgs,
             })
-        items.append({
-            "phone_number": row.get("phoneNumber"),
-            "phone_display": f"+{str(row.get('phoneNumber'))[0]} "
-                             f"{str(row.get('phoneNumber'))[1:]}",
-            "buy_price": float(row.get("buyPrice") or 0),
-            "packages": pkgs,
+        items.extend(country_items)
+        error = result["error"]
+        countries_meta.append({
+            "country_code": code,
+            "count": len(country_items),
+            "error": error.message if error is not None else None,
         })
+
+    now = account_ops.utcnow()
     return {"ok": True, "data": {
-        "batch_id": f"b_{account_ops.utcnow().strftime('%H%M%S')}",
-        "fetched_at": account_ops.utcnow().isoformat(),
+        # 无号码时 batch_id 为 None（旧单国空结果行为保持不变）
+        "batch_id": f"b_{now.strftime('%H%M%S')}" if items else None,
+        "fetched_at": now.isoformat(),
+        "countries": countries_meta,
         "items": items}}
 
 

@@ -48,8 +48,10 @@ def test_invalid_subscription_is_rejected_without_echo():
 
 def test_subscription_import_deduplicates_and_never_returns_credentials(admin_client, monkeypatch):
     # 用专属网段，避免与 test_accounts_admin 里 host=127.0.0.1 的 pool-a 代理撞上（同一测试 DB）
-    content = f"""socks5://u:{uuid4().hex}@127.0.0.91:1080#local-a
-socks5://u:{uuid4().hex}@127.0.0.91:1080#duplicate
+    # 重复行必须同密码才算重复（去重 key 含 password，不同密码是不同端点）
+    password = uuid4().hex
+    content = f"""socks5://u:{password}@127.0.0.91:1080#local-a
+socks5://u:{password}@127.0.0.91:1080#duplicate
 127.0.0.92:1081
 """
     monkeypatch.setattr(proxy_subscription, "fetch_subscription", lambda url: content)
@@ -109,3 +111,133 @@ def test_uri_list_supports_http_and_skips_other_protocols():
     assert [(i.host, i.port, i.scheme) for i in items] == [
         ("proxy.example", 8080, "http"), ("proxy2.example", 1080, "socks5")]
     assert unsupported == 2
+
+
+def test_clash_proxy_groups_before_proxies_still_finds_top_level_block():
+    # 回归：proxy-groups 里的嵌套 proxies: 曾被误认作顶层块，随后 break，
+    # 导致真正的顶层 SOCKS 节点全部被过滤（0 条）。
+    text = """
+proxy-groups:
+  - name: "PROXY"
+    type: select
+    proxies:
+      - HK-SOCKS
+      - DIRECT
+proxies:
+  - name: "HK-SOCKS"
+    type: socks5
+    server: 1.2.3.4
+    port: 1080
+    username: alice
+    password: secret
+  - {name: "US-HTTP", type: http, server: 5.6.7.8, port: 8080}
+rules:
+  - MATCH,PROXY
+"""
+    items, unsupported = parse_subscription_detail(text)
+    assert [(i.host, i.port, i.scheme, i.name) for i in items] == [
+        ("1.2.3.4", 1080, "socks5", "HK-SOCKS"),
+        ("5.6.7.8", 8080, "http", "US-HTTP"),
+    ]
+    assert unsupported == 0
+
+
+def test_clash_nested_proxies_only_yields_nothing():
+    text = """
+proxy-groups:
+  - name: "PROXY"
+    type: select
+    proxies:
+      - DIRECT
+"""
+    items, unsupported = parse_subscription_detail(text)
+    assert items == [] and unsupported == 0
+
+
+def test_bom_first_line_is_not_dropped():
+    text = "\ufeffsocks5://u:p@bom.example:1080#first\nsocks5://u:p@two.example:1081"
+    items = parse_subscription(text)
+    assert [i.host for i in items] == ["bom.example", "two.example"]
+
+
+def test_dedup_key_includes_password():
+    text = "\n".join([
+        "socks5://u:pass-one@same.example:1080#a",
+        "socks5://u:pass-two@same.example:1080#b",
+        "socks5://u:pass-one@same.example:1080#dup",
+    ])
+    items = parse_subscription(text)
+    assert [(i.username, i.password) for i in items] == [
+        ("u", "pass-one"), ("u", "pass-two")]
+
+
+def test_colon_line_password_may_contain_colons():
+    items = parse_subscription("colon.example:1080:alice:pa:ss:word")
+    assert len(items) == 1
+    assert (items[0].host, items[0].port, items[0].username, items[0].password) == (
+        "colon.example", 1080, "alice", "pa:ss:word")
+
+
+def test_https_scheme_is_preserved_uri_and_clash():
+    uri_items, _ = parse_subscription_detail(
+        "https://u:p@secure.example:8443#TLS\nhttp://u:p@plain.example:8080")
+    assert [(i.host, i.scheme) for i in uri_items] == [
+        ("secure.example", "https"), ("plain.example", "http")]
+
+    clash = """
+proxies:
+  - name: "TLS-HTTP"
+    type: http
+    server: 1.2.3.4
+    port: 8443
+    tls: true
+  - {name: "HTTPS-TYPE", type: https, server: 5.6.7.8, port: 443}
+  - {name: "PLAIN", type: http, server: 9.9.9.9, port: 8080, tls: false}
+"""
+    items, unsupported = parse_subscription_detail(clash)
+    assert [(i.name, i.scheme) for i in items] == [
+        ("TLS-HTTP", "https"), ("HTTPS-TYPE", "https"), ("PLAIN", "http")]
+    assert unsupported == 0
+
+
+def test_socks4_and_unknown_schemes_count_as_unsupported():
+    text = "\n".join([
+        "socks4://u@old.example:1080",
+        "socks4a://u@old2.example:1080",
+        "socks5://u:p@ok.example:1080",
+    ])
+    items, unsupported = parse_subscription_detail(text)
+    assert [i.host for i in items] == ["ok.example"]
+    assert unsupported == 2
+
+    clash = """
+proxies:
+  - {name: "OLD", type: socks4, server: 1.2.3.4, port: 1080}
+  - {name: "OK", type: socks5, server: 5.6.7.8, port: 1080}
+"""
+    items, unsupported = parse_subscription_detail(clash)
+    assert [i.name for i in items] == ["OK"]
+    assert unsupported == 1
+
+
+def test_import_same_endpoint_different_passwords_both_imported(admin_client, monkeypatch):
+    content = ("socks5://u:pass-one@127.0.0.94:1080#pw-a\n"
+               "socks5://u:pass-two@127.0.0.94:1080#pw-b\n"
+               "https://u:pass@127.0.0.95:8443#tls\n")
+    monkeypatch.setattr(proxy_subscription, "fetch_subscription", lambda url: content)
+    response = admin_client.post("/api/admin/proxies/subscription",
+                                 json={"url": "https://subscription.example/list"})
+    assert response.status_code == 200, response.text
+    result = response.json()["data"]
+    assert result["imported"] == 3 and result["total"] == 3
+    assert result["https"] == 1 and result["http"] == 0 and result["socks5"] == 2
+    assert "pass-one" not in response.text and "pass-two" not in response.text
+    # 再次导入同一订阅：按含密码的 key 精确去重，全部 skipped
+    repeated = admin_client.post("/api/admin/proxies/subscription",
+                                 json={"url": "https://subscription.example/list"})
+    again = repeated.json()["data"]
+    assert again["imported"] == 0 and again["skipped"] == 3
+    with session_scope() as db:
+        rows = [r for r in db.query(Proxy).all() if r.host in ("127.0.0.94", "127.0.0.95")]
+        assert len(rows) == 3
+        assert {r.scheme for r in rows if r.host == "127.0.0.95"} == {"https"}

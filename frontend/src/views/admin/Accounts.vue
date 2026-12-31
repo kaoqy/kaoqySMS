@@ -141,7 +141,7 @@
           <template v-else>
             <div class="form-field">
               <label for="account-proxy-select">账号连接方式</label>
-              <select id="account-proxy-select" ref="proxySelect" v-model="selectedProxy" class="proxy-select"
+              <select id="account-proxy-select" ref="proxySelect" v-model="selectedProxy" class="form-select"
                 aria-describedby="account-proxy-help" :disabled="proxySaving || saving || !!busy">
                 <option value="">直连（不使用代理）</option>
                 <option v-if="unavailableProxy" :value="String(unavailableProxy.id)" disabled>{{ unavailableProxy.label }}</option>
@@ -185,11 +185,11 @@
         <div class="form-field"><span>密码</span><AppInput v-if="showManual" v-model="manual.password" type="password" aria-label="账号密码" :disabled="adding" /></div>
         <div class="field-grid manual-grid">
           <div class="form-field"><span>备注（可选）</span><AppInput v-model="manual.note" aria-label="备注" :disabled="adding" /></div>
-          <div class="form-field"><span>国家代码</span><AppInput v-model="manual.country" mono placeholder="CA" aria-label="国家代码" :disabled="adding" /></div>
+          <div class="form-field"><span>国家</span><AppSelect v-model="manual.country" :options="COUNTRY_OPTIONS" ariaLabel="账号国家" :disabled="adding" /></div>
         </div>
         <div class="form-field">
           <label for="manual-proxy">代理（可选）</label>
-          <select id="manual-proxy" v-model="manual.proxy_id" class="proxy-select" :disabled="adding || formProxyLoading">
+          <select id="manual-proxy" v-model="manual.proxy_id" class="form-select" :disabled="adding || formProxyLoading">
             <option value="">直连（不使用代理）</option>
             <option v-for="proxy in formProxyChoices(manual.proxy_id)" :key="proxy.id" :value="String(proxy.id)">
               {{ proxy.name }} · #{{ proxy.id }} · {{ proxyEndpoint(proxy) }}
@@ -210,13 +210,13 @@
       <form class="account-form" @submit.prevent="doRegister">
         <div class="field-grid">
           <div class="form-field"><span>数量（1–5 个）</span><AppNumber v-model="reg.count" :min="1" :max="5" ariaLabel="注册数量" :disabled="registering" /></div>
-          <div class="form-field"><span>国家代码</span><AppInput v-model="reg.country" mono placeholder="CA" aria-label="国家代码" :disabled="registering" /></div>
+          <div class="form-field"><span>国家</span><AppSelect v-model="reg.country" :options="COUNTRY_OPTIONS" ariaLabel="注册国家" :disabled="registering" /></div>
         </div>
         <div class="form-field"><span>密码（可选）</span><AppInput v-if="showRegister" v-model="reg.password" type="password" placeholder="8–15 位，留空自动生成" aria-label="注册密码" :disabled="registering" /></div>
         <div class="form-field"><span>邀请码（可选）</span><AppInput v-model="reg.invite" aria-label="邀请码" :disabled="registering" /></div>
         <div class="form-field">
           <label for="register-proxy">代理（可选）</label>
-          <select id="register-proxy" v-model="reg.proxy_id" class="proxy-select" :disabled="registering || formProxyLoading">
+          <select id="register-proxy" v-model="reg.proxy_id" class="form-select" :disabled="registering || formProxyLoading">
             <option value="">直连（不使用代理）</option>
             <option v-for="proxy in formProxyChoices(reg.proxy_id)" :key="proxy.id" :value="String(proxy.id)">
               {{ proxy.name }} · #{{ proxy.id }} · {{ proxyEndpoint(proxy) }}
@@ -258,6 +258,7 @@ import { apiDelete, apiGet, apiPatch, apiPost, ApiError } from '@/api/client'
 import { type AccountProxyBinding, type AdminProxy, proxyEndpoint } from '@/api/proxyTypes'
 import type { Account, AccountDetail, AccountPassword, ManualAccountResult, Paged, SyncResult } from '@/api/types'
 import { formatPhone } from '@/utils/format'
+import { COUNTRY_OPTIONS } from '@/utils/candidates'
 import { ACCOUNT_STATUS_FILTERS, REGISTER_STEPS, registerLabel, registerProgress } from '@/utils/labels'
 import { createVisibilityPoller } from '@/utils/polling'
 import { clockTime, shortTime } from '@/utils/time'
@@ -719,7 +720,7 @@ onUnmounted(() => {
 .account-columns { padding-block: 8px; background: var(--bg); border-block: 1px solid var(--line); }
 .account-row { align-items: start; padding-block: 8px; overflow-wrap: anywhere; }
 .account-row + .account-row { border-top: 1px solid var(--line); }
-.account-link { text-align: start; color: var(--acc); border: 0; padding: 0; background: none; max-width: 100%; min-height: 29px; font-size: var(--fs-14, 14px); font-weight: 700; cursor: pointer; overflow-wrap: anywhere; }
+.account-link { text-align: start; color: var(--acc); border: 0; padding: 0; background: none; max-width: 100%; min-height: 40px; padding-block: 4px; font-size: var(--fs-14, 14px); font-weight: 700; cursor: pointer; overflow-wrap: anywhere; }
 .account-link:hover, .related-link { text-decoration: underline; text-underline-offset: 3px; }
 .account-note, .registration, .row-error { margin-top: 5px; }
 .activity-fields strong { color: var(--ink-2); font-weight: 600; }
@@ -738,16 +739,7 @@ onUnmounted(() => {
 .detail-stats dd, .password-values dd { margin: 0; }
 .related-list li, .form-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; padding-block: 7px; border-top: 1px solid var(--line); }
 .related-link { color: var(--acc); }
-.field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 12px; }
 .manual-grid { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
-.form-field { display: grid; gap: 4px; min-width: 0; }
-.form-field > :is(span, label) { color: var(--ink-2); font-weight: 600; font-size: var(--fs-13, 13px); }
-.proxy-select {
-  width: 100%; min-width: 0; min-height: 44px; padding: 0 11px;
-  border: 1px solid var(--control-line); border-radius: var(--r-sm);
-  background: var(--surface); color: var(--ink-1); font-size: var(--fs-13, 13px);
-}
-.form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
 .form-switch { align-items: flex-start; }
 .form-switch > div { flex: 1 1 14ch; }
 .password-values { margin: 0; overflow-wrap: anywhere; }
@@ -769,5 +761,6 @@ onUnmounted(() => {
   .list-actions { border-top: 1px solid var(--line); padding-top: 7px; }
   .search-form { flex: 1 0 100%; }
 }
+@media (max-width: 520px) { .manual-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (pointer: coarse) { .account-actions .btn, .form-actions .btn { min-height: 44px; } }
 </style>

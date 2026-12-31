@@ -702,7 +702,7 @@ onMounted(load)
   background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px);
 }
 .settings-index a {
-  display: inline-flex; align-items: center; min-height: 34px; padding: 0 9px;
+  display: inline-flex; align-items: center; min-height: 40px; padding: 0 9px;
   color: var(--acc); border-radius: var(--r-sm); font-size: var(--fs-13, 13px); font-weight: 600;
 }
 .settings-index a:hover { background: var(--acc-soft); text-decoration: none; }
@@ -717,7 +717,7 @@ onMounted(load)
 .form-wide { grid-column: 1 / -1; }
 .settings-field { display: grid; gap: 5px; min-width: 0; }
 .settings-field > span { font-weight: 600; color: var(--ink-2); font-size: var(--fs-13, 13px); }
-.switch-field { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px 8px; border-bottom: 1px solid var(--line); min-height: 38px; padding-block: 5px; }
+.switch-field { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px 8px; border-bottom: 1px solid var(--line); min-height: var(--touch); padding-block: 5px; }
 .hint { font-size: var(--fs-13, 13px); overflow-wrap: anywhere; }
 .tg-switch { min-height: 44px; }
 .tg-switch > div { flex: 1 1 18ch; min-width: 0; }
@@ -730,7 +730,7 @@ onMounted(load)
 .tg-id-input:focus-visible { outline: 0; border-color: var(--acc); box-shadow: var(--sh-focus); }
 .tg-id-input[aria-invalid='true'] { border-color: var(--bad); }
 .tg-invalid { color: var(--bad); }
-.oauth-app-link { display: inline-flex; align-items: center; gap: 4px; color: var(--acc); text-decoration: underline; text-underline-offset: 3px; }
+.oauth-app-link { display: inline-flex; align-items: center; min-height: 40px; gap: 4px; color: var(--acc); text-decoration: underline; text-underline-offset: 3px; }
 .oauth-callback { overflow-wrap: anywhere; }
 .oauth-warning { color: var(--warn); }
 @container (max-width: 460px) { .tg-grid { grid-template-columns: minmax(0, 1fr); } }

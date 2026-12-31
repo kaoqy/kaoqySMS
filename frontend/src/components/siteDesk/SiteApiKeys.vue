@@ -315,7 +315,7 @@ onMounted(load)
 .key-meta dd { margin: 0; font-size: var(--fs-12); }
 .key-actions { display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
 .key-help { padding: clamp(12px, 2vw, 18px); }
-.key-help summary { display: flex; align-items: center; gap: 7px; min-height: 36px; cursor: pointer; font-weight: var(--fw-semibold); }
+.key-help summary { display: flex; align-items: center; gap: 7px; min-height: var(--touch); cursor: pointer; font-weight: var(--fw-semibold); }
 .help-code {
   margin: 9px 0; padding: 11px 12px; overflow-x: auto; border: 1px solid var(--line);
   border-radius: var(--r-sm); background: var(--bg); font-size: var(--fs-12); line-height: 1.55;

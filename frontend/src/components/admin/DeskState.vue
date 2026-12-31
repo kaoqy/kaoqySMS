@@ -9,6 +9,9 @@
     <div class="state-copy">
       <p class="state-title">{{ title }}</p>
       <p v-if="hint" class="state-hint">{{ hint }}</p>
+      <div v-if="kind === 'loading'" class="state-skeleton" aria-hidden="true">
+        <span class="skeleton skeleton-line mid" /><span class="skeleton skeleton-line short" />
+      </div>
     </div>
     <div v-if="$slots.action" class="state-action">
       <slot name="action" />
@@ -35,7 +38,7 @@ withDefaults(defineProps<{
   align-items: flex-start;
   gap: 8px 12px;
   min-width: 0;
-  padding: clamp(14px, 3vw, 24px);
+  padding: var(--card-pad);
   color: var(--ink-1);
 }
 
@@ -72,6 +75,7 @@ withDefaults(defineProps<{
   margin-top: 3px;
 }
 
+.state-skeleton { display: grid; gap: 7px; margin-top: 12px; max-width: 420px; }
 .state-action {
   display: flex;
   flex-wrap: wrap;

@@ -175,7 +175,7 @@ onMounted(load)
 .event-context strong { font-weight: 600; }
 .mobile-label { display: none; }
 .event-payload { min-width: 0; }
-.event-payload summary { cursor: pointer; width: fit-content; color: var(--acc); }
+.event-payload summary { cursor: pointer; width: fit-content; min-height: 40px; align-content: center; color: var(--acc); }
 .event-payload[open] { grid-column: 1 / -1; margin-top: 2px; }
 .event-payload pre {
   padding: 10px 12px; margin: 6px 0 0; min-width: 0;

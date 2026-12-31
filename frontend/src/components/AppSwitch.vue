@@ -35,13 +35,13 @@ function toggle() {
 <style scoped>
 .sw {
   position: relative;
-  width: 40px;
-  height: 23px;
+  width: 48px;
+  height: var(--touch);
   flex: none;
   padding: 0;
-  border: 1px solid var(--line-strong);
+  border: 0;
   border-radius: var(--r-full);
-  background: var(--glass-bg-3);
+  background: transparent;
   cursor: pointer;
   transition:
     background var(--t),
@@ -49,19 +49,19 @@ function toggle() {
     box-shadow var(--t);
 }
 
-.sw.is-sm {
-  width: 34px;
-  height: 20px;
+.sw.is-sm { width: 42px; }
+/* 视觉轨道与 44px 触摸区分离，开关外观不变、点按面积达标。 */
+.sw::before {
+  content: ''; position: absolute; inset: 50% 4px auto; height: 23px;
+  transform: translateY(-50%);
+  border: 1px solid var(--line-strong); border-radius: var(--r-full);
+  background: var(--muted-surface-2);
+  transition: background var(--t), border-color var(--t);
 }
+.sw.is-sm::before { inset-inline: 4px; height: 20px; }
 
-.sw:hover:not(:disabled) {
-  border-color: var(--acc-line);
-}
-
-.sw[aria-checked='true'] {
-  background: var(--acc);
-  border-color: var(--acc);
-}
+.sw:hover:not(:disabled)::before { border-color: var(--acc-line); }
+.sw[aria-checked='true']::before { background: var(--acc); border-color: var(--acc); }
 
 .sw:disabled {
   opacity: 0.5;
@@ -71,7 +71,7 @@ function toggle() {
 .knob {
   position: absolute;
   top: 50%;
-  left: 3px;
+  left: 8px;
   width: 15px;
   height: 15px;
   border-radius: 50%;
@@ -81,22 +81,18 @@ function toggle() {
     left var(--t),
     width var(--t),
     background var(--t);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ink-1) 35%, transparent);
 }
 
-.sw.is-sm .knob {
-  width: 12px;
-  height: 12px;
-  left: 3px;
-}
+.sw.is-sm .knob { width: 12px; height: 12px; left: 8px; }
 
 .sw[aria-checked='true'] .knob {
-  left: calc(100% - 18px);
+  left: calc(100% - 23px);
   background: var(--on-acc);
   box-shadow: none;
 }
 
 .sw.is-sm[aria-checked='true'] .knob {
-  left: calc(100% - 15px);
+  left: calc(100% - 20px);
 }
 </style>

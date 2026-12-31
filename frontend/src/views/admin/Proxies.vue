@@ -73,7 +73,7 @@
       <div class="field-grid">
         <div class="form-field">
           <label for="proxy-scheme">协议</label>
-          <select id="proxy-scheme" v-model="draft.scheme" class="proxy-select" :disabled="saving">
+          <select id="proxy-scheme" v-model="draft.scheme" class="form-select" :disabled="saving">
             <option value="socks5">SOCKS5</option>
             <option value="http">HTTP</option>
             <option value="https">HTTPS</option>
@@ -81,7 +81,7 @@
         </div>
         <div class="form-field">
           <label for="proxy-status">状态</label>
-          <select id="proxy-status" v-model="draft.status" class="proxy-select" :disabled="saving">
+          <select id="proxy-status" v-model="draft.status" class="form-select" :disabled="saving">
             <option value="active">启用</option>
             <option value="disabled">停用</option>
           </select>
@@ -100,7 +100,7 @@
       <div class="field-grid">
         <div class="form-field">
           <label for="proxy-auth">认证</label>
-          <select id="proxy-auth" v-model="draft.auth" class="proxy-select" :disabled="saving">
+          <select id="proxy-auth" v-model="draft.auth" class="form-select" :disabled="saving">
             <option v-if="editing?.has_auth" value="keep">保留现有凭据</option>
             <option value="none">无需认证</option>
             <option value="replace">{{ editing?.has_auth ? '替换用户名和密码' : '设置用户名和密码' }}</option>
@@ -390,16 +390,7 @@ onMounted(() => { void load(1) })
 .intro, .proxy-meta, .endpoint, .row-note, .ref-id, .proxy-pager, .form-hint { font-size: var(--fs-13, 13px); }
 .test-result { grid-column: 1 / -1; }
 .proxy-form { display: grid; gap: 12px; }
-.field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .endpoint-grid { grid-template-columns: minmax(0, 2fr) minmax(90px, 1fr); }
-.form-field { display: grid; gap: 4px; min-width: 0; }
-.form-field label { font-size: var(--fs-13, 13px); font-weight: 600; color: var(--ink-2); }
-.proxy-select {
-  width: 100%; min-width: 0; min-height: 44px; padding: 0 11px;
-  border: 1px solid var(--control-line); border-radius: var(--r-sm);
-  background: var(--surface); color: var(--ink-1); font-size: var(--fs-13, 13px);
-}
-.form-actions { justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 10px; }
 .delete-error { margin-top: 10px; }
 @container (max-width: 610px) {
   .proxy-columns { display: none; }

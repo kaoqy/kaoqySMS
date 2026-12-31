@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import timezone
 from threading import Lock
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from ..db import begin_serial_write
+from ..db import begin_serial_write, session_scope
 from ..expiry import is_expired, parse_upstream_time, service_expiry, shanghai_now, storage_time
 from ..models import Account, Number, NumberStatus, Sms, UserRedemption
 from ..schedule import PollPlan, windows_from_settings
@@ -24,6 +25,7 @@ _sweep_lock = Lock()
 _plan = PollPlan()
 _SWEEP_MIN_BUDGET = 4
 _SWEEP_MAX_BUDGET = 32  # 单轮上限；仍被全局上游节流器封顶，避免冷却后全量扎堆。
+_SWEEP_WORKERS = 4  # 单轮有界并行上限；每号码独立 session，同号仍由 _polling 防重叠。
 
 
 def restart_schedule(number_id: int) -> None:
@@ -122,7 +124,8 @@ def _fetch_and_store(db: Session, number: Number, kite, notify_new: bool) -> int
     added: list[Sms] = []
     notes = (data or {}).get("noteList") or []
     # 一次查询取出已存在的 remote_id，避免每条短信一次 SQL（高并发下最耗时的部分）。
-    remote_ids = [str(note["id"]) for note in notes if note.get("id") is not None]
+    remote_ids = list(dict.fromkeys(
+        str(note["id"]) for note in notes if note.get("id") is not None))
     existing_ids: set[str] = set()
     if remote_ids:
         existing_ids = {row[0] for row in
@@ -141,13 +144,16 @@ def _fetch_and_store(db: Session, number: Number, kite, notify_new: bool) -> int
         sent_at = parse_upstream_time(sent)
         # Unknown/historical timestamps never grant access to prior-owner messages.
         after_claim = cutoff is not None and sent_at is not None and sent_at > cutoff
-        row = Sms(number_id=number_id, remote_id=remote_id, was_public=number.is_public,
-                  owner_user_id=owner_id if after_claim else None,
-                  sender=note.get("caller"), receiver=note.get("callee"),
-                  content=content, code=account_ops.extract_code(content), send_time=sent)
-        db.add(row)
+        added.append(Sms(number_id=number_id, remote_id=remote_id,
+                         was_public=number.is_public,
+                         owner_user_id=owner_id if after_claim else None,
+                         sender=note.get("caller"), receiver=note.get("callee"),
+                         content=content, code=account_ops.extract_code(content),
+                         send_time=sent))
+    if added:
+        # 批量入库：一次 add_all + 一次 flush，替代逐条 flush 的往返。
+        db.add_all(added)
         db.flush()
-        added.append(row)
 
     number.last_polled_at = account_ops.utcnow()
     number.last_error = None
@@ -168,11 +174,32 @@ def _fetch_and_store(db: Session, number: Number, kite, notify_new: bool) -> int
     return len(added)
 
 
+def _poll_one(number_id: int) -> int | None:
+    """在独立 session 里抓一个号码；返回新增条数，冷却跳过时返回 None。
+
+    None 表示本轮未真正尝试（上游冷却），调用方不应重排该号码，
+    让它保持到期状态、下一轮优先重试，与旧串行逻辑的 break 语义一致。
+    """
+    if upstream_cooldown_remaining():
+        return None
+    with session_scope() as db:
+        number = db.get(Number, number_id, populate_existing=True)
+        if number is None or number.owner_user_id is None or number.is_public:
+            return 0
+        return fetch_and_store(db, number)
+
+
 def poll_private(db: Session) -> int:
-    """只为已分配的私有号码排期；公开号码完全按需刷新，不占后台配额。"""
+    """只为已分配的私有号码排期；公开号码完全按需刷新，不占后台配额。
+
+    单轮最多处理 ``_SWEEP_MAX_BUDGET`` 个到期号码，以至多
+    ``_SWEEP_WORKERS`` 个 worker 有界并行；每号码独立 session，
+    单个号码失败不影响同轮其他号码。
+    """
     if not _sweep_lock.acquire(blocking=False):
         return 0
     try:
+        started = time.monotonic()
         now = shanghai_now()
         eligible = (db.query(Number.id)
                     .filter(Number.status == NumberStatus.active.value,
@@ -188,20 +215,30 @@ def poll_private(db: Session) -> int:
         due = _plan.due(clock, numbers, windows, at=now)
         # 号码越多，单轮处理越多，但仍受上限与上游节流保护。
         budget = min(_SWEEP_MAX_BUDGET, max(_SWEEP_MIN_BUDGET, len(numbers) // 2))
-        total = 0
-        for number_id in due[:budget]:
-            if upstream_cooldown_remaining():
-                break
-            try:
-                number = db.get(Number, number_id, populate_existing=True)
-                if number is not None and number.owner_user_id is not None:
-                    total += fetch_and_store(db, number)
-            except Exception as exc:
-                db.rollback()
-                log.warning("轮询异常 number=%s (%s)", number_id, type(exc).__name__)
-            finally:
-                db.rollback()
+        batch = due[:budget]
+        if not batch or upstream_cooldown_remaining():
+            return 0
+        total = processed = failed = 0
+        with ThreadPoolExecutor(max_workers=min(_SWEEP_WORKERS, len(batch)),
+                                thread_name_prefix="sms-poll") as pool:
+            futures = {pool.submit(_poll_one, number_id): number_id
+                       for number_id in batch}
+            for future in as_completed(futures):
+                number_id = futures[future]
+                try:
+                    added = future.result()
+                except Exception as exc:
+                    failed += 1
+                    log.warning("轮询异常 number=%s (%s)", number_id, type(exc).__name__)
+                    _plan.finished(number_id, time.monotonic(), windows)
+                    continue
+                if added is None:
+                    continue  # 冷却跳过：保持到期，下一轮重试。
+                processed += 1
+                total += added
                 _plan.finished(number_id, time.monotonic(), windows)
+        log.debug("短信轮询完成 处理=%s 失败=%s 新增=%s 耗时=%.2fs",
+                  processed, failed, total, time.monotonic() - started)
         return total
     finally:
         _sweep_lock.release()

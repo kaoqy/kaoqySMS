@@ -4,7 +4,7 @@
     class="btn"
     :class="[`btn-${variant}`, size === 'sm' ? 'btn-sm' : '', { 'btn-block': block }]"
     :aria-label="label"
-    :disabled="!text"
+    :disabled="!text || copying"
     @click.stop="run"
   >
     <Icon :name="copied ? 'check' : failed ? 'alert' : 'copy'" :size="size === 'sm' ? 13 : 14" />
@@ -29,14 +29,16 @@ const props = withDefaults(
   { label: '复制', variant: 'ghost', size: 'sm' },
 )
 
+const copying = ref(false)
 const copied = ref(false)
 const failed = ref(false)
 let timer: number | undefined
 let mounted = true
 
 async function run() {
-  if (!props.text) return
-  const ok = await copyText(props.text)
+  if (!props.text || copying.value) return
+  copying.value = true
+  const ok = await copyText(props.text).finally(() => { copying.value = false })
   if (!mounted) return
   copied.value = ok
   failed.value = !ok

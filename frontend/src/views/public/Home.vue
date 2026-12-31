@@ -253,13 +253,13 @@ h1 { font-size: clamp(2.1rem, 5vw, 4.15rem); margin: 14px 0 12px; }
 .identity { display: flex; gap: 11px; align-items: center; min-width: 0; }
 .country { flex: none; width: 43px; min-height: 44px; padding: 5px 2px; display: grid; align-content: center; justify-items: center; gap: 2px; background: var(--acc-soft); border-radius: var(--r-sm); color: var(--acc); font-size: var(--fs-10); }
 .identity-copy { min-width: 0; }
-.phone { display: inline-block; color: var(--ink-1); font-size: clamp(.95rem, 1.7vw, 1.22rem); font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+.phone { display: inline-flex; align-items: center; min-height: 40px; color: var(--ink-1); font-size: clamp(.95rem, 1.7vw, 1.22rem); font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
 .phone:hover { color: var(--acc); text-decoration: underline; text-underline-offset: .2em; }
 .identity-copy p, time, .record-note { color: var(--ink-3); font-size: var(--fs-12); overflow-wrap: anywhere; }
 .expiry, .message-cell { display: grid; gap: 3px; align-content: center; min-width: 0; }
 .line-actions { display: flex; align-items: center; gap: 4px; justify-content: end; }
 .line-actions .btn { white-space: nowrap; }
-.read-link { color: var(--acc); }
+.read-link { color: var(--acc); display: inline-flex; align-items: center; min-height: 40px; }
 .mobile-field { display: none; }
 .my-lines { display: grid; gap: 12px; }
 .my-head { margin-bottom: 0; }
@@ -280,7 +280,7 @@ h1 { font-size: clamp(2.1rem, 5vw, 4.15rem); margin: 14px 0 12px; }
   .identity, .line-actions { grid-column: 1 / -1; }
   .line-actions { justify-content: space-between; border-top: 1px solid var(--line); padding-top: 8px; }
   .mobile-field { display: inline-block; color: var(--ink-3); font-size: var(--fs-11); }
-  .identity .phone { min-height: 31px; display: inline-flex; align-items: center; }
+  .identity .phone { min-height: 40px; display: inline-flex; align-items: center; }
 }
 @media (max-width: 560px) {
   .masthead { grid-template-columns: minmax(0, 1fr); min-height: 0; gap: 6px; }

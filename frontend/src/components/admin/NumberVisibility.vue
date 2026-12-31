@@ -48,7 +48,7 @@ function requestChange(value: boolean) {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 36px;
+  min-height: var(--touch);
   color: var(--ink-2);
   font-size: var(--fs-13, 13px);
 }

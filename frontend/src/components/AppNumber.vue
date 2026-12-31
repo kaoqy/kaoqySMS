@@ -1,5 +1,5 @@
 <template>
-  <label class="num" :class="{ 'is-sm': size === 'sm' }">
+  <label class="num" :class="{ 'is-sm': size === 'sm', 'is-disabled': disabled }">
     <input
       :value="text"
       type="number"
@@ -70,7 +70,7 @@ function onBlur() {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 44px;
+  min-height: var(--control-h);
   padding: 0 12px;
   background: var(--surface);
   border: 1px solid var(--control-line);
@@ -82,10 +82,8 @@ function onBlur() {
   min-width: 0;
 }
 
-.num.is-sm {
-  height: 32px;
-  border-radius: var(--r-xs);
-}
+.num.is-sm { min-height: 40px; border-radius: var(--r-xs); }
+.num.is-disabled { opacity: .58; }
 
 .num:hover {
   border-color: var(--line-strong);

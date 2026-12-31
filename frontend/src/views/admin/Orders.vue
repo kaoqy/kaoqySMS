@@ -315,7 +315,7 @@ onMounted(load)
 .order-row { padding-block: 12px; overflow-wrap: anywhere; align-items: start; }
 .order-row + .order-row { border-top: 1px solid var(--line); }
 .order-link {
-  display: inline-flex; align-items: center; gap: 4px; min-height: 30px; max-width: 100%;
+  display: inline-flex; align-items: center; gap: 4px; min-height: 40px; padding-block: 4px; max-width: 100%;
   border: 0; padding: 0; background: none; color: var(--acc); cursor: pointer;
   text-align: start; font-weight: 700; font-size: var(--fs-16, 16px); line-height: 1.25;
 }
@@ -337,7 +337,7 @@ onMounted(load)
 .detail-fields > div { display: grid; grid-template-columns: minmax(0, 7em) minmax(0, 1fr); align-items: baseline; gap: 8px; }
 .detail-fields dt { color: var(--ink-3); }
 .detail-fields dd { min-width: 0; margin: 0; }
-.text-link { color: var(--acc); text-decoration: underline; text-underline-offset: 3px; }
+.text-link { color: var(--acc); text-decoration: underline; text-underline-offset: 3px; display: inline-flex; align-items: center; min-height: 40px; }
 
 @container (max-width: 650px) {
   .order-columns { display: none; }

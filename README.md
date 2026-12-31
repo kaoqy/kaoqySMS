@@ -1,33 +1,45 @@
 # kaoqySMS · 信号簿
 
-[部署指南](docs/DEPLOY.md) · [API 文档](docs/API.md) · [v0.2.0 发行说明](docs/releases/v0.2.0.md)
+[部署指南](docs/DEPLOY.md) · [API 文档](docs/API.md) · [v0.2.1 发行说明](docs/releases/v0.2.1.md)
 
 自托管的号码管理与短信收件箱。只管理你有权使用、合法购买的号码；仅向获授权的站点用户分配号码。**公开是逐号开启的**，公开后访客无需登录即可看短信。不要公开包含个人信息或敏感验证码的号码，也不要用于规避第三方平台的风控或条款。
 
 ## 界面截图
 
-以下为 v0.2.0 离线演示的实际页面截图；账号、号码和短信均为合成数据，演示环境不会连接真实上游。
+以下为 v0.2.1 离线演示的实际页面截图；账号、号码和短信均为合成数据（号码为 555-01xx 虚构号段），演示环境不会连接真实上游。
+
+### 选号下单：CA + US 双国同屏（桌面）
+
+![桌面端 CA+US 双国分组选号](docs/screenshots/v0.2.1/order-new-desktop.png)
+
+### 选号下单（手机与深色主题）
+
+![手机端 CA+US 分组选号](docs/screenshots/v0.2.1/order-new-mobile.png)
+
+![深色主题 CA+US 双国分组选号](docs/screenshots/v0.2.1/order-new-dark.png)
 
 ### 公开号码目录（桌面与手机）
 
-![桌面端公开号码目录](docs/screenshots/v0.2.0/home-desktop.png)
+![桌面端公开号码目录](docs/screenshots/v0.2.1/home-desktop.png)
 
-![手机端公开号码目录](docs/screenshots/v0.2.0/home-mobile.png)
+![手机端公开号码目录](docs/screenshots/v0.2.1/home-mobile.png)
 
 ### 号码兑换（手机）
 
-![手机端号码兑换目录](docs/screenshots/v0.2.0/shop-mobile.png)
+![手机端号码兑换目录](docs/screenshots/v0.2.1/shop-mobile.png)
 
-### 管理账号池（桌面与手机）
+### 管理账号池（桌面）
 
-![桌面端管理账号池](docs/screenshots/v0.2.0/admin-accounts-desktop.png)
+![桌面端管理账号池](docs/screenshots/v0.2.1/admin-accounts-desktop.png)
 
-![手机端管理账号池](docs/screenshots/v0.2.0/admin-accounts-mobile.png)
 
-### 管理号码列表（手机）
+## v0.2.1 更新
 
-![手机端管理号码列表](docs/screenshots/v0.2.0/admin-numbers-mobile.png)
-
+- **CA + US 同屏选号**：选号下单默认同时拉取加拿大与美国号码并分组展示，可只选一国、按号码/国家组合筛选；单国上游失败时另一国仍可下单并明确提示。添加/注册账号的国家改为 CA/US 选择。接口 `available-numbers` 新增 `countries=CA,US`，旧 `country=CA` 调用兼容，`limit` 为每国上限。
+- **修复 SOCKS 订阅过滤**：Clash 配置中 `proxy-groups` 写在 `proxies` 之前时 SOCKS 节点被整批过滤的问题已修复；同时修复 BOM 首行丢失、同 host 不同密码被误去重、冒号密码被丢、https/TLS 被降为 http、socks4 未计入跳过数。
+- **后端性能与编排**：短信轮询、订单检查、保活、批量注册改为有界并行（worker 4/4/3/2）+ 单轮上限 + 最旧优先 + 失败隔离 + 防重叠；短信批量入库减少 flush；上游节流与轮询间隔语义不变。
+- **前端排版**：全局设计 token 与表单原语统一、深色主题色板补齐、三端响应式与触摸目标（≥40px）全面校准、骨架/空/错误状态一致化、防重复点击与过期响应加强。
+- **数据库 schema 不变**，无需迁移；升级前仍建议备份数据库与 `data/instance.json`。
 
 ## v0.2.0 更新
 
@@ -107,9 +119,9 @@
 解压进入项目目录，在装有 Docker 的机器执行：
 
 ```bash
-docker build -t kaoqysms:0.2.0 .
+docker build -t kaoqysms:0.2.1 .
 docker run -d --name kaoqysms --restart unless-stopped \
-  -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" kaoqysms:0.2.0
+  -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" kaoqysms:0.2.1
 ```
 
 打开 [127.0.0.1:8000](http://127.0.0.1:8000)，按照 `/setup` 创建管理员。部署在远程服务器时，按[部署说明](docs/DEPLOY.md#2-反向代理)配置 HTTPS 和可信反代。
@@ -136,7 +148,7 @@ python -m pytest backend/tests
 (cd frontend && npm ci && npm run typecheck && npm test && npm run build)
 ```
 
-ZIP 包含[CI](.github/workflows/ci.yml)和[双架构镜像发布工作流](.github/workflows/docker-publish.yml)。正式发布时，在 `main` 对应提交打 `v0.2.0` 标签；CI 及镜像冒烟测试通过后才会更新 GHCR 与 GitHub Release。**源码 ZIP 本身不是已发布的 GHCR 镜像。**
+ZIP 包含[CI](.github/workflows/ci.yml)和[双架构镜像发布工作流](.github/workflows/docker-publish.yml)。正式发布时，在 `main` 对应提交打 `v0.2.1` 标签；CI 及镜像冒烟测试通过后才会更新 GHCR 与 GitHub Release。**源码 ZIP 本身不是已发布的 GHCR 镜像。**
 
 ## 许可证
 

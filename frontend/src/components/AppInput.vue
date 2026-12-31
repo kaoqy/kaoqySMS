@@ -34,11 +34,12 @@ function onInput(e: Event) { emit('update:modelValue', (e.target as HTMLInputEle
 
 <style scoped>
 .inp {
-  display: flex; align-items: center; min-width: 0; min-height: 44px; gap: 8px; padding: 0 11px;
+  display: flex; align-items: center; min-width: 0; min-height: var(--control-h); gap: 8px; padding: 0 11px;
   background: var(--surface); color: var(--ink-1); border: 1px solid var(--control-line); border-radius: var(--r-sm);
   transition: border-color var(--t), background var(--t);
 }
-.inp.is-sm { padding-inline: 9px; }
+.inp.is-sm { min-height: 40px; padding-inline: 9px; }
+.inp.is-sm input { min-height: 38px; }
 .inp:hover { border-color: var(--acc); }
 .inp:focus-within { border-color: var(--acc); box-shadow: var(--sh-focus); }
 .inp.is-disabled { opacity: .58; }

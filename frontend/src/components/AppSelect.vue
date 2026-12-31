@@ -1,6 +1,6 @@
 <template>
-  <div class="sel">
-    <select :value="modelValue" :aria-label="ariaLabel" @change="onChange">
+  <div class="sel" :class="{ 'is-disabled': disabled }">
+    <select :id="inputId" :value="modelValue" :disabled="disabled" :aria-label="ariaLabel" :aria-describedby="describedBy" @change="onChange">
       <option v-for="o in options" :key="o.value" :value="o.value">{{ o.label }}</option>
     </select>
     <Icon name="chevronDown" :size="14" class="chev" />
@@ -10,11 +10,14 @@
 <script setup lang="ts">
 import Icon from './Icon.vue'
 
-defineProps<{
+withDefaults(defineProps<{
   modelValue: string
   options: { label: string; value: string }[]
   ariaLabel?: string
-}>()
+  disabled?: boolean
+  inputId?: string
+  describedBy?: string
+}>(), { disabled: false })
 
 const emit = defineEmits<{ (e: 'update:modelValue', v: string): void }>()
 
@@ -38,7 +41,7 @@ function onChange(e: Event) {
   padding: 0 34px 0 12px;
   border: 1px solid var(--control-line);
   border-radius: var(--r-sm);
-  background: var(--glass-bg-2);
+  background: var(--surface);
   color: var(--ink-1);
   font-family: inherit;
   font-size: var(--fs-13);
@@ -51,9 +54,12 @@ function onChange(e: Event) {
     background var(--t);
 }
 
-.sel select:hover {
+.sel select:hover:not(:disabled) {
   border-color: var(--line-strong);
 }
+
+.sel.is-disabled { opacity: .58; }
+.sel select:disabled { cursor: not-allowed; }
 
 .sel select:focus-visible {
   outline: none;

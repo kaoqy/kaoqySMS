@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Generic, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 T = TypeVar("T")
 
@@ -125,6 +125,17 @@ class OrderIn(BaseModel):
     country: str = "CA"
     package_id: str | None = None
     pay_method_id: int = 2
+
+    @field_validator("country", mode="before")
+    @classmethod
+    def _normalize_country(cls, value):
+        # 与选号接口一致：大写规范化 + 2 字母校验，避免 "ca"/"CA " 直达上游。
+        if value is None:
+            return "CA"
+        code = str(value).strip().upper()
+        if len(code) != 2 or not code.isalpha() or not code.isascii():
+            raise ValueError("country 须为 2 个字母的国家码，如 CA、US")
+        return code
 
 
 class RenewIn(BaseModel):

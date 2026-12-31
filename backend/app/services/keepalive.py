@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import logging
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from threading import Lock
 
 from sqlalchemy.orm import Session
 
@@ -11,6 +14,13 @@ from . import account_ops, settings_store
 from .kitesim import ApiError
 
 log = logging.getLogger("kaoqysms.keepalive")
+
+# 保活编排上限：单轮最旧优先（next_keepalive_at 最早）取 20 个账号，
+# 至多 3 个 worker 并行；同一账号同时只允许一个保活在跑。
+_DISPATCH_BATCH = 20
+_DISPATCH_WORKERS = 3
+_inflight_lock = Lock()
+_inflight: set[int] = set()
 
 
 def ensure_scheduled(db: Session) -> int:
@@ -28,6 +38,18 @@ def ensure_scheduled(db: Session) -> int:
 
 
 def keepalive_one(account_id: int, force: bool = False) -> dict:
+    with _inflight_lock:
+        if account_id in _inflight:
+            return {"ok": False, "skipped": True, "message": "保活进行中"}
+        _inflight.add(account_id)
+    try:
+        return _keepalive_one(account_id, force)
+    finally:
+        with _inflight_lock:
+            _inflight.discard(account_id)
+
+
+def _keepalive_one(account_id: int, force: bool = False) -> dict:
     with session_scope() as db:
         account = db.get(Account, account_id)
         if not account:
@@ -60,20 +82,43 @@ def keepalive_one(account_id: int, force: bool = False) -> dict:
 
 
 def dispatch_due() -> int:
-    """由调度器调用：执行所有到点的保活。"""
+    """由调度器调用：执行到点的保活。
+
+    单轮最旧优先至多 20 个账号、3 worker 有界并行；单个账号异常
+    不中断同轮其他账号。返回本轮实际完成（未跳过、未异常）的账号数。
+    """
     if not settings_store.get_bool("keepalive_enabled", True):
         return 0
-    done = 0
+    started = time.monotonic()
     with session_scope() as db:
         now = account_ops.utcnow()
-        due = (db.query(Account)
+        ids = [row[0] for row in
+               db.query(Account.id)
                .filter(Account.status == AccountStatus.active.value,
                        Account.next_keepalive_at.isnot(None),
                        Account.next_keepalive_at <= now)
-               .all())
-        ids = [a.id for a in due]
-    for aid in ids:
-        result = keepalive_one(aid)
-        log.info("保活 account=%s -> %s", aid, result.get("message"))
-        done += 1
+               .order_by(Account.next_keepalive_at.asc(), Account.id.asc())
+               .limit(_DISPATCH_BATCH).all()]
+        db.rollback()  # 不在上游 I/O 期间持有候选列表的读快照。
+    if not ids:
+        return 0
+    done = failed = skipped = 0
+    with ThreadPoolExecutor(max_workers=min(_DISPATCH_WORKERS, len(ids)),
+                            thread_name_prefix="keepalive") as pool:
+        futures = {pool.submit(keepalive_one, aid): aid for aid in ids}
+        for future in as_completed(futures):
+            aid = futures[future]
+            try:
+                result = future.result()
+            except Exception as exc:
+                failed += 1
+                log.warning("保活异常 account=%s (%s)", aid, type(exc).__name__)
+                continue
+            if result.get("skipped"):
+                skipped += 1
+                continue
+            log.info("保活 account=%s -> %s", aid, result.get("message"))
+            done += 1
+    log.info("保活轮询完成 处理=%s 失败=%s 跳过=%s 耗时=%.2fs",
+             done, failed, skipped, time.monotonic() - started)
     return done
