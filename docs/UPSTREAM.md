@@ -23,6 +23,26 @@
 
 `GET /countryCode/getPhoneNumber/CA` → 20~30 个号码，`buyPrice` 均为 1.0。
 
+### US/AU 随机分配（用户实测）
+
+`GET /countryCode/getPhoneNumber/US`、`/AU` **不返回候选列表**，而是抛业务
+错误，`message` 形如「美国 US：将为用户随机分配号码」/
+「澳大利亚 AU：将为用户随机分配号码」。这不是拉取失败，是随机分配信号：
+后端 `is_random_assignment_notice`（`backend/app/services/phone.py`，中英文
+random assign 兼容）识别后，仅对 US/AU 合成随机项（`assignment="random"`、
+`phone_number=""`、`countries[].error=None`）；CA 等选号国出现同文案仍按
+真失败处理；401 仍优先走重登。
+
+随机国套餐用空号码查：`GET /package/getNumberPackageList?countryCode=US&phoneNumber=`
+（AU 同理）。套餐非 401 失败/为空时随机项仍返回，`packages=[]`、
+`buy_price=null`（价格未知，不编造 0）。
+
+下单同样以空号码直接买：`POST /userPhonePurchase/buyPhoneNumberOrder`
+`{"countryCode":"US","phoneNumber":"","packageId":...}`，由上游随机分配；
+无套餐时后端明确报 `NO_PACKAGE`、不下单。实际号码以 buy 响应为准、其次
+订单详情、最后占位号（空号下单可为空字符串落库），支付确认时订单详情
+号码同步到 Number/Order。
+
 `GET /package/getNumberPackageList?countryCode=CA&phoneNumber=...` →
 
 ```json

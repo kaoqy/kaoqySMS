@@ -159,6 +159,13 @@ export const ICON_PATHS = {
   dots: ['M6 12h.01', 'M12 12h.01', 'M18 12h.01'],
   chevronRight: ['M9.5 6l6 6-6 6'],
   signal: ['M4 19V9', 'M9.5 19V5', 'M15 19v-7', 'M20.5 19v-4'],
+  shuffle: [
+    'M3 7h3.5l10 10H20',
+    'm17.5 14 2.5 3-2.5 3',
+    'M3 17h3.5l2.6-2.6',
+    'M14.9 9.6 16.5 7H20',
+    'm17.5 4 2.5 3-2.5 3',
+  ],
 } as const
 
 export type IconName = keyof typeof ICON_PATHS

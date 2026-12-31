@@ -38,11 +38,17 @@ withDefaults(defineProps<{
   align-items: flex-start;
   gap: 8px 12px;
   min-width: 0;
-  padding: var(--card-pad);
+  padding: clamp(14px, 2.4vw, 20px);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-lg);
+  background: var(--muted-surface);
   color: var(--ink-1);
 }
 
 .desk-state.error {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--bad) 38%, var(--line));
+  background: var(--bad-soft);
   color: var(--bad);
 }
 

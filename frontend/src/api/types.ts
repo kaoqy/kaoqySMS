@@ -118,7 +118,8 @@ export interface AccountDetail extends Account {
 
 export interface Pkg {
   id: string
-  buy_price: number
+  /** null 表示价格未知，展示「价格以支付页为准」，不要显示 $0。 */
+  buy_price: number | null
   duration_type: number | null
   duration_value: number | null
   label: string
@@ -149,10 +150,12 @@ export interface Candidate {
   phone_number: string
   /** CA 为展示号码；US/AU 随机分配时为「随机分配」。 */
   phone_display: string
-  buy_price: number
+  /** null 表示价格未知（随机项常见），展示「价格以支付页为准」，不要显示 $0。 */
+  buy_price: number | null
   /** 号码所属国家（CA/US/AU）；下单 country 以此为准。 */
   country_code: string
   assignment?: NumberAssignment | string
+  /** 随机项可能为空数组：仍可下单，下单时 package_id 不传。 */
   packages: Pkg[]
 }
 

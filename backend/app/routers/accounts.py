@@ -21,7 +21,11 @@ from ..services import account_ops, settings_store
 from ..services import register as register_service
 from ..services import sync as sync_service
 from ..services.kitesim import ApiError
-from ..services.phone import assignment_for_country, format_phone_display
+from ..services.phone import (
+    assignment_for_country,
+    format_phone_display,
+    is_random_assignment_notice,
+)
 from ..services.proxy_config import ProxyConfigError, http_proxy
 from .proxies import ProxyBinding, proxy_summary
 
@@ -359,20 +363,35 @@ def _parse_country_codes(country: str | None,
 def _fetch_country(kite, code: str) -> dict:
     """单国拉取：号码 + 该国套餐（取首号套餐复用，省 N-1 次上游调用）。
 
-    随机分配国（US/AU）无候选时改用空号码查套餐（续费实测空 phone
-    可查）：有套餐仍可给前端一个随机分配项。套餐非 401 失败时降级为
-    空套餐（旧行为）；401 上抛，由调用方统一重登一次后重试该国。
-    任何单国失败都收进 error，不拖垮其他国家。
+    随机分配国（US/AU）上游 ``getPhoneNumber`` 不返回候选，而是抛
+    「将为用户随机分配号码」提示（实测）：这不是失败，记
+    ``random_notice`` 并改用空号码查套餐合成随机项；套餐非 401 失败
+    或为空时仍合成随机项（packages=[]、buy_price=None）。无候选列表
+    时同样用空号码查套餐。选号国（CA）出现随机分配文案仍是真失败。
+    套餐非 401 失败时降级为空套餐（旧行为）；401（号码或套餐）收进
+    error，由调用方统一重登一次后重试该国。任何单国失败都收进
+    error，不拖垮其他国家。
     """
+    is_random = assignment_for_country(code) == "random"
     try:
-        raw = kite.available_numbers(code) or []
-        if not isinstance(raw, list):
-            raise ApiError("BAD_UPSTREAM", "上游号码列表格式异常")
-        rows = [row for row in raw
-                if isinstance(row, dict) and row.get("phoneNumber")]
+        rows: list[dict] = []
+        random_notice = False
+        try:
+            raw = kite.available_numbers(code) or []
+        except ApiError as exc:
+            if not (is_random and str(exc.code) != "401"
+                    and is_random_assignment_notice(exc)):
+                raise
+            random_notice = True  # 上游随机分配信号，不是拉取失败
+        else:
+            if not isinstance(raw, list):
+                raise ApiError("BAD_UPSTREAM", "上游号码列表格式异常")
+            rows = [row for row in raw
+                    if isinstance(row, dict) and row.get("phoneNumber")]
         packages: list[dict] = []
-        if rows or assignment_for_country(code) == "random":
-            # 随机国首个候选只作套餐查询占位，绝不回给前端。
+        if rows or is_random:
+            # 随机国首个候选只作套餐查询占位，绝不回给前端；无候选
+            # （含随机分配提示）时用空号码查套餐。
             probe_phone = str(rows[0]["phoneNumber"]) if rows else ""
             try:
                 packages = kite.number_packages(code, probe_phone) or []
@@ -381,11 +400,13 @@ def _fetch_country(kite, code: str) -> dict:
                     raise
                 packages = []
         return {"country_code": code, "rows": rows, "packages": packages,
-                "error": None}
+                "random_notice": random_notice, "error": None}
     except ApiError as exc:
-        return {"country_code": code, "rows": [], "packages": [], "error": exc}
+        return {"country_code": code, "rows": [], "packages": [],
+                "random_notice": False, "error": exc}
     except Exception as exc:  # 单国意外错误也只算该国失败
         return {"country_code": code, "rows": [], "packages": [],
+                "random_notice": False,
                 "error": ApiError("UPSTREAM_ERROR", str(exc) or type(exc).__name__)}
 
 
@@ -424,8 +445,13 @@ def available_numbers(account_id: int, country: str | None = None,
     CA 等选号国返回具体号码（``assignment="selected"``）；US/AU 上游
     随机分配，不暴露候选号码，每国至多 1 个随机项
     （``phone_number=""``、``phone_display="随机分配"``、
-    ``assignment="random"``）。``countries[]`` 每项带 ``assignment`` 与
-    ``available_count``（上游候选数），``count`` 为返回 items 数。
+    ``assignment="random"``）。上游对 US/AU 抛「将为用户随机分配
+    号码」提示时不算失败：用空号码查套餐填充随机项，套餐查不到
+    （非 401 失败/为空）时仍给随机项，此时 ``packages=[]``、
+    ``buy_price=None``（价格未知，绝不编造 0）。随机项 ``buy_price``
+    优先候选价、其次最低套餐价，都未知时为 ``None``。
+    ``countries[]`` 每项带 ``assignment`` 与 ``available_count``
+    （上游候选数，随机提示时为 0），``count`` 为返回 items 数。
     单国失败返回 partial（该国 error 非空、其余正常）；全部失败才 502。
     401 时只重登一次并重试失败国家。
     """
@@ -500,12 +526,18 @@ def available_numbers(account_id: int, country: str | None = None,
         country_items = []
         if assignment == "random":
             # US/AU 上游随机分配：候选号码只作内部占位，绝不暴露。
-            # 有候选，或无候选但空号查到套餐时，给至多 1 个随机项。
-            if result["error"] is None and (result["rows"] or pkgs):
+            # 有候选、无候选但空号查到套餐、或上游抛随机分配提示时，
+            # 给至多 1 个随机项；提示时套餐查不到也给（价格未知 None）。
+            if result["error"] is None and (
+                    result["rows"] or pkgs or result.get("random_notice")):
                 buy_price = (_price_or_none(result["rows"][0].get("buyPrice"))
                              if result["rows"] else None)
                 if buy_price is None:
-                    buy_price = min((p["buy_price"] for p in pkgs), default=0.0)
+                    pkg_prices = [price for price in (
+                        _price_or_none(p.get("buyPrice"))
+                        for p in result["packages"] if isinstance(p, dict))
+                        if price is not None]
+                    buy_price = min(pkg_prices) if pkg_prices else None
                 country_items.append({
                     "phone_number": "",
                     "phone_display": "随机分配",

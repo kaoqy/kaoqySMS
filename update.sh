@@ -3,7 +3,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/update.sh | bash
 # 可选环境变量：
 #   KAOQYSMS_DIR     安装目录（不设则自动检测：当前目录/容器/常见位置）
-#   KAOQYSMS_TAG     目标版本（默认 latest，也可钉版本如 0.2.2）
+#   KAOQYSMS_TAG     目标版本（默认 latest，也可钉版本如 0.2.3）
 #   KAOQYSMS_IMAGE   完全自定义镜像地址
 #   KAOQYSMS_GHCR_TOKEN / KAOQYSMS_GHCR_USER  私有包登录用
 set -euo pipefail

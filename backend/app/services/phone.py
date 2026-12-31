@@ -1,8 +1,11 @@
 """号码分配方式与展示格式化。
 
-上游约定（用户确认）：CA 由用户选具体号码（selected）；US / AU 由上游
-随机分配（random），选号接口不得把候选号码暴露给前端，下单时只能拿
-候选首号作占位传给上游，实际号码以 buy 响应 / 订单详情为准。
+上游约定（用户实测）：CA 由用户选具体号码（selected）；US / AU 由上游
+随机分配（random），``getPhoneNumber`` 对 US/AU 不返回候选列表，而是
+抛业务错误、message 含「将为用户随机分配号码」之类提示——这不是失败，
+是随机模式信号（见 :func:`is_random_assignment_notice`）。选号接口不得
+把候选号码暴露给前端；下单时无候选就传空号码由上游随机分配，有候选
+时拿首号作占位，实际号码以 buy 响应 / 订单详情为准。
 """
 from __future__ import annotations
 
@@ -20,6 +23,32 @@ def assignment_for_country(country: str | None) -> str:
     """返回 ``"random"``（US/AU 上游随机分配）或 ``"selected"``（选号）。"""
     return "random" if normalize_country(country) in RANDOM_ASSIGNMENT_COUNTRIES \
         else "selected"
+
+
+# 中文「随机分配」/ 英文 random assign（含 randomly assigned、
+# random assignment、assigned randomly 等语序）。
+_RANDOM_ASSIGNMENT_NOTICE = re.compile(
+    r"随机\s*分配"
+    r"|random(?:ly)?[\s_-]+assign\w*"
+    r"|assign\w*[\s_-]+(?:\w+[\s_-]+)?random(?:ly)?",
+    re.IGNORECASE)
+
+
+def is_random_assignment_notice(exc_or_message) -> bool:
+    """上游消息是否为「随机分配」提示（而非真失败）。
+
+    接受异常对象（取其 ``message`` 属性，缺失时用 ``str``）或消息
+    字符串。只做文案识别：调用方必须另外限定
+    ``assignment_for_country(country) == "random"`` 才可把它当随机
+    模式信号，选号国（CA 等）出现同文案仍是真失败；401 等鉴权错误
+    也应由调用方优先处理，不要被本识别吞掉。
+    """
+    if exc_or_message is None:
+        return False
+    message = getattr(exc_or_message, "message", None)
+    if not isinstance(message, str) or not message:
+        message = str(exc_or_message)
+    return bool(_RANDOM_ASSIGNMENT_NOTICE.search(message))
 
 
 def format_phone_display(phone_number: str | None,

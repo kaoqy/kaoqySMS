@@ -94,7 +94,9 @@
           </DeskState>
           <DeskState v-else-if="loadingNumbers" kind="loading" icon="clock" title="正在拉取可选号码与随机选项…" />
           <DeskState v-else-if="!matchingBatch" icon="phone" title="尚未拉取当前号码批次" hint="确认账号与国家后，点击「拉取号码」。" />
-          <DeskState v-else-if="!candidates.length && !countryErrors.length" icon="search" title="当前没有可选号码或随机选项" hint="可以重新拉取，或调整国家选择后再试。" />
+          <DeskState v-else-if="!candidates.length && !countryErrors.length" icon="search" title="当前没有可选号码或随机选项" hint="可以重新拉取，或调整国家选择后再试。">
+            <template #action><AppButton size="sm" variant="outline" :disabled="accountId === null || ordering" @click="loadNumbers">重新拉取</AppButton></template>
+          </DeskState>
 
           <div v-else class="candidate-pick">
             <div class="candidate-toolbar">
@@ -120,45 +122,54 @@
                   <span class="faint">{{ groupMeta(group) }}<template v-if="candidateQuery.trim() && !group.error"> · 匹配 {{ group.items.length }} 个</template></span>
                 </header>
                 <p v-if="group.error" class="candidate-group-error" role="alert">
-                  <Icon name="alert" :size="14" /><span>{{ group.label }}：{{ group.error }}</span>
+                  <Icon name="alert" :size="14" /><span>{{ group.label }}拉取失败：{{ group.error }}</span>
+                  <AppButton size="sm" variant="outline" :disabled="accountId === null || ordering || loadingNumbers" @click="loadNumbers">重试</AppButton>
                 </p>
                 <p v-else-if="!group.items.length" class="candidate-empty faint">
-                  {{ candidateQuery.trim() ? '本组没有匹配的选项。' : group.assignment === 'random' ? '本组暂无可分配的随机选项。' : '本组暂无可选号码。' }}
+                  {{ candidateQuery.trim() ? '本组没有匹配的选项。' : group.assignment === 'random' ? '本组暂无可分配的随机选项，可重新拉取再试。' : '本组暂无可选号码，可重新拉取再试。' }}
                 </p>
                 <label v-for="c in group.items" :key="candidateKey(c)" class="candidate-row"
-                  :class="{ selected: candidateKey(c) === selected, unavailable: !hasPackage(c), 'random-card': isRandomCandidate(c) }">
+                  :class="{ selected: candidateKey(c) === selected, unavailable: !isOrderableCandidate(c), 'random-card': isRandomCandidate(c) }">
                   <input v-model="selected" type="radio" name="purchase-number" :value="candidateKey(c)"
-                    :disabled="ordering || !hasPackage(c)" :aria-label="candidateAriaLabel(c)" @change="setDefaultPackage" />
+                    :disabled="ordering || !isOrderableCandidate(c)" :aria-label="candidateAriaLabel(c)" @change="setDefaultPackage" />
                   <span class="candidate-main">
-                    <strong v-if="isRandomCandidate(c)">随机分配</strong>
+                    <strong v-if="isRandomCandidate(c)" class="random-title"><Icon name="shuffle" :size="15" />{{ RANDOM_CARD_TITLE }}</strong>
                     <strong v-else class="mono">{{ formatPhone(c.phone_number, c.phone_display) }}</strong>
-                    <span v-if="isRandomCandidate(c)" class="faint">号码由系统随机分配，不可挑选具体号码，支付后确认 · {{ packageSummary(c) }}</span>
+                    <span v-if="isRandomCandidate(c)" class="faint">不可挑选具体号码，支付后确认实际号码 · {{ packageSummary(c) }}</span>
                     <span v-else class="faint">{{ packageSummary(c) }}</span>
                   </span>
                   <span class="country-badge mono" :aria-label="`国家 ${countryLabel(c.country_code)}`">{{ normalizeCountryCode(c.country_code) }}</span>
-                  <span class="candidate-price mono">{{ packagePrice(c.buy_price) }}</span>
-                  <span class="candidate-badge" :class="{ muted: !hasPackage(c) }">{{ hasPackage(c) ? '可购买' : '暂无套餐' }}</span>
+                  <span class="candidate-price" :class="{ mono: isKnownPrice(c.buy_price), 'price-unknown': !isKnownPrice(c.buy_price) }">{{ packagePrice(c.buy_price) }}</span>
+                  <span class="candidate-badge" :class="{ muted: !isOrderableCandidate(c), picked: candidateKey(c) === selected }">
+                    {{ candidateKey(c) === selected ? '已选中' : isOrderableCandidate(c) ? '可购买' : '暂无套餐' }}
+                  </span>
                 </label>
               </section>
             </fieldset>
             <div v-if="selectedCandidate" class="selected-strip">
               <span class="eyebrow">SELECTED LINE</span>
-              <strong v-if="selectedRandom">随机分配</strong>
+              <strong v-if="selectedRandom">{{ RANDOM_CARD_TITLE }}</strong>
               <strong v-else class="mono">{{ formatPhone(selectedCandidate.phone_number, selectedCandidate.phone_display) }}</strong>
               <span class="country-badge mono">{{ normalizeCountryCode(selectedCandidate.country_code) }}</span>
-              <span class="faint">{{ countryLabel(selectedCandidate.country_code) }}<template v-if="selectedRandom"> · 号码由系统随机分配，不可挑选，支付后确认</template> · {{ packageSummary(selectedCandidate) }}</span>
+              <span class="faint">{{ countryLabel(selectedCandidate.country_code) }}<template v-if="selectedRandom"> · 不可挑选具体号码，支付后确认</template> · {{ packageSummary(selectedCandidate) }}</span>
             </div>
             <fieldset v-if="selectedCandidate?.packages.length" class="packages" :disabled="ordering">
               <legend class="field-name">可用套餐</legend>
-              <label v-for="p in selectedCandidate.packages" :key="p.id" class="package" :class="{ unavailable: p.already_bought }">
+              <label v-for="p in selectedCandidate.packages" :key="p.id" class="package" :class="{ unavailable: p.already_bought, selected: packageId === p.id }">
                 <input v-model="packageId" type="radio" name="purchase-package" :value="p.id" :disabled="p.already_bought" @change="error = ''" />
                 <span class="package-label">{{ p.label }}</span>
                 <span v-if="p.already_bought" class="faint package-badge">已购</span>
                 <span v-else-if="p.recommended" class="recommended package-badge">推荐</span>
-                <strong class="mono">{{ packagePrice(p.buy_price) }}</strong>
+                <strong :class="{ mono: isKnownPrice(p.buy_price), 'price-unknown': !isKnownPrice(p.buy_price) }">{{ packagePrice(p.buy_price) }}</strong>
               </label>
             </fieldset>
-            <p v-if="selectedCandidate && !hasPackage(selectedCandidate)" class="faint">此选项没有可购买的套餐，请改选其他号码或随机选项。</p>
+            <p v-if="selectedCandidate && selectedRandom && !hasPackage(selectedCandidate)" class="notice info package-unknown-note" role="status">
+              <Icon name="info" :size="15" />
+              <span><strong>{{ PACKAGE_UNKNOWN_LABEL }}</strong>，{{ PRICE_UNKNOWN_LABEL }}。可直接下单，下单后在支付页确认套餐与金额。</span>
+            </p>
+            <p v-else-if="selectedCandidate && !hasPackage(selectedCandidate)" class="notice warn" role="status">
+              <Icon name="alert" :size="15" /><span>此号码没有可购买的套餐，请改选其他号码或随机分配选项。</span>
+            </p>
           </div>
         </section>
       </div>
@@ -170,11 +181,11 @@
           <div><dt>账号</dt><dd class="mono">{{ accountLabel }}</dd></div>
           <div><dt>国家</dt><dd>{{ summaryCountry }}</dd></div>
           <div><dt>号码</dt><dd :class="{ mono: !selectedRandom }">{{ summaryPhone }}</dd></div>
-          <div><dt>套餐</dt><dd>{{ selectedPkg?.label ?? '未选择' }}</dd></div>
+          <div><dt>套餐</dt><dd>{{ summaryPackage }}</dd></div>
         </dl>
         <div class="summary-total">
           <span>套餐标价</span>
-          <strong class="mono">{{ selectedPkg ? packagePrice(selectedPkg.buy_price) : '—' }}</strong>
+          <strong :class="{ mono: summaryPriceKnown, 'price-unknown': !!selectedCandidate && !summaryPriceKnown }">{{ summaryPrice }}</strong>
         </div>
         <p v-if="error" class="notice bad" role="alert"><Icon name="alert" :size="15" /> <span>{{ error }}</span></p>
         <AppButton block variant="primary" :loading="ordering" :disabled="!canOrder" @click="submit">
@@ -200,9 +211,12 @@ import PaymentTicket from '@/components/admin/PaymentTicket.vue'
 import { apiGet, apiPost, ApiError } from '@/api/client'
 import type { Account, AvailableCountry, AvailableNumbers, Candidate, OrderCheckResult, OrderCreated, Paged } from '@/api/types'
 import {
-  COUNTRIES, DEFAULT_SELECTED_COUNTRIES, RANDOM_SUMMARY, candidateKey, countriesParam,
-  countryLabel, groupCandidates, isRandomCandidate, normalizeCountryCode,
-  orderPhoneNumber, pickDefaultCandidate, toggleCountry,
+  COUNTRIES, DEFAULT_SELECTED_COUNTRIES, PACKAGE_UNKNOWN_LABEL, PRICE_UNKNOWN_LABEL,
+  RANDOM_CARD_TITLE, RANDOM_SUMMARY, canOrderCandidate, candidateKey, countriesParam,
+  countryLabel, groupCandidates, hasBuyablePackage, isKnownPrice, isOrderableCandidate,
+  isRandomAssignmentNotice, isRandomCandidate, normalizeCountryCode, orderPackageId,
+  orderPhoneNumber, packageSummaryLabel, pickDefaultCandidate, priceLabel,
+  randomFallbackCountries, toggleCountry,
   type CandidateGroup, type CountryCode,
 } from '@/utils/candidates'
 import { statusMeta } from '@/utils/labels'
@@ -262,19 +276,30 @@ const summaryCountry = computed(() => selectedCandidate.value
   ? countryLabel(selectedCandidate.value.country_code)
   : selectedCountries.value.map((code) => countryLabel(code)).join(' + '))
 const selectedPkg = computed(() => selectedCandidate.value?.packages.find((p) => p.id === packageId.value && !p.already_bought))
+const summaryPackage = computed(() => selectedPkg.value?.label
+  ?? (selectedRandom.value ? PACKAGE_UNKNOWN_LABEL : '未选择'))
+/** 摘要金额：优先选中套餐价，其次候选项价；都未知时说清以支付页为准，不显示 $0。 */
+const summaryPriceValue = computed(() => selectedPkg.value?.buy_price ?? selectedCandidate.value?.buy_price ?? null)
+const summaryPriceKnown = computed(() => isKnownPrice(summaryPriceValue.value))
+const summaryPrice = computed(() => !selectedCandidate.value
+  ? '—'
+  : priceLabel(summaryPriceValue.value, (v) => formatAmount(v, 'USD')))
 const accountLabel = computed(() => {
   const a = accounts.value.find((x) => x.id === accountId.value)
   return a ? `#${a.id} ${a.email}` : '未选择'
 })
-const canOrder = computed(() => accountId.value !== null && !!selectedPkg.value && !loadingNumbers.value && !ordering.value && !order.value)
+// 随机项无套餐也可下单（package_id 不传）；挑选项仍必须选中可购套餐。
+const canOrder = computed(() => accountId.value !== null
+  && canOrderCandidate(selectedCandidate.value, packageId.value)
+  && !loadingNumbers.value && !ordering.value && !order.value)
 const activeStep = computed(() => order.value || canOrder.value || ordering.value ? 3 : matchingBatch.value ? 2 : 1)
 
-function packagePrice(value: number) {
-  return formatAmount(value, 'USD')
+function packagePrice(value: number | null | undefined) {
+  return priceLabel(value, (v) => formatAmount(v, 'USD'))
 }
 
 function hasPackage(candidate: Candidate) {
-  return candidate.packages.some((p) => !p.already_bought)
+  return hasBuyablePackage(candidate)
 }
 
 function groupMeta(group: CandidateGroup<Candidate>) {
@@ -288,14 +313,18 @@ function groupMeta(group: CandidateGroup<Candidate>) {
 }
 
 function candidateAriaLabel(candidate: Candidate) {
-  return isRandomCandidate(candidate)
-    ? `${countryLabel(candidate.country_code)}随机分配，不可挑选具体号码，支付后确认`
-    : `${countryLabel(candidate.country_code)} ${formatPhone(candidate.phone_number, candidate.phone_display)}`
+  if (!isRandomCandidate(candidate)) {
+    return `${countryLabel(candidate.country_code)} ${formatPhone(candidate.phone_number, candidate.phone_display)}`
+  }
+  const extras = [
+    hasPackage(candidate) ? '' : PACKAGE_UNKNOWN_LABEL,
+    isKnownPrice(candidate.buy_price) ? '' : PRICE_UNKNOWN_LABEL,
+  ].filter(Boolean).join('，')
+  return `${countryLabel(candidate.country_code)}${RANDOM_CARD_TITLE}，不可挑选具体号码，支付后确认${extras ? `，${extras}` : ''}`
 }
 
 function packageSummary(candidate: Candidate) {
-  const count = candidate.packages.filter((p) => !p.already_bought).length
-  return count ? `${count} 个可选套餐` : '暂不可购'
+  return packageSummaryLabel(candidate)
 }
 
 let accountsSeq = 0
@@ -376,23 +405,47 @@ async function loadNumbers() {
     // 过期响应（账号/国家已切换或已发起更新的拉取）直接丢弃，不回填、不改选中。
     if (ticket !== numbersSeq || accountId.value !== id || requestCountries.value !== markets) return
     // 旧后端可能不带 country_code/countries：按请求国家兜底标注，单国时准确、多选时不误标分组外号码。
+    // packages 可能为空/缺失、buy_price 可能为 null（价格未知），统一归一化后再渲染。
     const fallback = selectedCountries.value.length === 1 ? selectedCountries.value[0] : ''
-    candidates.value = (data.items ?? []).map((item) => ({
+    const items: Candidate[] = (data.items ?? []).map((item) => ({
       ...item,
+      phone_number: item.phone_number ?? '',
+      phone_display: item.phone_display ?? '',
+      buy_price: item.buy_price ?? null,
+      packages: item.packages ?? [],
       country_code: normalizeCountryCode(item.country_code) || fallback,
     }))
-    countryBatches.value = data.countries?.length
-      ? data.countries
+    const batches: AvailableCountry[] = data.countries?.length
+      ? data.countries.map((b) => ({ ...b }))
       : selectedCountries.value.map((code) => ({
           country_code: code,
-          count: candidates.value.filter((c) => c.country_code === code).length,
+          count: items.filter((c) => c.country_code === code).length,
           error: null,
         }))
+    // 防御旧后端：error 里写「将为用户随机分配号码」不是拉取失败。
+    // 补一张可选的随机分配卡（无套餐、价格未知，可直接下单），并清掉该组 error，
+    // 不再显示红色失败条；真失败文案不命中，保留失败+重试样式。
+    for (const code of randomFallbackCountries(items, batches, selectedCountries.value)) {
+      items.push({
+        phone_number: '', phone_display: '随机分配', buy_price: null,
+        country_code: code, assignment: 'random', packages: [],
+      })
+    }
+    for (const batch of batches) {
+      if (isRandomAssignmentNotice(batch.error)) {
+        batch.error = null
+        batch.assignment = 'random'
+        batch.count = Math.max(batch.count ?? 0,
+          items.filter((c) => c.country_code === normalizeCountryCode(batch.country_code)).length)
+      }
+    }
+    candidates.value = items
+    countryBatches.value = batches
     candidateQuery.value = ''
     fetchedAt.value = data.fetched_at
     fetchedCountries.value = markets
     fetchedAccountId.value = id
-    const preferred = pickDefaultCandidate(candidates.value, hasPackage)
+    const preferred = pickDefaultCandidate(candidates.value, isOrderableCandidate)
     selected.value = preferred ? candidateKey(preferred) : ''
     setDefaultPackage()
   } catch (err) {
@@ -406,11 +459,12 @@ async function loadNumbers() {
 }
 
 async function submit() {
-  if (!canOrder.value || accountId.value === null || !selectedCandidate.value || !selectedPkg.value) return
+  if (!canOrder.value || accountId.value === null || !selectedCandidate.value) return
   const ticket = ++submitSeq
   const account = accountId.value
   const candidate = selectedCandidate.value
-  const pkg = selectedPkg.value
+  // 随机项无套餐时为 undefined：请求体省略 package_id，由后端选最低价或报 NO_PACKAGE。
+  const pkgId = orderPackageId(candidate, packageId.value)
   ordering.value = true
   error.value = ''
   checkResult.value = ''
@@ -420,7 +474,7 @@ async function submit() {
       // US/AU 随机分配传空字符串，CA 传具体号码。
       phone_number: orderPhoneNumber(candidate),
       country: normalizeCountryCode(candidate.country_code) || selectedCountries.value[0],
-      package_id: pkg.id,
+      ...(pkgId !== undefined ? { package_id: pkgId } : {}),
       pay_method_id: 2,
     })
     if (ticket !== submitSeq) return
@@ -485,171 +539,221 @@ onMounted(loadAccounts)
 
 <style scoped>
 .purchase { display: grid; gap: 18px; min-width: 0; container-type: inline-size; --step-pad: clamp(14px, 2.5vw, 24px); }
-.purchase-progress { border-block: 1px solid var(--line); }
+.purchase-progress { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--sh-1); overflow: clip; }
 .purchase-progress ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .purchase-progress li {
-  padding: 9px 8px;
+  padding: 10px 12px;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 1px 7px;
   min-width: 0;
-  border-bottom: 2px solid transparent;
+  border-bottom: 3px solid transparent;
   color: var(--ink-2);
   font-size: var(--fs-13, 13px);
 }
 .purchase-progress li + li { border-inline-start: 1px solid var(--line); }
-.purchase-progress li[aria-current='step'] { color: var(--acc); border-bottom-color: currentColor; font-weight: 700; }
+.purchase-progress li[aria-current='step'] { color: var(--acc); background: var(--acc-soft-2); border-bottom-color: currentColor; font-weight: 700; }
 .step-index { font-size: var(--fs-12, 12px); }
 .purchase-columns { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 18px; align-items: start; }
 .purchase-form, .summary-sheet, .payment-sheet {
   min-width: 0;
   border: 1px solid var(--line);
-  border-radius: var(--r-lg, 12px);
+  border-radius: var(--r-xl);
   background: var(--surface);
+  box-shadow: var(--sh-1);
 }
+.purchase-form { overflow: clip; }
 .step + .step { border-top: 1px solid var(--line); }
 .step-head { padding: var(--step-pad) var(--step-pad) 0; }
 .step-head-with-meta { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }
 .step-head h2, .summary-sheet h2 { margin: 3px 0 4px; }
-.step-head .faint, .pay-note, .source-form .faint { font-size: var(--fs-13, 13px); }
-.source-form, .candidate-pick { display: grid; gap: 12px; padding: var(--step-pad); }
+.step-head .faint, .pay-note, .source-form .faint { font-size: var(--fs-13, 13px); line-height: var(--lh-snug); }
+.step :deep(.desk-state) { margin: var(--step-pad); }
+.source-form, .candidate-pick { display: grid; gap: 14px; padding: var(--step-pad); }
 .source-form { align-items: start; }
-.fetch-action { margin-top: 26px; }
-.source-form { grid-template-columns: minmax(0, 1fr) minmax(0, 15em) auto; }
-.source-field { display: grid; min-width: 0; gap: 5px; }
-.field-name { font-weight: 600; font-size: var(--fs-13, 13px); }
+.fetch-action { margin-top: 26px; min-height: 44px; }
+.source-form { grid-template-columns: minmax(0, 1.05fr) minmax(0, 20em) auto; }
+.source-field { display: grid; min-width: 0; gap: 6px; }
+.field-name { font-weight: 650; font-size: var(--fs-13, 13px); }
 .long-field { grid-column: 1 / -1; }
 .text-link { color: var(--acc); text-decoration: underline; text-underline-offset: 3px; display: inline-flex; align-items: center; min-height: 40px; }
-.packages { min-inline-size: 0; border: 0; padding: 0; margin: 0; }
-.packages legend { padding: 0; margin-bottom: 5px; }
+
+/* 套餐：卡片行，选中态边框+底色 */
+.packages { display: grid; gap: 8px; min-inline-size: 0; border: 0; padding: 0; margin: 0; }
+.packages legend { padding: 0; margin-bottom: 2px; float: left; width: 100%; }
 .package {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px;
-  border-top: 1px solid var(--line); min-height: 44px; padding: 7px 4px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px;
+  border: 1px solid var(--line); border-radius: var(--r-md);
+  min-height: 48px; padding: 9px 12px;
   cursor: pointer; overflow-wrap: anywhere;
+  transition: border-color var(--t), background var(--t);
 }
-.package:last-child { border-bottom: 1px solid var(--line); }
-.package:has(:checked) { background: var(--acc-soft); }
-.package:hover:not(.unavailable) .package-label { color: var(--acc); }
-.package.unavailable { color: var(--ink-3); cursor: not-allowed; }
-.package input { margin: 0; flex: none; accent-color: var(--acc); }
-.package-label { flex: 1 1 9ch; min-width: 0; }
-.package-badge { font-size: var(--fs-12, 12px); }
-.recommended { color: var(--acc); }
+.package:hover:not(.unavailable) { border-color: var(--acc-line); }
+.package:has(:checked), .package.selected { border-color: var(--acc); background: var(--acc-soft); box-shadow: inset 3px 0 var(--acc); }
+.package:has(:focus-visible) { outline: 2px solid var(--focus-color, var(--acc)); outline-offset: 2px; }
+.package.unavailable { color: var(--ink-3); cursor: not-allowed; opacity: .65; }
+.package input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--acc); }
+.package-label { flex: 1 1 9ch; min-width: 0; font-weight: 600; }
+.package-badge { padding: 2px 8px; border-radius: var(--r-full); background: var(--muted-surface); font-size: var(--fs-11, 11px); font-weight: 650; }
+.recommended { color: var(--acc); background: var(--acc-soft); }
+.price-unknown { color: var(--ink-2); font-size: var(--fs-12); font-weight: 650; white-space: normal; text-align: right; }
+.package-unknown-note { align-items: flex-start; }
+.package-unknown-note > svg { flex: none; margin-top: 2px; }
+
+/* 摘要 */
 .summary-sheet, .payment-sheet { padding: var(--step-pad); }
+.summary-sheet { box-shadow: var(--sh-1), inset 0 3px var(--acc); }
 .summary-lines { margin: 10px 0 0; }
-.summary-lines > div, .summary-total { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
-.summary-lines dt { color: var(--ink-3); flex: none; }
-.summary-lines dd { min-width: 0; margin: 0; color: var(--ink-1); text-align: right; overflow-wrap: anywhere; }
-.summary-total strong { color: var(--ink-1); font-size: var(--fs-24, 24px); overflow-wrap: anywhere; }
+.summary-lines > div, .summary-total { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+.summary-lines dt { color: var(--ink-3); flex: none; font-size: var(--fs-13); }
+.summary-lines dd { min-width: 0; margin: 0; color: var(--ink-1); font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.summary-total { align-items: center; margin-bottom: 12px; }
+.summary-total > span { color: var(--ink-2); font-size: var(--fs-13); font-weight: 600; }
+.summary-total strong { color: var(--ink-1); font-size: var(--fs-24, 24px); overflow-wrap: anywhere; text-align: right; }
+.summary-total strong.price-unknown { font-size: var(--fs-14); color: var(--acc); }
 .summary-sheet .notice { align-items: flex-start; overflow-wrap: anywhere; margin-bottom: 10px; }
 .summary-sheet .notice > svg { flex: none; margin-top: 2px; }
-.summary-total { margin-bottom: 10px; }
 .summary-sheet .pay-note { margin-top: 9px; }
+.summary-sheet :deep(.btn-block) { min-height: 48px; font-size: var(--fs-14); }
 .payment-sheet { display: grid; gap: 16px; max-width: 680px; overflow-wrap: anywhere; }
 .footer-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .payment-heading { scroll-margin-top: 120px; }
 
+/* 候选区：三国分组卡片 */
 .candidate-toolbar { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
 .candidate-title { display: grid; gap: 3px; min-width: 0; }
 .candidate-title .faint { font-size: var(--fs-12, 12px); }
-.candidate-toolbar :deep(.inp) { width: min(100%, 210px); background: var(--surface); }
+.candidate-toolbar :deep(.inp) { width: min(100%, 230px); background: var(--surface); }
 .candidate-board {
-  display: grid; max-height: min(520px, 62dvh); overflow: auto; margin: 0; padding: 0;
-  border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface);
+  display: grid; gap: 14px; align-content: start;
+  max-height: min(560px, 64dvh); overflow: auto; margin: 0; padding: 2px;
+  border: 0; background: transparent;
   scrollbar-gutter: stable;
 }
+.candidate-group {
+  border: 1px solid var(--line); border-radius: var(--r-lg);
+  background: var(--surface); overflow: clip; box-shadow: var(--sh-1);
+}
+.candidate-group-head {
+  position: sticky; top: 0; z-index: 1;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px;
+  padding: 10px 14px; background: var(--muted-surface); border-bottom: 1px solid var(--line);
+  font-size: var(--fs-14);
+}
+.candidate-group-head strong { font-weight: 720; }
+.candidate-group-head .faint { font-size: var(--fs-12); margin-left: auto; text-align: right; }
 .candidate-row {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto;
-  align-items: center; gap: 9px 12px; min-width: 0; min-height: 56px;
-  padding: 9px 12px; border-top: 1px solid var(--line); cursor: pointer;
+  align-items: center; gap: 8px 12px; min-width: 0; min-height: 62px;
+  padding: 11px 14px; border-top: 1px solid var(--line); cursor: pointer;
   transition: background var(--t), box-shadow var(--t);
 }
 .candidate-row:first-of-type { border-top: 0; }
 .candidate-row:hover:not(.unavailable) { background: var(--acc-soft-2); }
-.candidate-row.selected { background: var(--acc-soft); box-shadow: inset 3px 0 var(--acc); }
-.candidate-row.unavailable { opacity: .58; cursor: not-allowed; }
-.candidate-row input { width: 17px; height: 17px; margin: 0; accent-color: var(--acc); }
-.candidate-main { display: grid; gap: 2px; min-width: 0; }
-.candidate-main strong { font-size: var(--fs-15, 15px); overflow-wrap: anywhere; }
-.candidate-main .faint { font-size: var(--fs-12, 12px); }
-.candidate-price { font-size: var(--fs-13, 13px); font-weight: 700; white-space: nowrap; }
-.candidate-badge { padding: 2px 7px; border-radius: var(--r-xs); color: var(--acc); background: var(--acc-soft); font-size: var(--fs-11, 11px); font-weight: 650; white-space: nowrap; }
+.candidate-row.selected { background: var(--acc-soft); box-shadow: inset 4px 0 var(--acc); }
+.candidate-row:has(:focus-visible) { outline: 2px solid var(--focus-color, var(--acc)); outline-offset: -2px; }
+.candidate-row.unavailable { opacity: .55; cursor: not-allowed; }
+.candidate-row input { width: 19px; height: 19px; margin: 0; accent-color: var(--acc); }
+.candidate-main { display: grid; gap: 3px; min-width: 0; }
+.candidate-main strong { font-size: var(--fs-15, 15px); line-height: 1.35; overflow-wrap: anywhere; }
+.candidate-main .faint { font-size: var(--fs-12, 12px); line-height: var(--lh-snug); }
+.candidate-price { font-size: var(--fs-14, 14px); font-weight: 720; white-space: nowrap; }
+.candidate-price.price-unknown { max-width: 8.5em; white-space: normal; line-height: 1.35; }
+.candidate-badge { padding: 3px 9px; border-radius: var(--r-full); color: var(--acc); background: var(--acc-soft); font-size: var(--fs-11, 11px); font-weight: 680; white-space: nowrap; }
 .candidate-badge.muted { color: var(--ink-3); background: var(--muted-surface); }
-.candidate-empty { padding: 18px 14px; }
+.candidate-badge.picked { color: var(--on-acc); background: var(--acc); }
+.candidate-empty { padding: 18px 14px; font-size: var(--fs-13); }
+.candidate-group-error {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 12px 14px;
+  color: var(--bad); background: var(--bad-soft); font-size: var(--fs-13); overflow-wrap: anywhere;
+}
+.candidate-group-error > svg { flex: none; }
+.candidate-group-error > span { flex: 1 1 18ch; min-width: 0; }
 .selected-strip {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 10px;
-  padding: 9px 11px; border-left: 3px solid var(--acc); background: var(--muted-surface);
+  padding: 11px 13px; border: 1px solid var(--acc-line); border-left: 4px solid var(--acc);
+  border-radius: var(--r-md); background: var(--acc-soft-2);
   overflow-wrap: anywhere;
 }
 .selected-strip .eyebrow { flex: none; }
 .selected-strip .faint { font-size: var(--fs-12, 12px); }
 
-/* CA/US/AU 多选与分组 */
+/* CA/US/AU 多选与随机卡 */
 .country-field { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
-.country-field legend { padding: 0; margin-bottom: 5px; }
-.country-toggle { display: flex; flex-wrap: wrap; gap: 8px; }
+.country-field legend { padding: 0; margin-bottom: 6px; float: left; width: 100%; }
+.country-toggle { display: flex; flex-wrap: wrap; gap: 8px; clear: both; }
 .country-chip {
   display: inline-flex; align-items: center; gap: 7px; min-height: 44px;
-  padding: 7px 12px; border: 1px solid var(--control-line); border-radius: var(--r-sm);
-  background: var(--surface); color: var(--ink-2); font-size: var(--fs-13); font-weight: 600;
-  cursor: pointer; transition: border-color var(--t), background var(--t), color var(--t);
+  padding: 8px 13px; border: 1px solid var(--control-line); border-radius: var(--r-full);
+  background: var(--surface); color: var(--ink-2); font-size: var(--fs-13); font-weight: 620;
+  cursor: pointer; transition: border-color var(--t), background var(--t), color var(--t), box-shadow var(--t);
 }
 .country-chip:hover { border-color: var(--acc); }
-.country-chip.active { border-color: var(--acc); background: var(--acc-soft); color: var(--acc); }
+.country-chip.active { border-color: var(--acc); background: var(--acc-soft); color: var(--acc); box-shadow: inset 0 0 0 1px var(--acc); }
 .country-chip:has(:focus-visible) { outline: 2px solid var(--focus-color, var(--acc)); outline-offset: 2px; }
 .country-chip:has(:disabled) { cursor: not-allowed; opacity: .72; }
 .country-chip input { width: 17px; height: 17px; margin: 0; accent-color: var(--acc); flex: none; }
 .country-code { font-size: var(--fs-11); letter-spacing: .06em; }
 .country-mode {
-  padding: 1px 6px; border-radius: var(--r-xs); background: var(--muted-surface);
+  padding: 1px 7px; border-radius: var(--r-full); background: var(--muted-surface);
   color: var(--ink-2); font-size: var(--fs-11); font-weight: 650; white-space: nowrap;
 }
 .country-chip.active .country-mode { background: var(--surface); color: var(--acc); }
-.candidate-row.random-card { background: var(--muted-surface); }
+.candidate-row.random-card { background: color-mix(in srgb, var(--acc) 4%, var(--surface)); }
+.candidate-row.random-card:hover:not(.unavailable) { background: var(--acc-soft-2); }
 .candidate-row.random-card.selected { background: var(--acc-soft); }
-.candidate-row.random-card .candidate-main strong { letter-spacing: .02em; }
-.country-hint { margin-top: 5px; font-size: var(--fs-12); }
+.random-title { display: inline-flex; align-items: center; gap: 7px; color: var(--acc); letter-spacing: .01em; }
+.random-title > svg { flex: none; }
+.country-hint { margin-top: 6px; font-size: var(--fs-12); }
 .country-badge {
-  padding: 2px 7px; border-radius: var(--r-xs); color: var(--acc); background: var(--acc-soft);
-  font-size: var(--fs-11); font-weight: 700; letter-spacing: .05em; white-space: nowrap;
+  padding: 3px 8px; border-radius: var(--r-full); color: var(--acc); background: var(--acc-soft);
+  font-size: var(--fs-11); font-weight: 720; letter-spacing: .05em; white-space: nowrap;
 }
 .partial-note { align-items: center; }
 .partial-note > span { flex: 1 1 22ch; min-width: 0; }
-.candidate-group + .candidate-group { border-top: 1px solid var(--line-strong); }
-.candidate-group-head {
-  position: sticky; top: 0; z-index: 1;
-  display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px;
-  padding: 8px 12px; background: var(--muted-surface); border-bottom: 1px solid var(--line);
-  font-size: var(--fs-13);
-}
-.candidate-group-head .faint { font-size: var(--fs-12); }
-.candidate-group-error {
-  display: flex; align-items: flex-start; gap: 7px; padding: 12px;
-  color: var(--bad); background: var(--bad-soft); font-size: var(--fs-13); overflow-wrap: anywhere;
-}
-.candidate-group-error > svg { flex: none; margin-top: 2px; }
 @container (max-width: 850px) {
   .source-form { grid-template-columns: minmax(0, 1fr) auto; }
   .account-field { grid-column: 1 / -1; }
   .country-field { min-width: 0; }
 }
 @container (max-width: 640px) {
-  .purchase-columns { grid-template-columns: minmax(0, 1fr); }
+  .purchase { gap: 14px; }
+  .purchase-columns { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .source-form { grid-template-columns: minmax(0, 1fr); }
-  .fetch-action { margin-top: 0; width: 100%; }
-  .purchase-progress li { padding-inline: 6px; }
+  .fetch-action { margin-top: 0; width: 100%; min-height: 48px; }
+  .purchase-progress li { padding: 9px 8px; font-size: var(--fs-12); }
   .summary-sheet { position: static; }
   .candidate-toolbar { flex-direction: column; align-items: stretch; }
-  .candidate-toolbar :deep(.inp) { width: 100%; }
-  .candidate-row { grid-template-columns: auto minmax(0, 1fr) auto auto; }
-  .candidate-badge { grid-column: 2 / -1; justify-self: start; }
-  .candidate-price { grid-column: 4; grid-row: 1; }
+  .candidate-toolbar :deep(.inp) { width: 100%; min-height: 44px; }
+  .candidate-board { max-height: min(540px, 62dvh); gap: 12px; }
+  .candidate-group-head { padding: 9px 12px; }
+  .candidate-group-head .faint { margin-left: 0; text-align: left; flex-basis: 100%; }
+  .candidate-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'radio main price' 'radio badge badge';
+    gap: 6px 10px; min-height: 64px; padding: 12px;
+  }
+  .candidate-row > input { grid-area: radio; align-self: start; margin-top: 2px; }
+  .candidate-main { grid-area: main; }
+  .candidate-main strong { font-size: var(--fs-13); text-wrap: balance; }
+  .candidate-row > .country-badge { display: none; }
+  .candidate-price { grid-area: price; align-self: start; padding-top: 1px; }
+  .candidate-price.price-unknown { max-width: 5.2em; font-size: var(--fs-11); }
+  .candidate-badge { grid-area: badge; justify-self: start; }
+  .country-toggle { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+  .country-chip { justify-content: center; flex-wrap: nowrap; gap: 4px; padding: 8px 4px; border-radius: var(--r-lg); font-size: var(--fs-12); text-align: center; white-space: nowrap; }
+  .country-chip input { width: 16px; height: 16px; }
+  .country-chip .country-mode { display: none; }
+  .package { min-height: 52px; padding: 10px 12px; }
+  .summary-total strong { font-size: var(--fs-21); }
+  .summary-total strong.price-unknown { font-size: var(--fs-14); }
 }
 @container (min-width: 641px) {
   .summary-sheet { position: sticky; top: 18px; }
 }
 @media (pointer: coarse) {
   .purchase :is(.btn, select) { min-height: 44px; }
+  .candidate-row, .package, .country-chip { min-height: 48px; }
 }
 </style>

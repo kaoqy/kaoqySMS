@@ -34,8 +34,14 @@ export const COUNTRY_OPTIONS = COUNTRIES.map((c) => ({
 export const DEFAULT_SELECTED_COUNTRIES: CountryCode[] = COUNTRIES.map((c) => c.code)
 
 export const RANDOM_LABEL = '随机分配'
+/** 随机项卡片标题：先说清是随机分配，再说清号码在购买后才定。 */
+export const RANDOM_CARD_TITLE = '随机分配 · 购买后随机分配号码'
 export const RANDOM_SUMMARY = '随机分配（支付后确认）'
 export const RANDOM_HINT = '号码由系统随机分配，不可挑选具体号码，支付后确认。'
+/** buy_price 为 null/未知时的价格文案，绝不显示 $0 或 -- 冒充已知价格。 */
+export const PRICE_UNKNOWN_LABEL = '价格以支付页为准'
+/** 随机项 packages 为空时的套餐文案：仍可下单，套餐由后端/支付页确认。 */
+export const PACKAGE_UNKNOWN_LABEL = '套餐以支付页为准'
 
 export function normalizeCountryCode(value: string | null | undefined): string {
   return (value ?? '').trim().toUpperCase()
@@ -99,12 +105,23 @@ export function countriesParam(selected: readonly string[]): string {
   return normalizeCountries(selected).join(',')
 }
 
+export interface PackageLike {
+  id: string
+  /** null/缺失表示价格未知（随机项常见），展示「价格以支付页为准」。 */
+  buy_price?: number | null
+  already_bought?: boolean
+}
+
 export interface CandidateLike {
   /** 随机分配（US/AU）时为空字符串，不代表具体号码。 */
   phone_number: string
   phone_display?: string | null
   country_code?: string | null
   assignment?: string | null
+  /** null/缺失表示价格未知，不得当作 0 元展示。 */
+  buy_price?: number | null
+  /** 随机项可能为空数组：不代表不可购，下单时 package_id 不传。 */
+  packages?: readonly PackageLike[] | null
 }
 
 export interface CountryBatchLike {
@@ -131,6 +148,104 @@ export function isRandomCandidate(candidate: CandidateLike): boolean {
 /** 下单 phone_number：随机分配传空字符串，挑选传具体号码。 */
 export function orderPhoneNumber(candidate: CandidateLike): string {
   return isRandomCandidate(candidate) ? '' : candidate.phone_number
+}
+
+/**
+ * 价格是否已知：只有正的有限数才算已知。null/undefined/NaN/0/负数一律未知，
+ * 避免把后端「价格未知」渲染成 $0 误导下单（真实免费套餐不在此契约内）。
+ */
+export function isKnownPrice(value: number | null | undefined): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+}
+
+/** 价格文案：已知走调用方格式化，未知统一「价格以支付页为准」。 */
+export function priceLabel(
+  value: number | null | undefined,
+  format: (value: number) => string,
+): string {
+  return isKnownPrice(value) ? format(value) : PRICE_UNKNOWN_LABEL
+}
+
+/** 未购买、可下单的套餐（packages 缺失/为空时为 []）。 */
+export function buyablePackages(candidate: CandidateLike): PackageLike[] {
+  return (candidate.packages ?? []).filter((p) => !p.already_bought)
+}
+
+export function hasBuyablePackage(candidate: CandidateLike): boolean {
+  return buyablePackages(candidate).length > 0
+}
+
+/**
+ * 候选项是否可选/可下单：随机项即使 packages 为空也可下单
+ * （package_id 不传，由后端选最低价或报 NO_PACKAGE，前端不拦截）；
+ * 挑选项（CA）仍必须有可购套餐。
+ */
+export function isOrderableCandidate(candidate: CandidateLike): boolean {
+  return isRandomCandidate(candidate) || hasBuyablePackage(candidate)
+}
+
+/** 套餐摘要文案：随机项无套餐时说清以支付页为准，而不是「暂不可购」。 */
+export function packageSummaryLabel(candidate: CandidateLike): string {
+  const count = buyablePackages(candidate).length
+  if (count) return `${count} 个可选套餐`
+  return isRandomCandidate(candidate) ? PACKAGE_UNKNOWN_LABEL : '暂无可购买套餐'
+}
+
+/**
+ * 下单要传的 package_id：选中了可购套餐就传它；随机项没选/无套餐时返回
+ * undefined（请求体省略该字段）；挑选项没选套餐也返回 undefined，
+ * 但 canOrderCandidate 会拦住挑选项，不会真的发出。
+ */
+export function orderPackageId(
+  candidate: CandidateLike,
+  selectedPackageId: string | null | undefined,
+): string | undefined {
+  const picked = buyablePackages(candidate).find((p) => p.id === selectedPackageId)
+  return picked?.id
+}
+
+/** 当前选择能否下单：随机项恒可（套餐可空），挑选项必须选中可购套餐。 */
+export function canOrderCandidate(
+  candidate: CandidateLike | null | undefined,
+  selectedPackageId: string | null | undefined,
+): boolean {
+  if (!candidate) return false
+  if (isRandomCandidate(candidate)) return true
+  return orderPackageId(candidate, selectedPackageId) !== undefined
+}
+
+/**
+ * 旧后端把「将为用户随机分配号码」塞进 countries[].error 的防御识别：
+ * 含「随机分配」且不带失败语义的文案是提示、不是拉取失败，
+ * 前端降级为随机分配卡片，不显示红色失败。真失败（超时/失败/不可用等）不命中。
+ */
+export function isRandomAssignmentNotice(error: string | null | undefined): boolean {
+  const text = (error ?? '').trim()
+  if (!text.includes('随机分配')) return false
+  return !/(失败|超时|错误|异常|不可用|无法|暂无|售罄|没有可用)/.test(text)
+}
+
+/**
+ * 需要前端补一张随机分配卡的国家：旧后端只在 error 里给了随机分配提示、
+ * 没返回候选项，且该国本就是随机分配。补卡后可正常选中下单（package_id 不传）。
+ */
+export function randomFallbackCountries(
+  items: readonly CandidateLike[],
+  batches: readonly CountryBatchLike[] | null | undefined,
+  selected: readonly string[],
+): string[] {
+  const wanted = new Set(normalizeCountries(selected))
+  const codes: string[] = []
+  for (const batch of batches ?? []) {
+    const code = normalizeCountryCode(batch.country_code)
+    if (!code || !wanted.has(code as CountryCode) || codes.includes(code)) continue
+    if (!isRandomAssignmentNotice(batch.error)) continue
+    const assignment = normalizeAssignment(batch.assignment) ?? assignmentForCountry(code)
+    if (assignment !== 'random') continue
+    if (items.some((item) => normalizeCountryCode(item.country_code) === code)) continue
+    codes.push(code)
+  }
+  return codes
 }
 
 export interface CandidateGroup<T extends CandidateLike> {
@@ -206,7 +321,9 @@ export function groupCandidates<T extends CandidateLike>(
   return codes.map((code) => {
     const own = items.filter((item) => normalizeCountryCode(item.country_code) === code)
     const batch = batchByCode.get(code)
-    const error = batch?.error?.trim() ? batch.error.trim() : null
+    // 旧后端把随机分配提示写进 error：不是失败，降级为随机组正常展示。
+    const rawError = batch?.error?.trim() ? batch.error.trim() : null
+    const error = isRandomAssignmentNotice(rawError) ? null : rawError
     const assignment = normalizeAssignment(batch?.assignment)
       ?? (own.length ? candidateAssignment(own[0]) : undefined)
       ?? assignmentForCountry(code)
@@ -217,8 +334,9 @@ export function groupCandidates<T extends CandidateLike>(
       label: countryLabel(code),
       assignment,
       items: own.filter((item) => candidateMatches(item, query)),
+      // 前端补的随机卡不在后端 count 里，total 至少覆盖实际候选项数。
       total: typeof batch?.count === 'number' && Number.isFinite(batch.count)
-        ? Math.max(0, batch.count)
+        ? Math.max(0, batch.count, own.length)
         : own.length,
       availableCount: typeof batch?.available_count === 'number' && Number.isFinite(batch.available_count)
         ? Math.max(0, batch.available_count)
@@ -228,10 +346,10 @@ export function groupCandidates<T extends CandidateLike>(
   })
 }
 
-/** 默认选中第一个有可购套餐的候选项；都没有时退到第一个（仍可查看）。 */
+/** 默认选中第一个可下单的候选项（随机项无套餐也算）；都没有时退到第一个（仍可查看）。 */
 export function pickDefaultCandidate<T extends CandidateLike>(
   items: readonly T[],
-  hasPackage: (candidate: T) => boolean,
+  isOrderable: (candidate: T) => boolean,
 ): T | undefined {
-  return items.find(hasPackage) ?? items[0]
+  return items.find(isOrderable) ?? items[0]
 }

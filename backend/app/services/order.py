@@ -22,7 +22,12 @@ from ..models import Account, Number, NumberStatus, Order, OrderStatus
 from . import account_ops, settings_store
 from . import sms as sms_service
 from .kitesim import ApiError, KitesimService, alipay_form, alipay_url
-from .phone import assignment_for_country, format_phone_display, normalize_country
+from .phone import (
+    assignment_for_country,
+    format_phone_display,
+    is_random_assignment_notice,
+    normalize_country,
+)
 
 log = logging.getLogger("kaoqysms.order")
 
@@ -60,9 +65,12 @@ def create_order(db: Session, account: Account, phone_number: str | None = "",
                  ) -> dict:
     """下单。CA 等选号国必须传具体号码；US/AU 上游随机分配，可传空号。
 
-    随机国空号时内部拉候选、取首个作上游 ``phoneNumber`` 占位（buy
-    接口要求该字段）；实际号码以 buy 响应为准，其次订单详情，最后
-    占位号。旧调用带具体号码下 US/AU 单仍兼容（该号作占位）。
+    随机国空号时内部拉候选：有候选取首个作上游 ``phoneNumber`` 占位；
+    上游抛「将为用户随机分配号码」提示或无候选时占位为空，套餐用空号
+    查询、有套餐就以空号直接 buy（上游随机分配），无套餐明确
+    ``NO_PACKAGE``。实际号码以 buy 响应为准，其次订单详情，最后
+    占位号（可为空字符串落库，支付确认时详情号码同步）。旧调用带
+    具体号码下 US/AU 单仍兼容（该号作占位）。
     """
     country = normalize_country(country) or "CA"
     phone_number = str(phone_number or "").strip()
@@ -76,31 +84,35 @@ def create_order(db: Session, account: Account, phone_number: str | None = "",
 
     kite = _kite(db, account)
 
-    # placeholder 是实际传给上游套餐/buy 的号码；随机国空号时取候选首号。
+    # placeholder 是实际传给上游套餐/buy 的号码；随机国空号时取候选
+    # 首号，上游抛随机分配提示/无候选时保持为空、由上游随机分配。
     placeholder = phone_number
     if assignment == "random" and not placeholder:
         try:
             candidates = kite.available_numbers(country) or []
         except ApiError as exc:
-            raise OrderError(str(exc.code),
-                             UPSTREAM_HINTS.get(str(exc.code), exc.message)) from exc
+            if str(exc.code) == "401" or not is_random_assignment_notice(exc):
+                raise OrderError(
+                    str(exc.code),
+                    UPSTREAM_HINTS.get(str(exc.code), exc.message)) from exc
+            candidates = []  # 随机分配提示：随机模式，空号继续下单
         rows = [row for row in candidates
                 if isinstance(row, dict) and row.get("phoneNumber")] \
             if isinstance(candidates, list) else []
         placeholder = str(rows[0]["phoneNumber"]) if rows else ""
 
     try:
-        # 无候选时 placeholder 为空：套餐用空号查（实测可查），随后明确报错。
+        # placeholder 为空（随机国无候选）时套餐用空号查（实测可查）。
         packages = kite.number_packages(country, placeholder)
     except ApiError as exc:
         raise OrderError(str(exc.code),
                          UPSTREAM_HINTS.get(str(exc.code), exc.message)) from exc
     if not packages:
-        raise OrderError("NO_PACKAGE", "该号码没有可买套餐")
-    if not placeholder:
         raise OrderError(
-            "NO_AVAILABLE_NUMBER",
-            f"上游暂无可随机分配的 {country} 号码，请稍后重试")
+            "NO_PACKAGE",
+            f"上游暂无可购买的 {country} 套餐，请稍后重试"
+            if assignment == "random" and not placeholder
+            else "该号码没有可买套餐")
     pkg = None
     if package_id:
         pkg = next((p for p in packages if str(p["id"]) == str(package_id)), None)
@@ -115,7 +127,8 @@ def create_order(db: Session, account: Account, phone_number: str | None = "",
     order_no = upstream["orderNo"]
     detail = kite.order_detail(order_no) or {}
 
-    # 随机分配的实际号码：buy 响应优先，其次订单详情，最后占位号。
+    # 随机分配的实际号码：buy 响应优先，其次订单详情，最后占位号
+    # （空号下单且上游未回号码时为空字符串，支付确认再同步详情号码）。
     actual_phone = str(upstream.get("phoneNumber") or "").strip() \
         or str(detail.get("phoneNumber") or "").strip() or placeholder
     actual_country = normalize_country(
@@ -124,7 +137,8 @@ def create_order(db: Session, account: Account, phone_number: str | None = "",
     number = Number(
         account_id=account.id, country_code=actual_country,
         phone_number=actual_phone,
-        phone_display=format_phone_display(actual_phone, actual_country),
+        phone_display=format_phone_display(actual_phone, actual_country)
+        or ("随机分配" if assignment == "random" else ""),
         order_no=order_no, order_id=detail.get("id"), package_id=str(pkg["id"]),
         status=NumberStatus.unpaid.value,
     )

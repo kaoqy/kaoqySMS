@@ -20,11 +20,14 @@ const { readRetryAfter, refreshDeadline, cooldownSeconds } = loadPureModule('ref
 const { formatPhone } = loadPureModule('format')
 const { createVisibilityPoller } = loadPureModule('polling')
 const {
-  COUNTRIES, COUNTRY_OPTIONS, DEFAULT_SELECTED_COUNTRIES, RANDOM_SUMMARY,
-  assignmentForCountry, candidateAssignment, candidateKey, candidateMatches,
-  countriesParam, countryLabel, groupCandidates, isRandomCandidate,
-  isRandomCountry, normalizeCountries, orderPhoneNumber, pickDefaultCandidate,
-  toggleCountry,
+  COUNTRIES, COUNTRY_OPTIONS, DEFAULT_SELECTED_COUNTRIES, PACKAGE_UNKNOWN_LABEL,
+  PRICE_UNKNOWN_LABEL, RANDOM_CARD_TITLE, RANDOM_SUMMARY,
+  assignmentForCountry, canOrderCandidate, candidateAssignment, candidateKey,
+  candidateMatches, countriesParam, countryLabel, groupCandidates,
+  hasBuyablePackage, isKnownPrice, isOrderableCandidate,
+  isRandomAssignmentNotice, isRandomCandidate, isRandomCountry,
+  normalizeCountries, orderPackageId, orderPhoneNumber, packageSummaryLabel,
+  pickDefaultCandidate, priceLabel, randomFallbackCountries, toggleCountry,
 } = loadPureModule('candidates')
 
 const instant = Date.UTC(2026, 11, 12, 4, 0, 0)
@@ -328,4 +331,84 @@ test('candidate filter matches AU names and random assignment', () => {
   assert.deepEqual(randomOnly.map(g => [g.code, g.items.length]), [['CA', 0], ['US', 1], ['AU', 1]])
   const auOnly = groupCandidates([ca, us, au], null, ['CA', 'US', 'AU'], '澳大利亚')
   assert.deepEqual(auOnly.map(g => [g.code, g.items.length]), [['CA', 0], ['US', 0], ['AU', 1]])
+})
+
+test('random item with unknown price and no packages is selectable and orderable', () => {
+  const us = { phone_number: '', phone_display: '随机分配', country_code: 'US', assignment: 'random', buy_price: null, packages: [] }
+  const au = { phone_number: '', phone_display: '随机分配', country_code: 'AU', assignment: 'random', buy_price: null }
+  const caNoPkg = { phone_number: '16135550142', country_code: 'CA', assignment: 'selected', buy_price: 5, packages: [] }
+  const caBought = { phone_number: '14165550117', country_code: 'CA', assignment: 'selected', buy_price: 5,
+    packages: [{ id: 'p1', buy_price: 5, already_bought: true }] }
+  const ca = { phone_number: '16045550199', country_code: 'CA', assignment: 'selected', buy_price: 5,
+    packages: [{ id: 'p2', buy_price: 5 }, { id: 'p3', buy_price: null }] }
+  // 价格未知：null/undefined/NaN/0/负数都不显示 $0
+  for (const v of [null, undefined, Number.NaN, 0, -1, Number.POSITIVE_INFINITY]) {
+    assert.equal(isKnownPrice(v), false, String(v))
+    assert.equal(priceLabel(v, n => `$${n}`), PRICE_UNKNOWN_LABEL)
+  }
+  assert.equal(PRICE_UNKNOWN_LABEL, '价格以支付页为准')
+  assert.equal(priceLabel(4.5, n => `$${n}`), '$4.5')
+  assert.equal(RANDOM_CARD_TITLE, '随机分配 · 购买后随机分配号码')
+  // 无套餐随机项：可选、可下单、套餐文案以支付页为准、package_id 省略
+  for (const random of [us, au]) {
+    assert.equal(hasBuyablePackage(random), false)
+    assert.equal(isOrderableCandidate(random), true)
+    assert.equal(canOrderCandidate(random, ''), true)
+    assert.equal(canOrderCandidate(random, undefined), true)
+    assert.equal(orderPackageId(random, ''), undefined)
+    assert.equal(packageSummaryLabel(random), PACKAGE_UNKNOWN_LABEL)
+  }
+  assert.equal(PACKAGE_UNKNOWN_LABEL, '套餐以支付页为准')
+  // 挑选项无可购套餐仍不可下单；选中可购套餐才可下单并传 package_id
+  assert.equal(isOrderableCandidate(caNoPkg), false)
+  assert.equal(canOrderCandidate(caNoPkg, ''), false)
+  assert.equal(canOrderCandidate(caBought, 'p1'), false)
+  assert.equal(packageSummaryLabel(caNoPkg), '暂无可购买套餐')
+  assert.equal(canOrderCandidate(ca, ''), false)
+  assert.equal(canOrderCandidate(ca, 'p2'), true)
+  assert.equal(orderPackageId(ca, 'p2'), 'p2')
+  assert.equal(orderPackageId(ca, 'missing'), undefined)
+  assert.equal(packageSummaryLabel(ca), '2 个可选套餐')
+  assert.equal(canOrderCandidate(null, 'p2'), false)
+  // 默认选中跳过不可购 CA，落到无套餐随机项
+  assert.equal(pickDefaultCandidate([caNoPkg, us], isOrderableCandidate), us)
+})
+
+test('legacy random-assignment error degrades to a random card, true failures stay errors', () => {
+  const notice = '美国 US：将为用户随机分配号码'
+  assert.equal(isRandomAssignmentNotice(notice), true)
+  assert.equal(isRandomAssignmentNotice('将为用户随机分配号码'), true)
+  assert.equal(isRandomAssignmentNotice('随机分配失败：上游超时'), false)
+  assert.equal(isRandomAssignmentNotice('上游超时'), false)
+  assert.equal(isRandomAssignmentNotice(''), false)
+  assert.equal(isRandomAssignmentNotice(null), false)
+  const ca = { phone_number: '16135550142', country_code: 'CA', assignment: 'selected', packages: [{ id: 'p1' }] }
+  const batches = [
+    { country_code: 'CA', count: 1, assignment: 'selected', error: null },
+    { country_code: 'US', count: 0, assignment: 'random', error: notice },
+    { country_code: 'AU', count: 0, assignment: 'random', error: '澳大利亚 AU：将为用户随机分配号码' },
+  ]
+  // 旧后端没给候选项：US/AU 都需要补随机卡
+  assert.deepEqual(randomFallbackCountries([ca], batches, ['CA', 'US', 'AU']), ['US', 'AU'])
+  // 已有随机项时不重复补卡；未选国家不补；真失败不补
+  const us = { phone_number: '', country_code: 'US', assignment: 'random', buy_price: null, packages: [] }
+  assert.deepEqual(randomFallbackCountries([ca, us], batches, ['CA', 'US', 'AU']), ['AU'])
+  assert.deepEqual(randomFallbackCountries([ca], batches, ['CA', 'US']), ['US'])
+  assert.deepEqual(randomFallbackCountries([ca], [
+    { country_code: 'US', count: 0, assignment: 'random', error: '上游超时' },
+  ], ['US']), [])
+  // 分组层同样吞掉提示 error（不显示红色失败），真失败保留
+  const groups = groupCandidates([ca, us], batches, ['CA', 'US', 'AU'])
+  assert.deepEqual(groups.map(g => [g.code, g.error, g.assignment]), [
+    ['CA', null, 'selected'], ['US', null, 'random'], ['AU', null, 'random'],
+  ])
+  const failed = groupCandidates([ca], [
+    { country_code: 'CA', count: 1, assignment: 'selected', error: null },
+    { country_code: 'US', count: 0, assignment: 'random', error: '上游超时' },
+    { country_code: 'AU', count: 0, assignment: 'random', error: '随机分配失败：上游不可用' },
+  ], ['CA', 'US', 'AU'])
+  assert.deepEqual(failed.map(g => g.error), [null, '上游超时', '随机分配失败：上游不可用'])
+  // 补卡后 total 至少覆盖实际候选项（后端 count=0 也不显示 0）
+  const supplemented = groupCandidates([ca, us], batches, ['CA', 'US'])
+  assert.equal(supplemented[1].total, 1)
 })

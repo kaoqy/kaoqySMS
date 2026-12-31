@@ -33,7 +33,7 @@
   --desk-soft: #29473a;
   --desk-signal: #dded9d;
   --desk-orange: #fac080;
-  --sh-1: none;
+  --sh-1: 0 1px 2px rgb(28 40 29 / 6%), 0 4px 14px rgb(28 40 29 / 4%);
   --sh-2: 0 16px 48px rgb(28 40 29 / 15%);
 
   --font-sans: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
@@ -48,7 +48,7 @@
   --ls-tight: -.022em; --ls-base: 0; --ls-wide: .04em; --ls-caps: .12em;
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px;
   --sp-6: 24px; --sp-7: 32px; --sp-8: 40px; --sp-9: 56px; --sp-10: 72px;
-  --r-xs: 4px; --r-sm: 6px; --r-md: 8px; --r-lg: 12px; --r-xl: 16px; --r-2xl: 20px; --r-full: 999px;
+  --r-xs: 5px; --r-sm: 8px; --r-md: 10px; --r-lg: 14px; --r-xl: 18px; --r-2xl: 20px; --r-full: 999px;
   --dur-1: 90ms; --dur-2: 140ms; --dur-3: 200ms;
   --ease-out: ease-out; --ease-in-out: ease-in-out;
   --t: var(--dur-2) var(--ease-out); --t-slow: var(--dur-3) var(--ease-out);
@@ -96,6 +96,7 @@ html[data-theme='dark'] {
   --desk-soft: #223f32;
   --desk-signal: #dded9d;
   --desk-orange: #fac080;
+  --sh-1: 0 1px 2px rgb(0 0 0 / 22%), 0 4px 14px rgb(0 0 0 / 16%);
   --sh-2: 0 16px 48px rgb(0 0 0 / 35%);
 }
 
