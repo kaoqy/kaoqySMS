@@ -4,7 +4,7 @@
 # 可选环境变量：
 #   KAOQYSMS_DIR    安装目录（默认 ~/kaoqysms）
 #   KAOQYSMS_PORT   宿主端口（默认 8000）
-#   KAOQYSMS_TAG    镜像 tag（默认 v0.1.0，可用 latest）
+#   KAOQYSMS_TAG    镜像 tag（默认 latest，也可钉版本如 0.2.1）
 #   KAOQYSMS_IMAGE  完全自定义镜像地址
 set -euo pipefail
 

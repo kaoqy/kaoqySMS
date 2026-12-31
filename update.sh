@@ -3,7 +3,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/update.sh | bash
 # 可选环境变量：
 #   KAOQYSMS_DIR     安装目录（默认 ~/kaoqysms）
-#   KAOQYSMS_TAG     目标版本（默认 latest，也可钉 0.1.1）
+#   KAOQYSMS_TAG     目标版本（默认 latest，也可钉版本如 0.2.1）
 #   KAOQYSMS_IMAGE   完全自定义镜像地址
 #   KAOQYSMS_GHCR_TOKEN / KAOQYSMS_GHCR_USER  私有包登录用
 set -euo pipefail
@@ -61,11 +61,13 @@ $COMPOSE pull
 say "→ 重启容器"
 $COMPOSE up -d
 
-# 5) 等健康检查
+# 5) 等健康检查（端口从 compose 里读，兼容自定义 KAOQYSMS_PORT 安装）
+PORT="$(sed -n 's/.*"\([0-9][0-9]*\):8000".*/\1/p' docker-compose.yml | head -n 1)"
+PORT="${PORT:-8000}"
 for i in $(seq 1 60); do
-  if curl -fsS "http://127.0.0.1:8000/api/public/health" >/dev/null 2>&1; then
+  if curl -fsS "http://127.0.0.1:${PORT}/api/public/health" >/dev/null 2>&1; then
     say "✅ 更新完成，服务已就绪"
-    curl -fsS "http://127.0.0.1:8000/api/public/setup-status" || true
+    curl -fsS "http://127.0.0.1:${PORT}/api/public/setup-status" || true
     echo
     exit 0
   fi

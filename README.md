@@ -1,8 +1,17 @@
 # kaoqySMS · 信号簿
 
-[部署指南](docs/DEPLOY.md) · [API 文档](docs/API.md) · [v0.2.1 发行说明](docs/releases/v0.2.1.md)
+自托管的号码管理与短信收件箱：把你合法购买的号码集中管理，后台自动轮询收短信；可逐号开启公开分享，也可把号码通过兑换码分配给站点用户，支持 Telegram 推送与 MCP / API Key 接入。
 
-自托管的号码管理与短信收件箱。只管理你有权使用、合法购买的号码；仅向获授权的站点用户分配号码。**公开是逐号开启的**，公开后访客无需登录即可看短信。不要公开包含个人信息或敏感验证码的号码，也不要用于规避第三方平台的风控或条款。
+核心功能：
+
+- **号码与账号池**：多账号管理、CA + US 双国同屏选号下单、账号级 SOCKS5 / HTTP(S) 代理（支持订阅导入）、保活与到期提醒
+- **短信收件箱**：后台有界并行轮询、公开号码快照缓存、验证码快速查看；公开是**逐号开启**的，开启后访客无需登录即可看短信
+- **站点用户**：注册 / NodeLoc OAuth 登录、兑换码领取与续期、私有号码隔离、Telegram 私聊推送
+- **Agent 接入**：MCP 端点 `/api/mcp` 与带号码范围的 API Key（查号码、读短信、等验证码）
+
+> 只管理你有权使用、合法购买的号码；仅向获授权的站点用户分配号码。不要公开包含个人信息或敏感验证码的号码，也不要用于规避第三方平台的风控或条款。
+
+文档：[部署指南](docs/DEPLOY.md) · [API 文档](docs/API.md) · 更新日志见 [GitHub Releases](https://github.com/kaoqy/kaoqySMS/releases)
 
 ## 界面截图
 
@@ -32,113 +41,76 @@
 
 ![桌面端管理账号池](docs/screenshots/v0.2.1/admin-accounts-desktop.png)
 
+## 一键安装
 
-## v0.2.1 更新
-
-- **CA + US 同屏选号**：选号下单默认同时拉取加拿大与美国号码并分组展示，可只选一国、按号码/国家组合筛选；单国上游失败时另一国仍可下单并明确提示。添加/注册账号的国家改为 CA/US 选择。接口 `available-numbers` 新增 `countries=CA,US`，旧 `country=CA` 调用兼容，`limit` 为每国上限。
-- **修复 SOCKS 订阅过滤**：Clash 配置中 `proxy-groups` 写在 `proxies` 之前时 SOCKS 节点被整批过滤的问题已修复；同时修复 BOM 首行丢失、同 host 不同密码被误去重、冒号密码被丢、https/TLS 被降为 http、socks4 未计入跳过数。
-- **后端性能与编排**：短信轮询、订单检查、保活、批量注册改为有界并行（worker 4/4/3/2）+ 单轮上限 + 最旧优先 + 失败隔离 + 防重叠；短信批量入库减少 flush；上游节流与轮询间隔语义不变。
-- **前端排版**：全局设计 token 与表单原语统一、深色主题色板补齐、三端响应式与触摸目标（≥40px）全面校准、骨架/空/错误状态一致化、防重复点击与过期响应加强。
-- **数据库 schema 不变**，无需迁移；升级前仍建议备份数据库与 `data/instance.json`。
-
-## v0.2.0 更新
-
-- **公开刷新资源设上限**：公网短信快照后台最多 4 个 worker、32 个排队号码、快照上限 512；饱和时继续立即返回已缓存内容，不因请求突发创建无限线程/队列。
-- **准确分页总数并减少 DB 开销**：公开与私有收件箱不足一页时省略 `COUNT(*)`；满页时从未限行的基础查询计数，保证总数不会被分页上限截断。账号列表只读取当前页关联代理。
-- **减少后台唤醒**：管理账号列表、号码详情和时钟组件在标签页隐藏时暂停定时任务，恢复后即时同步；异步刷新单飞，避免请求重叠。筛选输入短防抖并丢弃旧响应。
-- **错误状态更可操作**：目录、号码详情、短信和列表刷新保留可见数据并提供重试；管理员对话框补齐可访问标题描述，分页禁用状态使用原生 disabled。
-- **密钥文件更稳健**：首次密钥创建在多个线程/worker 间互斥；写入采用原子替换。已有 `instance.json` 损坏或缺关键字段时拒绝覆盖，避免静默丢失历史数据可解密性。
-- **静态资源缓存**：内容哈希 assets 长期 immutable 缓存，HTML shell 使用 no-cache，避免发版后拿到陈旧入口。
-- **数据库 schema 不变**，无需迁移；升级前仍建议备份数据库与 `data/instance.json`。
-
-### v0.2.0 离线视觉校验
-
-合成数据只在本机离线演示服务中展示，不连接真实短信上游。桌面和手机页面：
-
-| 公开号码目录（手机） | 号码兑换（手机） |
-| --- | --- |
-| ![手机目录布局](docs/screenshots/v0.2.0/home-mobile.png) | ![手机号码兑换卡片](docs/screenshots/v0.2.0/shop-mobile.png) |
-
-![桌面端管理账号池](docs/screenshots/v0.2.0/admin-accounts-desktop.png)
-
-![手机端管理号码列表](docs/screenshots/v0.2.0/admin-numbers-mobile.png)
-
-## v0.1.9 更新
-
-- **短信轮询改为固定区间**：私有号码不再区分峰谷时段，每个号码各自独立排期，每次随机 25–45 秒（后台可调）。公开号码继续不进入队列：管理员切换公开开关会立即清空对应快照与节流，前台请求只读缓存，后台到 30 秒以上间隔才刷新一次。
-- **短信抓取性能**：一次 SQL 取回本次所有 `remote_id` 再批量去重，避免每条短信一次查询；公开快照读取与私有轮询共享同一上游节流，降低高并发下的数据库与上游压力。
-- **账号池**：手动添加与一键注册都可直接选择代理；账号列表更紧凑并显示持有号码数与代理名；支持按「是否持有号码」筛选。
-- **选号下单**：自动隐藏已持有号码的账号，只能从空账号中选择；空状态会说明原因。
-- **Cloudflare 旋转门（Turnstile）**：后台可开关并配置 Site Key / Secret Key，启用后站点登录与注册必须通过 Turnstile；管理员登录、MCP 与接口不受影响。
-- **后台数据与界面**：概览新增今日短信/查询/新用户/兑换、待重登/封禁/停用账号、空账号、7 天内到期与旋转门状态；账号池、设置、选号页排版更紧凑；新增路由进度条、骨架屏、加载动画与个人工作台概览。
-- **兼容 v0.1.8**：数据库结构不变；已有批量注册、私有轮询、公开快照与 MCP 逻辑保持兼容。
-
-## v0.1.8 更新
-
-- **修复 OAuth2 回调地址**：反向代理后应用常看到 `http://`，与 NodeLoc 登记的 https 地址不一致。回调地址现在优先使用同主机的浏览器 `Origin/Referer`，其次 `Forwarded`、`X-Forwarded-Proto/Host`、TLS 提示；公网域名在没有可信头时自动按 https 生成。后台设置会显示服务端实际回调，并在仍为 http 时给出警告。
-- **公开号码改为纯缓存读取**：公开收件箱与公开目录不再显示刷新按钮、自动刷新或倒计时。请求始终立即返回快照；只有距上次尝试超过 30 秒且没有在途查询时，才在后台线程向上游拉取一次，完成后整体替换缓存。页面刷新不会再等待上游或卡住。
-- **兼容 v0.1.7**：数据库不变；私有号码轮询密度、MCP、兑换与代理功能保持不变。
-
-## v0.1.7 更新
-
-- **公开号码改为按需查询**：公开号码不再进入后台轮询队列。访客打开收件箱时才向上游查询一次，至少间隔 40 秒（可调高）；间隔内与查询进行中都直接返回已缓存短信，避免高并发时重复打上游。
-- **私有号码可配密度**：私有号码仍在后台队列中。管理员可设置高密度时段（默认 06:00–23:00，25–40 秒）与其余时段的低密度窗口（默认 35–60 秒）；连续多轮没有新短信的号码会自动放宽间隔，节省流量。
-- **代理订阅解析**：订阅导入现在支持机场常见的 Clash / mihomo YAML、Base64 与纯文本订阅，解析 SOCKS5 与 HTTP(S) 线路；ss / vmess / trojan 等协议会跳过并计数。代理支持 SOCKS5 / HTTP / HTTPS 三种协议。
-- **前台兑换与号码分组**：兑换目录不登录也能浏览，确认兑换时才要求登录；卡片布局重新排版。号码目录在登录且持有私有号码时，会在公开列表上方单列「我的私有号码」，无需再进用户中心查看。
-- **公开号码查询统计**：号码记录新增累计上游查询次数，管理端号码清单、号码详情和概览都能看到公开号码的查询量。
-- **OAuth 回调修复**：新增「站点公开地址」设置；反向代理后用它生成 OAuth 回调与对外链接，修复 NodeLoc 提示「回调地址不符」。也可用 `X-Forwarded-Proto/Host` 推导。
-- **兼容 v0.1.6**：首次启动自动为 `numbers` 补 `poll_count`、`idle_polls` 两列；已有号码与配置不变。
-
-## v0.1.6 更新
-
-- **两条有效期各归其位**：`KiteSim` 的真实到期时间只出现在管理后台；站点用户看到的是兑换/续期得到的「使用期」，按兑换码时长从兑换时开始计算。前台可兑换库存仍只展示真实剩余大于 30 天的号码，但页面不再显示任何上游日期。
-- **用户续期与真实续费提醒**：用户可在「我的号码」用新的兑换码续期，只延长本站使用期。管理员号码清单会标出使用期已超过上游服务期的号码，每天 09:10 汇总提醒，用户续期时也会即时推送 Telegram；真实续费仍由管理员到 KiteSim 完成。
-- **MCP / Agent 接入**：用户中心新增「API / MCP」，可创建带号码范围的 API Key（全部或指定号码）。MCP 端点 `/api/mcp` 支持 `list_numbers`、`list_messages`、`get_latest_code`、`wait_for_code`、`refresh_number`；即时刷新绕过后台轮询直接抓取一次，受每分钟与同号间隔限制，并让该号码的后台排期重新计时。
-- **后台管理增强**：站点用户详情（持有号码、Key、强制下线、解除 OAuth 绑定）、号码归属/待真实续费筛选、管理员调整使用期与收回号码、API Key 总览与撤销、概览新增站点用户与待续费指标。
-- **修复**：未启用 NodeLoc 登录时，空的 OAuth 字段不再阻止保存其它设置。
-- **兼容 v0.1.5**：首次启动自动增加 `numbers.user_expire_at`、允许同一号码多次续期的兑换流水重建、`api_keys` 表；已分配号码一次性继承原到期时间，之后的续期与上游分开计算。
-
-## v0.1.5 更新
-
-- **NodeLoc 登录**：管理员在后台填写 Issuer、Client ID 和 Client Secret，站点用户可直接使用 NodeLoc OAuth2/OIDC 登录。首次登录会同步用户名与已验证邮箱，并要求设置本站密码；设置完成后才能进入用户主页、兑换号码或读取私人短信。
-- **选号与商店界面**：后台「选号下单」的号码下拉改为可筛选、可键盘操作的可滚动号码台账，选中的线路与套餐层级更清楚；前台号码兑换改为响应式卡片目录，保留 Signal Desk 的纸张、墨绿与细线语言。
-- **SOCKS 订阅导入**：代理页可直接粘贴 http(s) 订阅地址，服务端解析常见的 `socks5://` 行或 Base64 订阅并导入，重复线路自动跳过；代理密码仍加密保存。
-- **用户与注册管理**：后台新增站点用户列表，可搜索、查看持有数量并禁用账号；可设置每日/每小时注册上限。兑换池只展示有效期大于 30 天的号码；私有号码剩余不足 30 天时在号码列表显示 `pending · 待续费`，提醒管理员及时续费。
-- **兼容 v0.1.4**：原有站点密码登录、共享 Telegram Bot、兑换码、私有短信和账号代理功能继续可用；数据库升级只补表与列。
-
-## v0.1.4 更新
-
-- **后台错峰收取短信**：浏览和刷新只读数据库。上海时间 05:00–24:00 每轮间隔 10–30 秒，00:00–05:00 为 30–60 秒；各号码独立排期，访问只提高该号码的后台优先级。
-- **目录与收件箱**：日期含年份，短信总数与最近 50 条分开显示，北美号码按实际号码分组，格式示例：`+1 (613) 490-7519`。只改变显示方式，复制仍是原始号码。
-- **独立站点用户**：用户用兑换码领取管理员已付款的私有号码；兑换前隐藏末四位。兑换不会创建支付单或延长上游到期日。用户只能查看自己兑换后的短信；管理员单独管理兑换码和站点兑换订单。
-- **共享 Telegram Bot**：管理员配置一次 Bot Token。用户只验证自己的私聊 Chat ID；可选给管理员推送每日汇总、指定私有号码的短信。公开号码的短信不推送。
-- **账号级 SOCKS5**：受信任的代理可测试并绑定到账户；绑定失效时不回退直连。额外依赖随 Dockerfile 安装。
-
-## 从源码 ZIP 启动
-
-解压进入项目目录，在装有 Docker 的机器执行：
+需要先装好 Docker（含 compose v2 插件）。一条命令完成拉镜像、生成 compose、启动并等待健康检查：
 
 ```bash
+curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/install.sh | bash
+```
+
+默认安装到 `~/kaoqysms`，访问 http://127.0.0.1:8000 ，第一次打开会进入初始化向导（`/setup`）设置管理员账号。远程服务器部署请按[部署指南](docs/DEPLOY.md)配置 HTTPS 反向代理。
+
+自定义目录 / 端口 / 版本：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/install.sh | KAOQYSMS_DIR=/opt/kaoqysms KAOQYSMS_PORT=8080 KAOQYSMS_TAG=0.2.1 bash
+```
+
+## 一键更新
+
+自动备份数据库（保留最近 5 份）→ 拉最新镜像 → 重启容器，数据不丢：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/update.sh | bash
+```
+
+钉版本更新：`... | KAOQYSMS_TAG=0.2.1 bash`。升级前仍建议手动备份整个 `data/` 目录（尤其是 `data/instance.json` 密钥文件，损坏或丢失会导致历史加密字段无法解密）。
+
+## 一键卸载
+
+停并删除容器与 compose 配置，**默认保留数据目录**并打印路径，重新安装可自动复用：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/uninstall.sh | bash
+```
+
+彻底删除（含数据，不可恢复）或同时删镜像：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/uninstall.sh | KAOQYSMS_PURGE=1 KAOQYSMS_REMOVE_IMAGE=1 bash
+```
+
+## 常用管理与配置
+
+```bash
+cd ~/kaoqysms
+docker compose logs -f        # 看日志
+docker compose restart        # 重启
+docker compose ps             # 状态
+```
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `KAOQYSMS_DIR` | `~/kaoqysms` | 安装目录（数据在 `$KAOQYSMS_DIR/data`，备份这个目录即可） |
+| `KAOQYSMS_PORT` | `8000` | 宿主端口（仅安装时） |
+| `KAOQYSMS_TAG` | `latest` | 镜像 tag，可钉版本如 `0.2.1` |
+| `KAOQYSMS_IMAGE` | `ghcr.io/kaoqy/kaoqysms:<tag>` | 完全自定义镜像地址 |
+| `KAOQYSMS_PURGE` | `0` | 卸载时设为 `1` 连数据一起删 |
+| `KAOQYSMS_REMOVE_IMAGE` | `0` | 卸载时设为 `1` 同时删除本地镜像 |
+
+其余配置（Telegram、轮询间隔、套餐、保活、Turnstile、NodeLoc 登录等）都在管理后台「设置」页修改，不需要改 env、不需要重启。站点用户入口 `/register`、`/login`，兑换在 `/shop`，私有收件箱在 `/me`，管理端 `/admin`（站点账号没有管理权限）。
+
+## 从源码启动
+
+```bash
+git clone https://github.com/kaoqy/kaoqySMS.git && cd kaoqySMS
 docker build -t kaoqysms:0.2.1 .
 docker run -d --name kaoqysms --restart unless-stopped \
   -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" kaoqysms:0.2.1
 ```
 
-打开 [127.0.0.1:8000](http://127.0.0.1:8000)，按照 `/setup` 创建管理员。部署在远程服务器时，按[部署说明](docs/DEPLOY.md#2-反向代理)配置 HTTPS 和可信反代。
-
-站点用户从 `/register` 和 `/login` 进入；启用 NodeLoc 后，`/login` 会提供 OAuth 入口，首次授权后进入 `/set-password` 设置本站密码，再进入 `/me`。登录后可在 `/shop` 兑换、在 `/me` 查看私有收件箱并绑定 Telegram。管理端入口是 `/admin`，站点账号没有管理权限。
-
-OAuth 需要先在 [NodeLoc 开放登录](https://www.nodeloc.com/oauth/apps)登记回调地址，通常是 `https://你的域名/api/site/oauth/nodeloc/callback`，再把同一地址、Client ID 和 Secret 填入「管理后台 → 设置 → NodeLoc 登录」。不要把 Secret 写进前端或公开仓库。
-
-## 升级提醒
-
-从 v0.1.9 升级，**先备份 SQLite 和 `data/instance.json`**。本版不修改数据库结构，直接替换代码或镜像即可；已有号码、使用期、公开开关、兑换码、代理与 MCP Key 不变。若 `instance.json` 已损坏或缺少密钥，新版会拒绝覆盖，请先从备份恢复；不要在未备份时删除它。
-
-v0.2.0 限制公开号码后台刷新为最多 4 个 worker、32 个排队任务；高峰时继续立即返回缓存，不创建无界线程。隐藏的管理标签页暂停周期轮询，恢复后立即刷新；列表请求会防抖并丢弃旧响应。公开与私有收件箱不足一页时省去一次 COUNT 查询，满页仍返回准确总数。数据库 schema 不变。
-
-升级前备份 `data/` 与 `data/instance.json`。若密钥文件损坏或缺少关键字段，新版会失败关闭、拒绝覆盖；先恢复备份再启动，不要直接删密钥文件，否则历史加密字段可能无法解密。
-
-已有 Telegram Bot Token、MCP Key 和续费提醒配置继续有效。若站点在反向代理后，建议在「设置 → NodeLoc 登录 → 站点公开地址」填写实际的 `https://域名`；未填写时也会优先使用浏览器协议并自动为公网域名生成 https 回调。
+打开 http://127.0.0.1:8000 按 `/setup` 创建管理员。
 
 ## 开发与发布
 
@@ -146,9 +118,10 @@ v0.2.0 限制公开号码后台刷新为最多 4 个 worker、32 个排队任务
 python -m pip install -r requirements-dev.txt
 python -m pytest backend/tests
 (cd frontend && npm ci && npm run typecheck && npm test && npm run build)
+python scripts/check_release.py 0.2.1   # 校验各处版本号一致
 ```
 
-ZIP 包含[CI](.github/workflows/ci.yml)和[双架构镜像发布工作流](.github/workflows/docker-publish.yml)。正式发布时，在 `main` 对应提交打 `v0.2.1` 标签；CI 及镜像冒烟测试通过后才会更新 GHCR 与 GitHub Release。**源码 ZIP 本身不是已发布的 GHCR 镜像。**
+发布：在 `main` 对应提交打 `vX.Y.Z` 标签，CI 与镜像冒烟测试通过后自动发布 GHCR 双架构镜像（`linux/amd64` / `linux/arm64`）并创建 GitHub Release，更新日志写在 Release 页面，仓库里不再维护发行说明文件。
 
 ## 许可证
 
