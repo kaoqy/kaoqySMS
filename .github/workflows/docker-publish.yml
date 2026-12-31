@@ -217,9 +217,10 @@ jobs:
             echo 'GitHub Release already exists; leaving it unchanged.'
             exit 0
           fi
-          notes="docs/releases/$GITHUB_REF_NAME.md"
-          if [[ -f "$notes" ]]; then cp "$notes" "$RUNNER_TEMP/release.md"; else : > "$RUNNER_TEMP/release.md"; fi
-          printf '\n### 容器镜像\n\n- `%s:%s` · `linux/amd64` / `linux/arm64`\n- Digest: `%s`\n' \
-            "$IMAGE_NAME" "$RELEASE_VERSION" "$DIGEST" >> "$RUNNER_TEMP/release.md"
+          # 更新日志只写在 GitHub Release（自动生成），仓库里不再维护发行说明 md
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "kaoqySMS $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release.md" --latest="$LATEST"
+            --title "kaoqySMS $GITHUB_REF_NAME" --generate-notes --latest="$LATEST"
+          body="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
+          printf '%s\n\n### 容器镜像\n\n- `%s:%s` · `linux/amd64` / `linux/arm64`\n- Digest: `%s`\n\n### 一键安装 / 更新\n\n```bash\ncurl -fsSL https://raw.githubusercontent.com/%s/main/install.sh | bash\ncurl -fsSL https://raw.githubusercontent.com/%s/main/update.sh | bash\n```\n' \
+            "$body" "$IMAGE_NAME" "$RELEASE_VERSION" "$DIGEST" "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/release.md"
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/release.md"
