@@ -52,7 +52,7 @@
         </div>
       </form>
       <div v-else class="setup-form">
-        <p class="notice ok" role="status"><Icon name="checkCircle" :size="18" />管理员账号已创建。现在可以进入工作台。</p>
+        <p class="notice ok" role="status"><Icon name="checkCircle" :size="18" />管理员账号已创建。现在可以进入管理后台。</p>
         <RouterLink class="btn btn-primary btn-lg" to="/admin">进入管理后台<Icon name="arrowRight" :size="17" /></RouterLink>
       </div>
     </div>
@@ -70,6 +70,7 @@ import Icon from '@/components/Icon.vue'
 import { apiGet, apiPost, ApiError } from '@/api/client'
 import type { SetupStatus } from '@/api/types'
 import { markAuthed, resetSetupCache } from '@/router'
+import { firstError, minLength, required, sameAs } from '@/utils/validation'
 
 const stages = ['管理员', '邮箱接口', '完成'] as const
 const stepTitles = ['创建管理员', '连接邮箱服务', '初始化完成'] as const
@@ -90,10 +91,12 @@ async function changeStep(value: 0 | 1 | 2) {
 }
 function back() { if (!submitting.value) void changeStep(0) }
 function next() {
-  if (!form.username.trim()) error.value = '请填写管理员用户名。'
-  else if (form.password.length < 8) error.value = '密码至少需要 8 个字符。'
-  else if (form.password !== form.password2) error.value = '两次输入的密码不一致。'
-  else void changeStep(1)
+  error.value = firstError(
+    required(form.username, '管理员用户名'),
+    minLength(form.password, 8, '密码'),
+    sameAs(form.password2, form.password, '密码'),
+  )
+  if (!error.value) void changeStep(1)
 }
 async function submit(skipMail: boolean) {
   if (submitting.value) return

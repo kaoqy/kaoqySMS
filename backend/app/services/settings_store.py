@@ -53,6 +53,8 @@ DEFAULTS: dict[str, Any] = {
     "mcp_refresh_interval": env.mcp_refresh_interval,
     "site_api_key_limit": env.site_api_key_limit,
     "renewal_reminder_enabled": env.renewal_reminder_enabled,
+    # 上游插件启停 {provider_id: bool}，未配置默认启用（providers/registry）。
+    "providers_enabled": {},
 }
 
 SECRET_KEYS = {"tg_bot_token", "mail_admin_password", "nodeloc_oauth_client_secret",

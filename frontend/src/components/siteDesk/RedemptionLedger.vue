@@ -1,6 +1,6 @@
 <template>
   <div class="card sd-ledger redemption-lines">
-    <div class="sd-ledger-head" aria-hidden="true"><span>{{ admin ? '兑换单 / 用户' : '兑换单号' }}</span><span>号码（脱敏）</span><span>兑换码（脱敏）</span><span>时间（本机时区）</span></div>
+    <div class="sd-ledger-head" aria-hidden="true"><span>{{ admin ? '兑换单 / 用户' : '兑换单号' }}</span><span>号码（脱敏）</span><span>兑换码（脱敏）</span><span>时间（本机时间）</span></div>
     <ul role="list">
       <li v-for="row in items" :key="row.id" class="sd-ledger-row">
         <div class="sd-cell sd-primary-cell">
@@ -14,7 +14,7 @@
         <div class="sd-cell"><span class="sd-cell-label">号码（脱敏）</span><span class="mono">{{ formatPhone(row.phone_masked ?? '') || '—' }}</span></div>
         <div class="sd-cell"><span class="sd-cell-label">兑换码（脱敏）</span><span class="mono">{{ row.code_masked || '—' }}</span></div>
         <div class="sd-cell redemption-dates">
-          <span class="sd-cell-label">时间（本机时区）</span>
+          <span class="sd-cell-label">时间（本机时间）</span>
           <span>兑换 <time v-if="row.created_at" class="mono" :datetime="row.created_at">{{ dateTime(row.created_at) }}</time><span v-else>—</span></span>
           <span class="sd-note">使用期至 <time v-if="row.expire_at" class="mono" :datetime="row.expire_at">{{ dateTime(row.expire_at, 'upstream') }}</time><span v-else>长期</span></span>
         </div>

@@ -1,4 +1,8 @@
-"""一键注册编排（PROMPT.md §9.5）。有界并行执行，进度写 register_state。"""
+"""一键注册编排：平台负责批次/状态/并发，具体注册流程经 provider 插件。
+
+有界并行执行，进度写 register_state。插件的 register_account 收到
+平台 hooks（状态推进、邮箱 provider、登录落库），不反向依赖编排层。
+"""
 from __future__ import annotations
 
 import logging
@@ -10,12 +14,17 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from sqlalchemy.orm import Session
 
 from ..db import session_scope
-from ..models import Account, AccountStatus, Mailbox, RegisterState
+from ..models import Account, AccountStatus, RegisterState
+from ..providers import RegisterHooks
+from ..providers import get_provider as get_plugin
 from ..security import encrypt
-from ..vendor.kitesim import ocr
+from ..vendor.kitesim import ocr  # noqa: F401  兼容旧 patch 点（与插件共用模块）
 from . import account_ops, settings_store
-from .kitesim import ApiError
-from .mailbox import MailboxError, get_provider
+from .mailbox import get_provider as get_mail_provider
+
+# 兼容旧名称：邮箱 provider 工厂（测试 patch 点）。
+get_provider_mailbox = get_mail_provider
+get_provider = get_mail_provider  # noqa: F811  旧代码/测试以此名 patch 邮箱工厂
 
 log = logging.getLogger("kaoqysms.register")
 
@@ -33,53 +42,17 @@ def _set_state(account: Account, state: RegisterState, err: str | None = None) -
 
 
 def register_one(db: Session, account: Account, password: str, invite: str = "") -> None:
-    kite = account_ops.get_client(account, token="")
-    provider = get_provider()
-
-    # 1) 建邮箱
-    _set_state(account, RegisterState.fetching_mail)
-    db.commit()
-    mailbox = provider.create(name=f"ks{int(uuid.uuid4().int % 10**8):08d}")
-    account.email = mailbox.address
-    account.password_enc = encrypt(password)
-    db.add(Mailbox(address=mailbox.address, jwt_enc=encrypt(mailbox.jwt),
-                   provider=mailbox.provider, status="used",
-                   used_by_account_id=account.id))
-    _set_state(account, RegisterState.mail_created)
-    db.commit()
-
-    # 2) 发邮箱验证码
-    kite.send_email_code(mailbox.address)
-    _set_state(account, RegisterState.code_sent)
-    db.commit()
-
-    # 3) 等邮件取码
-    code = provider.wait_code(mailbox.jwt, timeout=180)
-    if not code:
-        raise MailboxError("等待验证码邮件超时")
-    _set_state(account, RegisterState.code_received)
-    db.commit()
-
-    # 4) 图形验证码 + 注册（9004 时换图重试）
-    last_err = None
-    for _ in range(20):
-        cap, key = ocr.solve_captcha(kite)
-        try:
-            kite.sign_up(mailbox.address, password, code, cap, key, invite=invite,
-                         device_id=f"web-{uuid.uuid4().hex[:12]}")
-            last_err = None
-            break
-        except ApiError as exc:
-            last_err = exc
-            if str(exc.code) != "9004":
-                raise
-    if last_err:
-        raise last_err
-    _set_state(account, RegisterState.signed_up)
-    db.commit()
-
-    # 5) 立即登录
-    account_ops.login_account(db, account, password=password, service=kite)
+    provider = account_ops.provider_for(account)
+    provider.require("auto_register")
+    client = account_ops.get_client(account, token="")
+    hooks = RegisterHooks(
+        set_state=_set_state,
+        mailbox_factory=lambda: get_provider(),
+        login=lambda d, acc, pwd, svc: account_ops.login_account(
+            d, acc, password=pwd, service=svc),
+    )
+    provider.register_account(db, account, password=password, invite=invite,
+                              client=client, hooks=hooks)
     _set_state(account, RegisterState.logged_in)
     account.status = AccountStatus.active.value
     db.commit()
@@ -131,17 +104,25 @@ def _run_batch(account_ids: list[int], password: str, invite: str) -> None:
 
 def register_batch(db: Session, count: int, password: str | None = None,
                    invite: str = "", country: str | None = None,
-                   proxy_id: int | None = None) -> dict:
-    """创建 N 个待注册账号（单批上限 5）并后台有界并行执行，立即返回 task_id。"""
+                   proxy_id: int | None = None, provider: str = "kitesim",
+                   proxy_ids: list[int | None] | None = None) -> dict:
+    """创建 N 个待注册账号（单批上限 5）并后台有界并行执行，立即返回 task_id。
+
+    proxy_ids 给定时按账号逐个绑定（随机代理模式每账号独立抽取结果）。
+    """
+    plugin = get_plugin(provider, require_enabled=True)
+    plugin.require("auto_register")
     pwd = password or account_ops.gen_password()
+    total = max(1, min(count, _BATCH_MAX))
     accounts = [
         Account(email=f"pending-{uuid.uuid4().hex[:12]}@local",
+                provider=plugin.id,
                 password_enc=encrypt(pwd),
                 status=AccountStatus.need_relogin.value,
                 register_state=RegisterState.fetching_mail.value,
                 note=country or settings_store.get("register_default_country", "CA"),
-                proxy_id=proxy_id)
-        for _ in range(max(1, min(count, _BATCH_MAX)))
+                proxy_id=(proxy_ids[i] if proxy_ids is not None else proxy_id))
+        for i in range(total)
     ]
     db.add_all(accounts)
     db.flush()  # 一次 flush 拿到全部 id，替代逐个 flush。
@@ -151,4 +132,5 @@ def register_batch(db: Session, count: int, password: str | None = None,
     task_id = f"reg_{uuid.uuid4().hex[:12]}"
     threading.Thread(target=_run_batch, args=(ids, pwd, invite), daemon=True,
                      name=task_id).start()
-    return {"task_id": task_id, "account_ids": ids, "password": pwd}
+    return {"task_id": task_id, "account_ids": ids, "password": pwd,
+            "provider": plugin.id}

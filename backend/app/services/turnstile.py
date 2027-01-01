@@ -1,4 +1,4 @@
-"""Cloudflare Turnstile（旋转门）服务端校验。"""
+"""Cloudflare Turnstile（人机验证）服务端校验。"""
 from __future__ import annotations
 
 import logging
@@ -26,7 +26,7 @@ def verify(token: str | None, remote_ip: str | None = None) -> tuple[bool, str]:
         return True, ""
     secret = str(settings_store.get("cf_turnstile_secret", "") or "").strip()
     if not secret:
-        return False, "站点已启用 Cloudflare 旋转门，但管理员尚未配置 Secret Key"
+        return False, "站点已启用 Turnstile 人机验证，但管理员尚未配置 Secret Key"
     value = (token or "").strip()
     if not value or len(value) > 2048:
         return False, "请先完成人机验证"

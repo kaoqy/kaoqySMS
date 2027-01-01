@@ -439,7 +439,7 @@ def bind_telegram(body: TelegramBindIn, request: Request, db: Session = Depends(
                   user: User = Depends(current_user_ready)):
     chat_id = body.chat_id
     if int(chat_id) >= 2**52:
-        _error(422, "VALIDATION", "请输入有效的私人 Chat ID")
+        _error(422, "VALIDATION", "请输入有效的私聊 Chat ID")
     _rate(f"site-telegram-bind:{user.id}", 3, 600)
     _rate(f"site-telegram-chat:{chat_id}", 3, 600)
     _rate(f"site-telegram-ip:{_ip(request)}", 15, 600)
@@ -520,7 +520,7 @@ def test_telegram(db: Session = Depends(get_db), user: User = Depends(current_us
     bot = notify.shared_bot()
     binding = db.get(TelegramBinding, user.id)
     if not bot or not binding or binding.bot_id != bot.bot_id:
-        _error(409, "BIND_REQUIRED", "请先验证私人 Chat ID")
+        _error(409, "BIND_REQUIRED", "请先验证私聊 Chat ID")
     chat = binding.chat_id
     db.rollback()
     if not notify.send_via(bot.token, chat, "kaoqySMS · 私有短信推送已绑定（测试）"):

@@ -72,10 +72,10 @@ def main() -> None:
             db.add(proxy)
             db.flush()
             accounts = []
-            for i, status in enumerate(["active", "active", "active", "active", "need_relogin", "disabled"]):
-                account = Account(email=f"desk{i + 1:02d}@example.test", status=status,
+            for i, status in enumerate(["active", "active", "active", "active", "need_relogin", "disabled", "active"]):
+                account = Account(provider="kitesim", email=f"desk{i + 1:02d}@example.test", status=status,
                                   password_enc=encrypt("demo-upstream-password"), token_enc="",
-                                  note=["日常收件", "公开展示", "待分配", "备用线路", "需重新登录", "已停用"][i],
+                                  note=["日常收件", "公开展示", "待分配", "备用线路", "需重新登录", "已停用", "选号待用（未持有号码）"][i],
                                   proxy_id=proxy.id if i % 2 == 0 else None,
                                   register_state="logged_in", last_login_at=now - timedelta(hours=i + 1),
                                   created_at=now - timedelta(days=10 + i))
@@ -87,13 +87,14 @@ def main() -> None:
             # NANP 555-0100..0199 is a reserved fictional range.
             phones = ["16135550123", "16475550148", "16045550167", "14165550180", "15145550135", "14035550160"]
             for i, phone in enumerate(phones):
-                n = Number(account_id=accounts[i % 4].id, phone_number=phone,
+                n = Number(provider="kitesim", account_id=accounts[i % 4].id, phone_number=phone,
                            phone_display=f"+1 ({phone[1:4]}) {phone[4:7]}-{phone[7:]}",
                            country_code="CA", label=labels[i], status="active", is_public=i in (2, 3),
                            owner_user_id=member.id if i < 2 else None,
                            user_expire_at=storage_time(local + timedelta(days=[3, 24][i])) if i < 2 else None,
                            expire_at=storage_time(local + timedelta(days=[60, 90, 120, 45, 95, 66][i])),
-                           public_slug=f"demo-public-{i + 1}", package_id="demo-monthly",
+                           # slug 须与生产 nanoid 一致为纯字母数字，否则兑换接口校验拒绝。
+                           public_slug=f"demoPublic{i + 1}", package_id="demo-monthly",
                            sms_count=3 if i < 4 else 0, poll_count=12 + i * 7,
                            last_polled_at=now - timedelta(seconds=24 + i * 12),
                            last_sms_at=now - timedelta(minutes=12 + i), created_at=now - timedelta(days=14))
@@ -112,17 +113,49 @@ def main() -> None:
                                owner_user_id=number.owner_user_id,
                                fetched_at=now - timedelta(minutes=12 + i + (2 - j) * 25),
                                send_time=(local - timedelta(minutes=12 + i + (2 - j) * 25)).isoformat()))
+            # 近 14 天历史短信，让仪表盘趋势图有真实形态（合成数据）。
+            for day in range(1, 14):
+                for k in range((day * 7) % 5 + 1):
+                    number = numbers[(day + k) % len(numbers)]
+                    db.add(Sms(number_id=number.id, remote_id=f"demo-hist-{day}-{k}",
+                               sender="Signal Desk", content="[演示] 历史示例短信。",
+                               code=None, was_public=number.is_public,
+                               owner_user_id=number.owner_user_id,
+                               fetched_at=now - timedelta(days=day, hours=k),
+                               send_time=(local - timedelta(days=day, hours=k)).isoformat()))
             for i, number in enumerate(numbers):
-                db.add(Order(account_id=number.account_id, number_id=number.id,
+                db.add(Order(provider="kitesim", account_id=number.account_id, number_id=number.id,
                              phone_number=number.phone_number, order_no=f"DEMO-2026000{i}",
                              package_id="demo-monthly", amount=18.0, currency="HKD",
-                             status="paid", paid_at=now - timedelta(days=14), created_at=now - timedelta(days=14)))
+                             status="paid", paid_at=now - timedelta(days=2 + i * 2),
+                             created_at=now - timedelta(days=2 + i * 2)))
+            # 待支付订单：演示订单批量查询/取消与详情时间线。
+            for i in range(3):
+                number = numbers[i]
+                db.add(Order(provider="kitesim", account_id=number.account_id, number_id=number.id,
+                             phone_number=number.phone_number, order_no=f"DEMO-PENDING-{i}",
+                             package_id="demo-monthly", amount=18.0, currency="HKD",
+                             status="pending", pay_url="https://example.test/pay/demo",
+                             expire_at=storage_time(local + timedelta(hours=2 + i)),
+                             created_at=now - timedelta(hours=1 + i)))
             db.add(ApiKey(user_id=member.id, name="个人助手 · 演示", prefix="sms_demo",
                           key_hash="demo-key-not-valid-for-authentication", request_count=24,
+                          last_used_at=now - timedelta(hours=2),
                           created_at=now - timedelta(days=3), expires_at=now + timedelta(days=27)))
-            for i, action in enumerate(["number.toggle_public", "account.add", "settings.update", "login"]):
-                db.add(AuditLog(actor="admin", action=action, target_type="demo", target_id=str(i),
-                                payload={"demo": True}, created_at=now - timedelta(minutes=20 + i * 40)))
+            audit_rows = [
+                ("admin_login", "admin", None, {"ip": "127.0.0.1"}),
+                ("number_patch", "number", "3", {"is_public": True}),
+                ("order_paid", "order", "DEMO-20260002", {"amount": 18.0, "currency": "HKD"}),
+                ("settings_update", "settings", None, {"keys": ["tg_enabled", "public_rate_limit"]}),
+                ("account_relogin", "account", "5", {"result": "ok"}),
+                ("redeem", "number", "1", {"user": "lin"}),
+                ("admin_login_failed", "admin", None, {"reason": "bad_password"}),
+                ("job_run", "job", "expire_sweep", {"ran": True}),
+            ]
+            for i, (action, target_type, target_id, payload) in enumerate(audit_rows):
+                db.add(AuditLog(actor="admin:demo", action=action, target_type=target_type,
+                                target_id=target_id, payload=payload, ip="127.0.0.1",
+                                created_at=now - timedelta(minutes=20 + i * 90)))
     settings_store.set_many({"tg_enabled": False, "keepalive_enabled": False,
                             "cf_turnstile_enabled": False, "nodeloc_oauth_enabled": False,
                             "public_rate_limit": 120, "public_refresh_interval": 40})

@@ -8,7 +8,7 @@
           <RouterLink to="/" class="top-link" exact-active-class="current">号码目录</RouterLink>
           <RouterLink to="/shop" class="top-link" exact-active-class="current">号码兑换</RouterLink>
           <template v-if="site.username">
-            <RouterLink to="/me" class="top-link" exact-active-class="current">我的后台</RouterLink>
+            <RouterLink to="/me" class="top-link" exact-active-class="current">我的工作台</RouterLink>
             <span class="viewer mono" :title="site.username">{{ site.username }}</span>
             <button type="button" class="btn btn-ghost btn-sm" :disabled="loggingOut" @click="logout">退出</button>
           </template>
@@ -28,7 +28,7 @@
 
     <footer class="public-footer">
       <div class="public-width foot-inner">
-        <span class="foot-mark mono">KAOQYSMS / SIGNAL DESK</span>
+        <span class="foot-mark mono">kaoqySMS / SIGNAL DESK</span>
         <span>公开目录仅展示管理员主动公开的号码与短信。</span>
         <RouterLink to="/admin" class="inline-link admin-link"><Icon name="lock" :size="14" />管理后台</RouterLink>
       </div>

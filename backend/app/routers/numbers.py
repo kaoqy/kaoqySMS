@@ -12,11 +12,11 @@ from ..deps import audit, current_admin
 from ..errors import fail
 from ..expiry import as_shanghai, shanghai_now, storage_time
 from ..models import Account, Admin, Number, NumberStatus, Order, Sms, User
+from ..providers import ApiError, get_provider
 from ..schemas import EntitlementIn, NumberPatch, RenewIn
 from ..services import account_ops, entitlements, notify, public_feed
 from ..services import order as order_service
 from ..services import sms as sms_service
-from ..services.kitesim import ApiError
 
 router = APIRouter()
 
@@ -28,13 +28,14 @@ def _serialize(n: Number, now: datetime | None = None, owner_username: str | Non
     entitlement = entitlements.admin_fields(n, now)
     needs = entitlement["needs_upstream_renewal"]
     return {
-        "id": n.id, "account_id": n.account_id, "country_code": n.country_code,
+        "id": n.id, "account_id": n.account_id,
+        "provider": n.provider or "kitesim", "country_code": n.country_code,
         "owner_user_id": n.owner_user_id, "owner_username": owner_username,
         "phone_number": n.phone_number, "phone_display": n.phone_display,
         "label": n.label, "status": status, "is_public": n.is_public,
         "public_slug": n.public_slug, "order_no": n.order_no, "order_id": n.order_id,
         "sms_count": n.sms_count, "poll_count": n.poll_count or 0,
-        # 管理员看到的 expire_at 仍然是上游 KiteSim 的真实服务期。
+        # 管理员看到的 expire_at 仍然是上游的真实服务期。
         **expiry,
         **entitlement,
         "last_sms_at": n.last_sms_at.isoformat() if n.last_sms_at else None,
@@ -42,7 +43,7 @@ def _serialize(n: Number, now: datetime | None = None, owner_username: str | Non
         "last_error": n.last_error,
         "renewable": status == NumberStatus.active.value and expiry["expire_at"] is not None,
         "renewal_pending": needs,
-        "renewal_hint": ("用户使用期已超过该号码在 KiteSim 的真实服务期，请尽快完成真实续费。"
+        "renewal_hint": ("用户使用期已超过该号码在上游的真实服务期，请尽快完成真实续费。"
                          if needs else None),
         "upstream_hint": ("该号码的上游服务期即将结束，请提前安排真实续费。"
                           if (n.owner_user_id is not None and entitlement["upstream_expiring"]
@@ -55,9 +56,16 @@ def list_numbers(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=200)
                  status: str | None = None, public: bool | None = None,
                  owner: str | None = Query(None, pattern="^(owned|free)$"),
                  renewal: bool | None = None, q: str | None = Query(None, max_length=48),
+                 provider: str | None = None,
                  db: Session = Depends(get_db), _: Admin = Depends(current_admin)):
     now = shanghai_now()
     query = db.query(Number)
+    if provider:
+        try:
+            get_provider(provider)
+        except ApiError as exc:
+            fail(422, exc.code, exc.message)
+        query = query.filter(Number.provider == provider)
     if status == NumberStatus.active.value:
         query = query.filter(Number.status == status,
                              or_(Number.expire_at.is_(None), Number.expire_at > storage_time(now)))
@@ -105,7 +113,8 @@ def get_number(number_id: int, db: Session = Depends(get_db),
     data["owner"] = ({"id": owner.id, "username": owner.username, "email": owner.email,
                       "status": owner.status} if owner else None)
     order = db.query(Order).filter(Order.order_no == n.order_no).first() if n.order_no else None
-    data["order"] = {"order_no": order.order_no, "status": order.status,
+    data["order"] = {"order_no": order.order_no,
+                     "provider": order.provider or "kitesim", "status": order.status,
                      "channel_amount": order.channel_amount,
                      "channel_currency": order.channel_currency,
                      "paid_at": order.paid_at.isoformat() if order.paid_at else None} \
@@ -217,27 +226,32 @@ def renew_options(number_id: int, db: Session = Depends(get_db),
     if not account:
         fail(404, "NOT_FOUND", "号码所属账号不存在")
 
-    kite = account_ops.get_client(account)
     try:
-        packs = kite.number_packages(n.country_code, n.phone_number)
+        plugin = account_ops.provider_for(account)
+        kite = account_ops.get_client(account)
+        packs = plugin.packages(kite, n.country_code, n.phone_number)
     except ApiError as exc:
-        fail(502, "UPSTREAM_ERROR", f"获取续费套餐失败：{exc.message}")
+        status = {"UNKNOWN_PROVIDER": 422, "PROVIDER_UNSUPPORTED": 422}.get(
+            str(exc.code), 502)
+        fail(status, str(exc.code) if status != 502 else "UPSTREAM_ERROR",
+             f"获取续费套餐失败：{exc.message}")
 
     kinds = {1: "月", 2: "季", 3: "半年"}
-    prices = [float(p.get("buyPrice") or 0) for p in packs]
+    prices = [float(p.get("buy_price") or 0) for p in packs]
     cheapest = min(prices) if prices else None
     items = []
     for p in packs:
-        price = float(p.get("buyPrice") or 0)
+        price = float(p.get("buy_price") or 0)
         items.append({
             "id": str(p.get("id")),
             "buy_price": price,
-            "duration_type": p.get("durationType"),
-            "duration_value": p.get("durationValue"),
-            "label": f"{kinds.get(p.get('durationType'), '?')}×{p.get('durationValue')}",
+            "duration_type": p.get("duration_type"),
+            "duration_value": p.get("duration_value"),
+            "label": f"{kinds.get(p.get('duration_type'), '?')}×{p.get('duration_value')}",
             "recommended": cheapest is not None and price == cheapest,
         })
-    return {"ok": True, "data": {"phone_number": n.phone_number,
+    return {"ok": True, "data": {"provider": n.provider or "kitesim",
+                                 "phone_number": n.phone_number,
                                  "country_code": n.country_code,
                                  "packages": items}}
 
@@ -251,7 +265,9 @@ def renew(number_id: int, body: RenewIn, request: Request,
     try:
         result = order_service.create_renewal(db, n, body.package_id, body.pay_method_id)
     except order_service.OrderError as exc:
-        fail(400 if exc.code in ("9105", "9108", "9116") else 502, exc.code, exc.message)
+        status = {"PROVIDER_DISABLED": 409, "UNKNOWN_PROVIDER": 422}.get(
+            exc.code, 400 if exc.code in ("9105", "9108", "9116") else 502)
+        fail(status, exc.code, exc.message)
     audit(db, actor=f"admin:{admin.username}", action="number_renew",
           target_type="number", target_id=number_id,
           payload={"order_no": result["order_no"], "package": body.package_id},

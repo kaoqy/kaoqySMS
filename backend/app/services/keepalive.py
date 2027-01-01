@@ -10,8 +10,8 @@ from sqlalchemy.orm import Session
 
 from ..db import session_scope
 from ..models import Account, AccountStatus
+from ..providers import ApiError
 from . import account_ops, settings_store
-from .kitesim import ApiError
 
 log = logging.getLogger("kaoqysms.keepalive")
 

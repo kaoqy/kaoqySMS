@@ -176,6 +176,9 @@ class Account(Base):
     __tablename__ = "accounts"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # 上游插件 id（providers 注册表）；旧数据迁移回填 kitesim。
+    provider: Mapped[str] = mapped_column(String(32), default="kitesim",
+                                          server_default="kitesim", index=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     password_enc: Mapped[str] = mapped_column(Text, default="")
     kitesim_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -201,6 +204,8 @@ class Number(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), index=True)
+    provider: Mapped[str] = mapped_column(String(32), default="kitesim",
+                                          server_default="kitesim", index=True)
     country_code: Mapped[str] = mapped_column(String(8), default="CA")
     phone_number: Mapped[str] = mapped_column(String(32), index=True)
     phone_display: Mapped[str] = mapped_column(String(32), default="")
@@ -249,6 +254,8 @@ class Order(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), index=True)
+    provider: Mapped[str] = mapped_column(String(32), default="kitesim",
+                                          server_default="kitesim", index=True)
     number_id: Mapped[int | None] = mapped_column(ForeignKey("numbers.id"), nullable=True)
     phone_number: Mapped[str] = mapped_column(String(32), index=True)
     order_no: Mapped[str] = mapped_column(String(32), unique=True, index=True)

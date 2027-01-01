@@ -9,6 +9,7 @@ from ..deps import audit, current_admin
 from ..errors import fail
 from ..expiry import expiry_iso, shanghai_now
 from ..models import Account, Admin, Number, Order
+from ..providers import ApiError, get_provider
 from ..schemas import OrderIn
 from ..services import order as order_service
 
@@ -17,7 +18,8 @@ router = APIRouter()
 
 def _serialize(o: Order) -> dict:
     return {
-        "id": o.id, "order_no": o.order_no, "order_id": o.order_id,
+        "id": o.id, "provider": o.provider or "kitesim",
+        "order_no": o.order_no, "order_id": o.order_id,
         "account_id": o.account_id, "number_id": o.number_id,
         "phone_number": o.phone_number, "package_id": o.package_id,
         "amount": o.amount, "currency": o.currency,
@@ -45,7 +47,8 @@ def create_order(body: OrderIn, request: Request, db: Session = Depends(get_db),
         # VALIDATION：选号国（CA 等）空号码；NO_PACKAGE：无可买套餐
         # （含随机国空号查不到套餐）。其余沿用旧映射（业务冲突 400、
         # 上游失败 502）。
-        status = {"VALIDATION": 422, "NO_PACKAGE": 409}.get(
+        status = {"VALIDATION": 422, "NO_PACKAGE": 409,
+                  "PROVIDER_DISABLED": 409, "UNKNOWN_PROVIDER": 422}.get(
             exc.code, 400 if exc.code in ("9105", "9108", "9116") else 502)
         fail(status, exc.code, exc.message)
     audit(db, actor=f"admin:{admin.username}", action="order_create",
@@ -60,9 +63,16 @@ def create_order(body: OrderIn, request: Request, db: Session = Depends(get_db),
 
 @router.get("/orders")
 def list_orders(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=200),
-                status: str | None = None, db: Session = Depends(get_db),
+                status: str | None = None, provider: str | None = None,
+                db: Session = Depends(get_db),
                 _: Admin = Depends(current_admin)):
     query = db.query(Order)
+    if provider:
+        try:
+            get_provider(provider)
+        except ApiError as exc:
+            fail(422, exc.code, exc.message)
+        query = query.filter(Order.provider == provider)
     if status:
         query = query.filter(Order.status == status)
     total = query.count()
@@ -80,7 +90,9 @@ def get_order(order_no: str, db: Session = Depends(get_db),
     data = _serialize(order)
     number = db.get(Number, order.number_id) if order.number_id else None
     now = shanghai_now()
-    data["number"] = {"id": number.id, "phone_display": number.phone_display,
+    data["number"] = {"id": number.id,
+                      "provider": number.provider or "kitesim",
+                      "phone_display": number.phone_display,
                       "status": number.effective_status(now), "is_public": number.is_public,
                       "public_slug": number.public_slug, **number.validity(now)} if number else None
     return {"ok": True, "data": data}

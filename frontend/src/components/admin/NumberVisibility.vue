@@ -11,7 +11,7 @@
 </template>
 
 <script setup lang="ts">
-import { useDialog } from 'naive-ui'
+import { useDialog } from '@/feedback'
 import AppSwitch from '@/components/AppSwitch.vue'
 
 const props = withDefaults(defineProps<{

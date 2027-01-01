@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import secrets
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -15,17 +16,13 @@ from ..deps import audit, current_admin, no_store, site_write_guard
 from ..errors import fail
 from ..expiry import shanghai_now
 from ..models import Account, AccountStatus, Admin, Number, Order, OrderStatus, Proxy
-from ..schemas import AccountCreate, AccountPatch, RegisterIn
+from ..providers import ApiError, get_provider
+from ..schemas import AccountAddIn, AccountCreate, AccountPatch, RegisterIn
 from ..security import decrypt, encrypt
-from ..services import account_ops, settings_store
+from ..services import account_ops
 from ..services import register as register_service
 from ..services import sync as sync_service
-from ..services.kitesim import ApiError
-from ..services.phone import (
-    assignment_for_country,
-    format_phone_display,
-    is_random_assignment_notice,
-)
+from ..services.phone import format_phone_display
 from ..services.proxy_config import ProxyConfigError, http_proxy
 from .proxies import ProxyBinding, proxy_summary
 
@@ -34,7 +31,8 @@ router = APIRouter()
 
 def _serialize(a: Account, numbers_count: int = 0) -> dict:
     return {
-        "id": a.id, "email": a.email, "kitesim_user_id": a.kitesim_user_id,
+        "id": a.id, "provider": a.provider or "kitesim", "email": a.email,
+        "kitesim_user_id": a.kitesim_user_id, "upstream_user_id": a.kitesim_user_id,
         "status": a.status, "register_state": a.register_state,
         "balance": a.balance, "note": a.note, "last_error": a.last_error,
         "proxy_id": a.proxy_id, "numbers_count": numbers_count,
@@ -50,9 +48,12 @@ def _serialize(a: Account, numbers_count: int = 0) -> dict:
 @router.get("/accounts")
 def list_accounts(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=200),
                   status: str | None = None, q: str | None = None,
-                  has_numbers: bool | None = None,
+                  has_numbers: bool | None = None, provider: str | None = None,
                   db: Session = Depends(get_db), _: Admin = Depends(current_admin)):
     query = db.query(Account)
+    if provider:
+        _known_provider(provider)
+        query = query.filter(Account.provider == provider)
     if status:
         query = query.filter(Account.status == status)
     if q:
@@ -91,14 +92,92 @@ def _checked_proxy_id(db: Session, proxy_id: int | None) -> int | None:
     return proxy_id
 
 
+def _known_provider(provider_id: str):
+    try:
+        return get_provider(provider_id)
+    except ApiError as exc:
+        fail(422, exc.code, exc.message)
+
+
+def _plugin_for_add(provider_id: str, capability: str):
+    """添加账号前校验插件存在、已启用、支持该模式能力。"""
+    try:
+        plugin = get_provider(provider_id, require_enabled=True)
+        plugin.require(capability)
+    except ApiError as exc:
+        status = 409 if exc.code == "PROVIDER_DISABLED" else 422
+        fail(status, exc.code, exc.message)
+    return plugin
+
+
+def _upstream_fail(exc: ApiError, prefix: str = ""):
+    status = {"UNKNOWN_PROVIDER": 422, "PROVIDER_UNSUPPORTED": 422,
+              "PROVIDER_DISABLED": 409}.get(str(exc.code), 502)
+    fail(status, str(exc.code) if status != 502 else "UPSTREAM_ERROR",
+         f"{prefix}{exc.message}")
+
+
+def _resolve_proxy_ids(db: Session, proxy_mode: str | None,
+                       proxy_id: int | None, count: int = 1) -> list[int | None]:
+    """代理选择：none 直连 / specified 指定 / random 从启用池随机抽取。
+
+    proxy_mode 省略时保持旧行为（有 proxy_id=specified，无=none）。
+    random 时每账号独立抽取；池为空明确报错，不静默直连。
+    """
+    mode = proxy_mode or ("specified" if proxy_id is not None else "none")
+    if mode == "none":
+        if proxy_id is not None:
+            fail(422, "VALIDATION", "proxy_mode=none 时不能同时传 proxy_id")
+        return [None] * count
+    if mode == "specified":
+        if proxy_id is None:
+            fail(422, "VALIDATION", "proxy_mode=specified 时必须传 proxy_id")
+        return [_checked_proxy_id(db, proxy_id)] * count
+    if proxy_id is not None:
+        fail(422, "VALIDATION", "proxy_mode=random 时不能同时传 proxy_id")
+    pool = []
+    for proxy in db.query(Proxy).filter(Proxy.status == "active").all():
+        try:
+            http_proxy(proxy)
+        except ProxyConfigError:
+            continue
+        pool.append(proxy.id)
+    if not pool:
+        fail(422, "PROXY_POOL_EMPTY", "代理池没有可用（启用且配置有效）的代理")
+    return [secrets.choice(pool) for _ in range(count)]
+
+
+def _field_values(fields: dict | None, **top) -> dict:
+    """合并插件 fields 与顶层字段（顶层非空优先）。"""
+    values = dict(fields or {})
+    for key, value in top.items():
+        if value not in (None, ""):
+            values[key] = value
+    return values
+
+
+def _validated(plugin, mode: str, values: dict) -> dict:
+    try:
+        return plugin.validate_account_fields(mode, values)
+    except ApiError as exc:
+        fail(422, str(exc.code), exc.message)
+
+
 @router.post("/accounts/register")
 def register_accounts(body: RegisterIn, request: Request, db: Session = Depends(get_db),
                       admin: Admin = Depends(current_admin)):
-    proxy_id = _checked_proxy_id(db, body.proxy_id)
-    result = register_service.register_batch(db, body.count, body.password, body.invite,
-                                             body.country, proxy_id=proxy_id)
+    plugin = _plugin_for_add(body.provider, "auto_register")
+    cleaned = _validated(plugin, "auto", _field_values(
+        body.fields, password=body.password, invite=body.invite,
+        country=body.country))
+    proxy_ids = _resolve_proxy_ids(db, body.proxy_mode, body.proxy_id, body.count)
+    result = register_service.register_batch(
+        db, body.count, cleaned.get("password"), cleaned.get("invite") or "",
+        cleaned.get("country"), provider=plugin.id, proxy_ids=proxy_ids)
+    result["proxy_ids"] = proxy_ids
     audit(db, actor=f"admin:{admin.username}", action="account_register",
-          payload={"count": body.count, "ids": result["account_ids"]},
+          payload={"count": body.count, "ids": result["account_ids"],
+                   "provider": plugin.id},
           ip=request.client.host if request.client else None)
     result.pop("password", None)
     return {"ok": True, "data": result}
@@ -108,25 +187,40 @@ def register_accounts(body: RegisterIn, request: Request, db: Session = Depends(
 def create_account(body: AccountCreate, request: Request, db: Session = Depends(get_db),
                    admin: Admin = Depends(current_admin)):
     """手动添加账号：直接填已有邮箱 + 密码，可选立即登录拿 token。"""
-    email = (body.email or "").strip()
-    if "@" not in email:
-        fail(422, "VALIDATION", "邮箱格式不正确")
+    plugin = _plugin_for_add(body.provider, "manual_account")
+    cleaned = _validated(plugin, "manual", _field_values(
+        body.fields, email=body.email, password=body.password,
+        note=body.note, country=body.country))
+    proxy_id = _resolve_proxy_ids(db, body.proxy_mode, body.proxy_id)[0]
+    account, login_result = _create_manual(
+        db, plugin, cleaned, try_login=body.try_login, proxy_id=proxy_id)
+    audit(db, actor=f"admin:{admin.username}", action="account_create_manual",
+          target_type="account", target_id=account.id,
+          payload={"email": account.email, "login": login_result["ok"],
+                   "provider": plugin.id},
+          ip=request.client.host if request.client else None)
+    return {"ok": True, "data": {"account": _serialize(account), "login": login_result}}
+
+
+def _create_manual(db: Session, plugin, cleaned: dict, *, try_login: bool,
+                   proxy_id: int | None):
+    email = (cleaned.get("email") or "").strip()
     if db.query(Account).filter(Account.email == email).first():
         fail(409, "CONFLICT", "该邮箱已经添加过了")
-
-    proxy_id = _checked_proxy_id(db, body.proxy_id)
-    account = Account(email=email, password_enc=encrypt(body.password),
+    account = Account(email=email, provider=plugin.id,
+                      password_enc=encrypt(cleaned.get("password") or ""),
                       status=AccountStatus.need_relogin.value,
                       register_state="none",
-                      note=body.note or body.country or None,
+                      note=cleaned.get("note") or cleaned.get("country") or None,
                       proxy_id=proxy_id)
     db.add(account)
     db.commit()
 
     login_result = {"ok": False, "message": "未尝试登录"}
-    if body.try_login:
+    if try_login:
         try:
-            account_ops.login_account(db, account, password=body.password)
+            account_ops.login_account(db, account,
+                                      password=cleaned.get("password"))
             login_result = {"ok": True, "message": "登录成功，token 已保存"}
             try:
                 synced = sync_service.sync_account_numbers(db, account)
@@ -141,11 +235,45 @@ def create_account(body: AccountCreate, request: Request, db: Session = Depends(
             db.commit()
             login_result = {"ok": False, "message": f"已添加，但登录失败：{exc}"}
 
-    audit(db, actor=f"admin:{admin.username}", action="account_create_manual",
-          target_type="account", target_id=account.id,
-          payload={"email": email, "login": login_result["ok"]},
+    return account, login_result
+
+
+@router.post("/accounts/add")
+def add_account(body: AccountAddIn, request: Request, db: Session = Depends(get_db),
+                admin: Admin = Depends(current_admin)):
+    """统一添加账号：provider + mode(auto|manual) + 代理选择（见 AccountAddIn）。"""
+    if body.mode == "manual":
+        plugin = _plugin_for_add(body.provider, "manual_account")
+        cleaned = _validated(plugin, "manual", _field_values(
+            body.fields, email=body.email, password=body.password,
+            note=body.note, country=body.country))
+        proxy_ids = _resolve_proxy_ids(db, body.proxy_mode, body.proxy_id)
+        account, login_result = _create_manual(
+            db, plugin, cleaned, try_login=body.try_login, proxy_id=proxy_ids[0])
+        data = {"mode": "manual", "provider": plugin.id,
+                "account_ids": [account.id], "task_id": None,
+                "account": _serialize(account), "login": login_result,
+                "proxy_ids": proxy_ids}
+        target_id = account.id
+    else:
+        plugin = _plugin_for_add(body.provider, "auto_register")
+        cleaned = _validated(plugin, "auto", _field_values(
+            body.fields, password=body.password, invite=body.invite,
+            country=body.country))
+        proxy_ids = _resolve_proxy_ids(db, body.proxy_mode, body.proxy_id, body.count)
+        result = register_service.register_batch(
+            db, body.count, cleaned.get("password"), cleaned.get("invite") or "",
+            cleaned.get("country"), provider=plugin.id, proxy_ids=proxy_ids)
+        data = {"mode": "auto", "provider": plugin.id,
+                "account_ids": result["account_ids"], "task_id": result["task_id"],
+                "account": None, "login": None, "proxy_ids": proxy_ids}
+        target_id = None
+    audit(db, actor=f"admin:{admin.username}", action="account_add",
+          target_type="account", target_id=target_id,
+          payload={"mode": body.mode, "provider": plugin.id,
+                   "ids": data["account_ids"]},
           ip=request.client.host if request.client else None)
-    return {"ok": True, "data": {"account": _serialize(account), "login": login_result}}
+    return {"ok": True, "data": data}
 
 
 @router.get("/accounts/{account_id}/password")
@@ -173,7 +301,8 @@ def get_account(account_id: int, db: Session = Depends(get_db),
     numbers = db.query(Number).filter(Number.account_id == account_id).all()
     data = _serialize(account, len(numbers))
     now = shanghai_now()
-    data["numbers"] = [{"id": n.id, "phone_display": n.phone_display,
+    data["numbers"] = [{"id": n.id, "provider": n.provider or "kitesim",
+                        "phone_display": n.phone_display,
                         "status": n.effective_status(now), "is_public": n.is_public,
                         **n.validity(now)} for n in numbers]
     return {"ok": True, "data": data}
@@ -234,7 +363,9 @@ def sync_numbers(account_id: int, request: Request, db: Session = Depends(get_db
         fail(404, "NOT_FOUND", "账号不存在")
     try:
         result = sync_service.sync_account_numbers(db, account)
-    except (ApiError, RuntimeError) as exc:
+    except ApiError as exc:
+        _upstream_fail(exc, "同步失败：")
+    except RuntimeError as exc:
         fail(502, "UPSTREAM_ERROR", f"同步失败：{exc}")
     audit(db, actor=f"admin:{admin.username}", action="account_sync_numbers",
           target_type="account", target_id=account_id, payload=result,
@@ -257,6 +388,8 @@ def relogin(account_id: int, request: Request, db: Session = Depends(get_db),
     except (ApiError, RuntimeError) as exc:
         account.last_error = str(exc)
         db.commit()
+        if isinstance(exc, ApiError):
+            _upstream_fail(exc, "登录失败：")
         fail(502, "UPSTREAM_ERROR", f"登录失败：{exc}")
     audit(db, actor=f"admin:{admin.username}", action="account_relogin",
           target_type="account", target_id=account_id,
@@ -273,12 +406,14 @@ def verify_account(account_id: int, db: Session = Depends(get_db),
     try:
         info = account_ops.touch_user_info(db, account)
     except ApiError as exc:
-        fail(502, "UPSTREAM_ERROR", exc.message)
+        _upstream_fail(exc)
     if info is None:
         account.status = AccountStatus.need_relogin.value
         db.commit()
         return {"ok": True, "data": {"valid": False, "message": "token 已失效，请重新登录"}}
-    return {"ok": True, "data": {"valid": True, "user": {
+    return {"ok": True, "data": {"valid": True,
+                                 "provider": account.provider or "kitesim",
+                                 "balance": info.get("balance"), "user": {
         "id": info.get("id"), "passport": info.get("passport"),
         "balance": info.get("balance")}}}
 
@@ -360,7 +495,7 @@ def _parse_country_codes(country: str | None,
     return codes
 
 
-def _fetch_country(kite, code: str) -> dict:
+def _fetch_country(plugin, kite, code: str) -> dict:
     """单国拉取：号码 + 该国套餐（取首号套餐复用，省 N-1 次上游调用）。
 
     随机分配国（US/AU）上游 ``getPhoneNumber`` 不返回候选，而是抛
@@ -372,29 +507,24 @@ def _fetch_country(kite, code: str) -> dict:
     error，由调用方统一重登一次后重试该国。任何单国失败都收进
     error，不拖垮其他国家。
     """
-    is_random = assignment_for_country(code) == "random"
+    is_random = plugin.assignment_for_country(code) == "random"
     try:
         rows: list[dict] = []
         random_notice = False
         try:
-            raw = kite.available_numbers(code) or []
+            rows = plugin.available_numbers(kite, code) or []
         except ApiError as exc:
             if not (is_random and str(exc.code) != "401"
-                    and is_random_assignment_notice(exc)):
+                    and plugin.is_random_assignment_notice(exc)):
                 raise
             random_notice = True  # 上游随机分配信号，不是拉取失败
-        else:
-            if not isinstance(raw, list):
-                raise ApiError("BAD_UPSTREAM", "上游号码列表格式异常")
-            rows = [row for row in raw
-                    if isinstance(row, dict) and row.get("phoneNumber")]
         packages: list[dict] = []
         if rows or is_random:
             # 随机国首个候选只作套餐查询占位，绝不回给前端；无候选
             # （含随机分配提示）时用空号码查套餐。
-            probe_phone = str(rows[0]["phoneNumber"]) if rows else ""
+            probe_phone = str(rows[0]["phone_number"]) if rows else ""
             try:
-                packages = kite.number_packages(code, probe_phone) or []
+                packages = plugin.packages(kite, code, probe_phone) or []
             except ApiError as exc:
                 if str(exc.code) == "401":
                     raise
@@ -410,14 +540,15 @@ def _fetch_country(kite, code: str) -> dict:
                 "error": ApiError("UPSTREAM_ERROR", str(exc) or type(exc).__name__)}
 
 
-def _fetch_countries(kite, codes: list[str]) -> dict[str, dict]:
+def _fetch_countries(plugin, kite, codes: list[str]) -> dict[str, dict]:
     """有界线程池并行查多国；结果按国家码索引，调用方按请求顺序组装。"""
     if len(codes) == 1:
-        result = _fetch_country(kite, codes[0])
+        result = _fetch_country(plugin, kite, codes[0])
         return {codes[0]: result}
     with ThreadPoolExecutor(max_workers=min(len(codes), _MAX_COUNTRIES),
                             thread_name_prefix="available-numbers") as pool:
-        futures = {code: pool.submit(_fetch_country, kite, code) for code in codes}
+        futures = {code: pool.submit(_fetch_country, plugin, kite, code)
+                   for code in codes}
         return {code: future.result() for code, future in futures.items()}
 
 
@@ -460,13 +591,17 @@ def available_numbers(account_id: int, country: str | None = None,
         fail(404, "NOT_FOUND", "账号不存在")
     codes = _parse_country_codes(country, countries)
     token_snapshot = account.token_enc or ""
-
+    try:
+        plugin = get_provider(account.provider or "kitesim", require_enabled=True)
+        plugin.require("available_numbers")
+    except ApiError as exc:
+        _upstream_fail(exc, "拉取号码失败：")
     try:
         kite = account_ops.get_client(account)
     except ApiError as exc:
-        fail(502, "UPSTREAM_ERROR", f"拉取号码失败：{exc.message}")
+        _upstream_fail(exc, "拉取号码失败：")
 
-    results = _fetch_countries(kite, codes)
+    results = _fetch_countries(plugin, kite, codes)
     unauthorized = [code for code in codes
                     if results[code]["error"] is not None
                     and str(results[code]["error"].code) == "401"]
@@ -481,7 +616,7 @@ def available_numbers(account_id: int, country: str | None = None,
                     "401", f"token 已失效且重新登录失败：{message}")
         else:
             # 只重试 401 失败的国家，已成功的国家不重复打上游。
-            results.update(_fetch_countries(kite, unauthorized))
+            results.update(_fetch_countries(plugin, kite, unauthorized))
 
     if all(results[code]["error"] is not None for code in codes):
         detail = "；".join(
@@ -492,7 +627,7 @@ def available_numbers(account_id: int, country: str | None = None,
               .filter(Order.account_id == account_id,
                       Order.status.in_([OrderStatus.paid.value,
                                         OrderStatus.pending.value])).all()}
-    trial_package_id = str(settings_store.get("kitesim_trial_package_id", ""))
+    trial_package_id = plugin.recommended_package_id()
     kinds = {1: "月", 2: "季", 3: "半年"}
 
     def _price(value) -> float:
@@ -513,13 +648,13 @@ def available_numbers(account_id: int, country: str | None = None,
     countries_meta: list[dict] = []
     for code in codes:  # 按请求顺序分组，不按完成顺序
         result = results[code]
-        assignment = assignment_for_country(code)
+        assignment = plugin.assignment_for_country(code)
         pkgs = [{
             "id": str(p.get("id")),
-            "buy_price": _price(p.get("buyPrice")),
-            "duration_type": p.get("durationType"),
-            "duration_value": p.get("durationValue"),
-            "label": f"{kinds.get(p.get('durationType'), '?')}×{p.get('durationValue')}",
+            "buy_price": _price(p.get("buy_price")),
+            "duration_type": p.get("duration_type"),
+            "duration_value": p.get("duration_value"),
+            "label": f"{kinds.get(p.get('duration_type'), '?')}×{p.get('duration_value')}",
             "recommended": str(p.get("id")) == trial_package_id,
             "already_bought": str(p.get("id")) in bought,
         } for p in result["packages"] if isinstance(p, dict)]
@@ -530,15 +665,16 @@ def available_numbers(account_id: int, country: str | None = None,
             # 给至多 1 个随机项；提示时套餐查不到也给（价格未知 None）。
             if result["error"] is None and (
                     result["rows"] or pkgs or result.get("random_notice")):
-                buy_price = (_price_or_none(result["rows"][0].get("buyPrice"))
+                buy_price = (_price_or_none(result["rows"][0].get("buy_price"))
                              if result["rows"] else None)
                 if buy_price is None:
                     pkg_prices = [price for price in (
-                        _price_or_none(p.get("buyPrice"))
+                        _price_or_none(p.get("buy_price"))
                         for p in result["packages"] if isinstance(p, dict))
                         if price is not None]
                     buy_price = min(pkg_prices) if pkg_prices else None
                 country_items.append({
+                    "provider": plugin.id,
                     "phone_number": "",
                     "phone_display": "随机分配",
                     "assignment": "random",
@@ -548,12 +684,13 @@ def available_numbers(account_id: int, country: str | None = None,
                 })
         else:
             for row in result["rows"][:limit]:  # limit 为每国上限
-                phone = str(row.get("phoneNumber"))
+                phone = str(row.get("phone_number"))
                 country_items.append({
-                    "phone_number": row.get("phoneNumber"),
+                    "provider": plugin.id,
+                    "phone_number": row.get("phone_number"),
                     "phone_display": format_phone_display(phone, code),
                     "assignment": "selected",
-                    "buy_price": _price(row.get("buyPrice")),
+                    "buy_price": _price(row.get("buy_price")),
                     "country_code": code,
                     "packages": pkgs,
                 })
@@ -569,6 +706,7 @@ def available_numbers(account_id: int, country: str | None = None,
 
     now = account_ops.utcnow()
     return {"ok": True, "data": {
+        "provider": plugin.id,
         # 无号码时 batch_id 为 None（旧单国空结果行为保持不变）
         "batch_id": f"b_{now.strftime('%H%M%S')}" if items else None,
         "fetched_at": now.isoformat(),
@@ -577,12 +715,15 @@ def available_numbers(account_id: int, country: str | None = None,
 
 
 @router.get("/number-packages")
-def number_packages(country: str = "CA", phone: str = "",
+def number_packages(country: str = "CA", phone: str = "", provider: str = "kitesim",
                     db: Session = Depends(get_db), _: Admin = Depends(current_admin)):
     if not phone:
         fail(422, "VALIDATION", "需要 phone 参数")
+    plugin = _known_provider(provider)
+    account = (db.query(Account).filter(Account.provider == plugin.id).first()
+               or Account(email="x", provider=plugin.id))
     try:
-        kite = account_ops.get_client(db.query(Account).first() or Account(email="x"))
-        return {"ok": True, "data": kite.number_packages(country, phone)}
+        kite = account_ops.get_client(account)
+        return {"ok": True, "data": plugin.packages(kite, country, phone)}
     except ApiError as exc:
-        fail(502, "UPSTREAM_ERROR", exc.message)
+        _upstream_fail(exc)

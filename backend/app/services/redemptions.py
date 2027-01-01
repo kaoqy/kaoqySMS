@@ -59,7 +59,8 @@ def sms_counts(db: Session, user_id: int):
 
 def mine(number: Number, count: int, now: datetime) -> dict:
     validity = entitlements.validity(number, now)
-    return {"id": number.id, "phone_number": number.phone_number,
+    return {"id": number.id, "provider": number.provider or "kitesim",
+            "phone_number": number.phone_number,
             "phone_display": number.phone_display or number.phone_number,
             "country_code": number.country_code, "label": number.label,
             "status": number.effective_status(now), "sms_count": count,

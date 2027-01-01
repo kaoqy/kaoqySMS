@@ -4,7 +4,7 @@
       <header>
         <p class="eyebrow accent">SITE ACCESS / 01</p>
         <h1 class="display-type">登录站点账号</h1>
-        <p class="faint">登录后可兑换号码、查看私人短信。这不是管理员登录入口。</p>
+        <p class="faint">登录后可兑换号码、查看私有短信。这不是管理员登录入口。</p>
       </header>
       <p v-if="registered" class="notice ok" role="status"><Icon name="checkCircle" :size="17" />注册成功，请使用新账号登录。</p>
       <p v-if="oauthMessage" class="notice bad" role="alert"><Icon name="alert" :size="17" />{{ oauthMessage }}</p>

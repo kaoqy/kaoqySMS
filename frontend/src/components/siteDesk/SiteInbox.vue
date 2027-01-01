@@ -1,5 +1,5 @@
 <template>
-  <AppModal :model-value="!!number" title="私人短信收件箱" :subtitle="displayNumber" wide @update:model-value="close">
+  <AppModal :model-value="!!number" title="私有短信收件箱" :subtitle="displayNumber" wide @update:model-value="close">
     <template v-if="number">
       <div v-if="snapshot" class="sd-toolbar">
         <div>

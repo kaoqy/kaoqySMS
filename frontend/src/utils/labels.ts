@@ -14,7 +14,7 @@ const STATUS_MAP: Record<string, StatusMeta> = {
   // 号码
   unpaid: { label: '待支付', tone: 'warn' },
   expired: { label: '已过期', tone: 'mute' },
-  released: { label: '已释放', tone: 'mute' },
+  released: { label: '已收回', tone: 'mute' },
   // 订单
   created: { label: '已创建', tone: 'info' },
   pending: { label: '处理中', tone: 'warn' },
@@ -74,7 +74,7 @@ export const NUMBER_STATUS_FILTERS = [
   { label: '生效中', value: 'active' },
   { label: '待支付', value: 'unpaid' },
   { label: '已过期', value: 'expired' },
-  { label: '已释放', value: 'released' },
+  { label: '已收回', value: 'released' },
 ] as const
 
 export const ORDER_STATUS_FILTERS = [

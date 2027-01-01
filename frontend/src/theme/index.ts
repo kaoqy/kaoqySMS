@@ -81,11 +81,3 @@ export function useTheme() {
   }
 }
 
-export function naivePalette(mode: ThemeMode, accent: AccentKey) {
-  const primary = {
-    aurora: { light: '#205540', dark: '#b5dba3' },
-    sunset: { light: '#983b2f', dark: '#ffc2aa' },
-    mint: { light: '#235b70', dark: '#a9dcdf' },
-  }[accent][mode]
-  return { primary, primaryHover: primary, primaryPressed: primary, primarySuppl: primary }
-}

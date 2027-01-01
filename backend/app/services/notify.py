@@ -191,7 +191,7 @@ def daily_report(db: Session, day: date | None = None) -> bool:
 
 
 def renewal_requested(phone: str, username: str, days: int, user_expire_at: str) -> bool:
-    """用户在前台续期后立即提醒管理员去 KiteSim 完成真实续费。"""
+    """用户在前台续期后立即提醒管理员去上游完成真实续费。"""
     bot = shared_bot()
     if not bot or not bot.admin_chat:
         return False
@@ -200,7 +200,7 @@ def renewal_requested(phone: str, username: str, days: int, user_expire_at: str)
             f"用户：{html.escape((username or '')[:32])}\n"
             f"本次增加：{int(days)} 天\n"
             f"站点使用期至：{html.escape((user_expire_at or '—')[:40])}\n"
-            "上游 KiteSim 的真实到期时间不会随用户续期改变，请在后台核对该号码并完成续费。")
+            "上游的真实到期时间不会随用户续期改变，请在后台核对该号码并完成续费。")
     return send_via(bot.token, bot.admin_chat, text)
 
 
@@ -231,5 +231,5 @@ def upstream_renewal_report(db: Session) -> bool:
     tail = f"\n其余 {total - len(rows)} 个请到后台查看。" if total > len(rows) else ""
     text = ("<b>kaoqySMS · 真实续费提醒</b>\n"
             f"共有 {total} 个已分配号码需要核对上游服务期：\n" + "\n".join(lines) + tail +
-            "\n用户续期只在站点侧延长使用期，请到 KiteSim 完成真实续费。")
+            "\n用户续期只在站点侧延长使用期，请到上游完成真实续费。")
     return send_via(bot.token, bot.admin_chat, text)

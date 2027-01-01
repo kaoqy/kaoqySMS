@@ -9,8 +9,9 @@
   --ink-2: #414f45;
   --ink-3: #5b675d;
   --line: #dedfd5;
-  --line-strong: #afb7aa;
-  --control-line: #8a968a;
+  /* 对比度审计（WCAG）：正文色均 ≥5.3:1；边框线加深到 ≥3:1（非文本控件边界） */
+  --line-strong: #98a392;
+  --control-line: #7c887a;
   --muted-surface: #f0f0e8;
   --muted-surface-2: #e9ebe2;
   --veil: #f6f4ee;
@@ -108,8 +109,6 @@ html[data-accent='mint'] { --acc-1: var(--accent-water); }
   --acc: var(--acc-1);
   --acc-ink: var(--acc);
   --acc-solid: var(--acc);
-  --acc-2: var(--acc);
-  --acc-2-solid: var(--acc);
   --acc-soft: color-mix(in srgb, var(--acc) 12%, var(--surface));
   --acc-soft-2: color-mix(in srgb, var(--acc) 7%, var(--surface));
   --acc-line: color-mix(in srgb, var(--acc) 45%, var(--line));
@@ -117,19 +116,9 @@ html[data-accent='mint'] { --acc-1: var(--accent-water); }
   --warn-soft: color-mix(in srgb, var(--warn) 11%, var(--surface));
   --bad-soft: color-mix(in srgb, var(--bad) 10%, var(--surface));
   --info-soft: color-mix(in srgb, var(--info) 10%, var(--surface));
-  --mute-soft: var(--muted-surface);
   --sh-focus: 0 0 0 2px var(--acc);
   --focus-color: var(--acc);
-  --sh-glow: 0 0 0 1px var(--acc-line);
 
-  /* Transitional aliases for shared controls. Surfaces are opaque, never glass. */
-  --glass-bg: var(--surface); --glass-bg-2: var(--muted-surface); --glass-bg-3: var(--muted-surface-2);
-  --grad: var(--acc); --grad-soft: var(--acc-soft-2); --grad-text: var(--acc);
-  --sh-acc: none; --blur-sm: 0px; --blur-md: 0px; --blur-lg: 0px;
-  --panel: var(--surface); --panel-solid: var(--surface); --panel-2: var(--muted-surface);
-  --panel-3: var(--muted-surface-2); --head-bg: var(--veil);
-  --text: var(--ink-1); --text-dim: var(--ink-2); --text-faint: var(--ink-3);
-  --line-2: var(--line-strong); --brand: var(--acc); --brand-strong: var(--acc); --brand-soft: var(--acc-soft);
-  --accent: var(--acc); --accent-soft: var(--acc-soft); --shadow-1: var(--sh-1); --shadow-2: var(--sh-2);
-  --ring-line: var(--sh-glow); --sheen: var(--surface); --sk-shine: var(--surface);
+  /* AppNumber 输入框底色（不透明表面，非玻璃拟态）。 */
+  --glass-bg: var(--surface);
 }

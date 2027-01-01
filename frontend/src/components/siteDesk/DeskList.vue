@@ -15,10 +15,7 @@
         :page="data.page" :busy="loading" @change="load" />
     </template>
     <template v-else-if="loading">
-      <div class="sd-skeleton" role="status" :aria-label="`正在读取${label}`">
-        <span class="skeleton skeleton-line mid" /><span class="skeleton skeleton-line" />
-        <span class="skeleton skeleton-line short" /><span class="skeleton skeleton-card" />
-      </div>
+      <SkeletonRows :rows="3" :label="`正在读取${label}`" />
     </template>
     <slot v-else-if="!error" name="empty" />
   </section>
@@ -29,15 +26,17 @@ import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import AppButton from '@/components/AppButton.vue'
 import Icon from '@/components/Icon.vue'
 import { ApiError, apiGet } from '@/api/client'
+import type { QueryValue } from '@/api/httpCore'
 import type { Paged } from '@/api/types'
 import DeskPager from './DeskPager.vue'
+import SkeletonRows from '@/components/SkeletonRows.vue'
 import './siteDesk.css'
 
 type ListResponse = Paged<T> & { countries?: string[] }
 const props = defineProps<{
   label: string
   path: string
-  params?: Record<string, unknown>
+  params?: Record<string, QueryValue>
   revision?: number
 }>()
 const emit = defineEmits<{ loaded: [data: ListResponse]; fail: [error: unknown] }>()
@@ -53,6 +52,7 @@ let request = 0
 let page = 1
 let paramTimer: number | undefined
 let mounted = true
+let controller: AbortController | undefined
 
 // Only the latest request can update the list. Page shrinkage can follow a filter or a concurrent change.
 async function load(target = page) {
@@ -62,11 +62,13 @@ async function load(target = page) {
     paramTimer = undefined
   }
   const ticket = ++request
+  controller?.abort() // 真取消旧请求，不只是丢弃响应，省上游与带宽
+  controller = new AbortController()
   loading.value = true
   error.value = ''
   page = target
   try {
-    const result = await apiGet<ListResponse>(props.path, { ...props.params, page: target, size: 20 })
+    const result = await apiGet<ListResponse>(props.path, { ...props.params, page: target, size: 20 }, { signal: controller.signal })
     if (!mounted || ticket !== request) return
     const last = Math.max(1, Math.ceil(result.total / Math.max(1, result.size)))
     if (target > last) { await load(last); return }
@@ -104,6 +106,7 @@ onMounted(reload)
 onBeforeUnmount(() => {
   mounted = false
   request++
+  controller?.abort()
   if (paramTimer !== undefined) window.clearTimeout(paramTimer)
 })
 </script>

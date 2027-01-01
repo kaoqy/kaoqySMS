@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { apiGet } from '@/api/client'
+import { apiGet, setAdminUnauthorizedHandler } from '@/api/client'
+import { useMessage } from '@/feedback'
 import { useSiteAuthStore } from '@/stores/siteAuth'
 
 const router = createRouter({
@@ -29,7 +30,7 @@ const router = createRouter({
         },
         {
           path: 'me', name: 'siteMe', component: () => import('@/views/site/Me.vue'),
-          meta: { title: '我的后台', site: true },
+          meta: { title: '我的工作台', site: true },
         },
         {
           path: ':pathMatch(.*)*',
@@ -217,9 +218,32 @@ router.afterEach((to, _from, failure) => {
   if (!failure) document.title = `${to.meta.title ?? '信号簿'} · kaoqySMS`
 })
 
+// 部署后旧页面引用的 hash chunk 已不存在：自动刷新一次拿到新版，
+// 用 sessionStorage 防死循环（刷新后仍失败就正常报错给用户看）。
+router.onError((error) => {
+  const message = error instanceof Error ? error.message : String(error)
+  const isChunkError = /dynamically imported module|Failed to fetch|Importing a module script failed/i.test(message)
+  if (!isChunkError) return
+  const KEY = 'kaoqysms_chunk_reload'
+  if (sessionStorage.getItem(KEY)) return
+  sessionStorage.setItem(KEY, '1')
+  window.location.reload()
+})
+
 export function markAuthed(v: boolean): void {
   if (v) localStorage.setItem(AUTH_KEY, '1')
   else localStorage.removeItem(AUTH_KEY)
 }
+
+// 后台会话过期（任意 /admin 接口 401）：清本地登录标记、提示一次、
+// 跳登录并带回跳地址；已在登录页则不重复跳转。
+setAdminUnauthorizedHandler(() => {
+  const wasAuthed = localStorage.getItem(AUTH_KEY) === '1'
+  markAuthed(false)
+  const current = router.currentRoute.value
+  if (current.name === 'login') return
+  if (wasAuthed) useMessage().warning('管理员会话已过期，请重新登录')
+  void router.replace({ name: 'login', query: { next: current.fullPath } })
+})
 
 export default router

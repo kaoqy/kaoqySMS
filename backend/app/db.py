@@ -44,13 +44,16 @@ _ADDITIONS = {
         "oauth_subject": "TEXT DEFAULT NULL",
         "avatar_url": "TEXT DEFAULT NULL",
     },
-    "accounts": {"proxy_id": "INTEGER DEFAULT NULL REFERENCES proxies(id)"},
+    "accounts": {"proxy_id": "INTEGER DEFAULT NULL REFERENCES proxies(id)",
+                 "provider": "VARCHAR(32) NOT NULL DEFAULT 'kitesim'"},
     "numbers": {
+        "provider": "VARCHAR(32) NOT NULL DEFAULT 'kitesim'",
         "owner_user_id": "INTEGER DEFAULT NULL REFERENCES site_users(id)",
         "user_expire_at": "DATETIME DEFAULT NULL",
         "poll_count": "INTEGER NOT NULL DEFAULT 0",
         "idle_polls": "INTEGER NOT NULL DEFAULT 0",
     },
+    "orders": {"provider": "VARCHAR(32) NOT NULL DEFAULT 'kitesim'"},
     "sms": {"owner_user_id": "INTEGER DEFAULT NULL REFERENCES site_users(id)",
             "owner_pushed_at": "TIMESTAMP DEFAULT NULL",
             "was_public": "BOOLEAN NOT NULL DEFAULT FALSE"},
@@ -122,6 +125,14 @@ def init_db(bind: Engine | None = None) -> None:
                     if table == "sms" and name == "was_public":
                         conn.exec_driver_sql("UPDATE sms SET was_public=TRUE WHERE number_id IN "
                                              "(SELECT id FROM numbers WHERE is_public=TRUE)")
+        # v0.3.0 provider 列：旧库加列时 DEFAULT 已回填 kitesim；再兜底
+        # 清理 NULL/空串（手工改库等），保证平台路由永远有插件 id。
+        for table in ("accounts", "numbers", "orders"):
+            conn.exec_driver_sql(
+                f"UPDATE {table} SET provider='kitesim' "
+                "WHERE provider IS NULL OR provider=''")
+            conn.exec_driver_sql(
+                f"CREATE INDEX IF NOT EXISTS ix_{table}_provider ON {table} (provider)")
         conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_accounts_proxy_id ON accounts (proxy_id)")
         conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_numbers_owner_user_id ON numbers (owner_user_id)")
         conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_sms_owner_user_id ON sms (owner_user_id)")

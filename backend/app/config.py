@@ -75,7 +75,7 @@ class Settings(BaseSettings):
     # 上游真实续费提醒
     renewal_reminder_enabled: bool = True
 
-    # Cloudflare Turnstile (旋转门)
+    # Cloudflare Turnstile（人机验证）
     cf_turnstile_enabled: bool = False
     cf_turnstile_site_key: str = ""
     cf_turnstile_secret: str = ""

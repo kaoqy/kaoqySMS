@@ -7,7 +7,7 @@
         <p class="faint intro">查看独立站点账号、号码归属与登录状态；这里不包含管理员账号。</p>
       </div>
       <div class="user-actions">
-        <AppButton size="sm" variant="outline" :loading="loading" @click="load(page)">
+        <AppButton size="sm" variant="outline" :loading="loading" :disabled="busy" @click="load(page)">
           <template #icon><Icon name="refresh" :size="15" /></template>刷新
         </AppButton>
       </div>
@@ -19,12 +19,17 @@
         <AppButton type="submit" size="sm" variant="outline">搜索</AppButton>
       </form>
       <DeskFilters :model-value="status" :options="STATUS_FILTERS" label="按站点账号状态筛选" @update:model-value="setStatus" />
+      <AppButton v-if="status || appliedQuery" size="sm" variant="ghost" @click="clearFilters">清除筛选</AppButton>
     </div>
 
-    <p v-if="!loading && !error" class="result-count faint" role="status">
-      显示 <strong class="mono">{{ rows.length }}</strong> / <strong class="mono">{{ total }}</strong> 个站点账号
-      <template v-if="appliedQuery"> · 搜索「{{ appliedQuery }}」</template>
-    </p>
+    <div v-if="!loading && !error" class="result-count">
+      <p class="faint" role="status">
+        显示 <strong class="mono">{{ rows.length }}</strong> / <strong class="mono">{{ total }}</strong> 个站点账号
+        <template v-if="appliedQuery"> · 搜索「{{ appliedQuery }}」</template>
+        <template v-if="sort.state.value.key"> · 本页排序</template>
+      </p>
+      <AppButton size="sm" variant="ghost" :disabled="!rows.length" @click="exportCsv">导出本页 CSV</AppButton>
+    </div>
 
     <DeskState v-if="error" kind="error" title="无法读取站点用户" :hint="error">
       <template #action><AppButton variant="outline" size="sm" @click="load(page)">重试</AppButton></template>
@@ -36,12 +41,35 @@
       <template v-if="status || appliedQuery" #action><AppButton variant="outline" size="sm" @click="clearFilters">清除筛选</AppButton></template>
     </DeskState>
 
+    <div v-if="selected.size" class="bulk-bar" role="region" aria-label="批量操作">
+      <p role="status">已选 <strong class="mono">{{ selected.size }}</strong> 个站点账号<template v-if="bulkProgress"> · {{ bulkProgress }}</template></p>
+      <div class="user-actions">
+        <AppButton size="sm" variant="outline" :disabled="busy || !bulkTargets('active').length" @click="bulkToggle('active')">批量启用</AppButton>
+        <AppButton size="sm" variant="outline" class="danger-action" :disabled="busy || !bulkTargets('disabled').length" @click="confirmBulkDisable">批量禁用</AppButton>
+        <AppButton size="sm" variant="ghost" :disabled="busy" @click="clearSelection">清除选择</AppButton>
+      </div>
+    </div>
+
     <template v-if="rows.length">
-      <div class="user-columns eyebrow" aria-hidden="true"><span>用户 / 来源</span><span>持有</span><span>注册 / 登录</span><span>状态</span></div>
+      <div class="sort-bar-wrap">
+        <ListSortBar :options="sort.options.value" :state="sort.state.value" note="本页排序" @pick="sort.pick" @flip="sort.flip" />
+      </div>
+      <div class="user-columns eyebrow">
+        <SortHeader label="用户 / 来源" sort-key="username" :state="sort.state.value" @toggle="sort.toggle" />
+        <SortHeader label="持有" sort-key="holdings" :state="sort.state.value" @toggle="sort.toggle" />
+        <SortHeader label="注册 / 登录" sort-key="created" :state="sort.state.value" @toggle="sort.toggle" />
+        <SortHeader label="状态" sort-key="status" :state="sort.state.value" @toggle="sort.toggle" />
+      </div>
       <ul class="user-list" role="list">
-        <li v-for="user in rows" :key="user.id" class="user-row">
+        <li v-for="user in sortedRows" :key="user.id" class="user-row" :class="{ selected: selected.has(user.id) }">
           <div class="user-identity">
-            <strong class="mono">{{ user.username }}</strong>
+            <div class="user-title">
+              <label class="row-check">
+                <input type="checkbox" :checked="selected.has(user.id)" :disabled="busy"
+                  :aria-label="`选择站点用户 ${user.username}`" @change="toggleSelect(user.id, ($event.target as HTMLInputElement).checked)" />
+              </label>
+              <strong class="mono">{{ user.username }}</strong>
+            </div>
             <p class="faint secondary">{{ user.email || '未同步邮箱' }}</p>
             <div class="user-tags">
               <span class="faint mono">#{{ user.id }}</span>
@@ -64,9 +92,9 @@
             <span class="pill" :class="user.status === 'active' ? 'ok' : 'mute'">
               <span class="dot" aria-hidden="true" />{{ user.status === 'active' ? '正常' : '已禁用' }}
             </span>
-            <AppButton size="sm" variant="ghost" :disabled="updating !== null" :aria-label="`查看站点用户 ${user.username} 的详情`" @click="openDetail(user)">详情</AppButton>
+            <AppButton size="sm" variant="ghost" :disabled="busy" :aria-label="`查看站点用户 ${user.username} 的详情`" @click="openDetail(user)">详情</AppButton>
             <AppButton size="sm" variant="ghost" :loading="updating === user.id"
-              :disabled="updating !== null" :aria-label="`${user.status === 'active' ? '禁用' : '启用'}站点用户 ${user.username}`"
+              :disabled="busy" :aria-label="`${user.status === 'active' ? '禁用' : '启用'}站点用户 ${user.username}`"
               @click="toggle(user)">{{ user.status === 'active' ? '禁用' : '启用' }}</AppButton>
           </div>
         </li>
@@ -74,8 +102,8 @@
       <nav class="user-pager" aria-label="站点用户分页">
         <p class="faint" role="status">第 <strong class="mono">{{ page }}</strong> / {{ pages }} 页</p>
         <div v-if="pages > 1" class="user-actions">
-          <AppButton size="sm" variant="outline" :disabled="loading || page <= 1" @click="load(page - 1)">上一页</AppButton>
-          <AppButton size="sm" variant="outline" :disabled="loading || page >= pages" @click="load(page + 1)">下一页</AppButton>
+          <AppButton size="sm" variant="outline" :disabled="loading || busy || page <= 1" @click="load(page - 1)">上一页</AppButton>
+          <AppButton size="sm" variant="outline" :disabled="loading || busy || page >= pages" @click="load(page + 1)">下一页</AppButton>
         </div>
       </nav>
     </template>
@@ -140,7 +168,7 @@
           <AppButton size="sm" variant="ghost" :loading="acting === 'unbind'" :disabled="!!acting || !detail.oauth || !detail.password_set" @click="unbindOauth">
             <template #icon><Icon name="globe" :size="14" /></template>解除 NodeLoc 绑定
           </AppButton>
-          <AppButton size="sm" :variant="detail.status === 'active' ? 'ghost' : 'primary'" :loading="updating === detail.id" :disabled="!!acting || updating !== null" @click="toggle(detail)">
+          <AppButton size="sm" :variant="detail.status === 'active' ? 'ghost' : 'primary'" :loading="updating === detail.id" :disabled="!!acting || busy" @click="toggle(detail)">
             {{ detail.status === 'active' ? '禁用账号' : '启用账号' }}
           </AppButton>
         </div>
@@ -151,18 +179,26 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { useDialog, useMessage } from 'naive-ui'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useDialog, useMessage } from '@/feedback'
+import { useLatest } from '@/utils/useLatest'
+import { useQueryFilters } from '@/utils/useQueryFilters'
 import AppButton from '@/components/AppButton.vue'
 import AppInput from '@/components/AppInput.vue'
 import AppModal from '@/components/AppModal.vue'
 import DeskFilters from '@/components/admin/DeskFilters.vue'
 import DeskState from '@/components/admin/DeskState.vue'
+import ListSortBar from '@/components/admin/ListSortBar.vue'
+import SortHeader from '@/components/admin/SortHeader.vue'
 import Icon from '@/components/Icon.vue'
 import { apiGet, apiPatch, apiPost, ApiError } from '@/api/client'
 import type { Paged, SiteUserDetail, SiteUserRow } from '@/api/types'
+import { csvFilename, downloadCsv } from '@/utils/csvExport'
+import { expiryTimestamp } from '@/utils/expiry'
 import { formatPhone } from '@/utils/format'
 import { dateTime } from '@/utils/time'
+import { useListSort } from '@/utils/useListSort'
+import { nameSummary, runBulk, useSelection } from '@/utils/useSelection'
 
 const message = useMessage()
 const dialog = useDialog()
@@ -173,7 +209,6 @@ const size = 20
 const status = ref('')
 const q = ref('')
 const appliedQuery = ref('')
-const loading = ref(true)
 const error = ref('')
 const updating = ref<number | null>(null)
 const showDetail = ref(false)
@@ -182,7 +217,15 @@ const detail = ref<SiteUserDetail | null>(null)
 const detailLoading = ref(false)
 const detailError = ref('')
 const acting = ref<'' | 'logout' | 'unbind'>('')
-let request = 0
+const { selected, toggle: toggleSelect, clear: clearSelection, prune: pruneSelection, retainFailed } = useSelection()
+const bulkBusy = ref(false)
+const bulkProgress = ref('')
+const busy = computed(() => bulkBusy.value || updating.value !== null)
+let detailVersion = 0
+watch(showDetail, (open) => { if (!open) detailVersion++ })
+const { loading, run } = useLatest(true)
+useQueryFilters({ status, q: appliedQuery })
+q.value = appliedQuery.value
 
 const STATUS_FILTERS = [
   { label: '全部', value: '' },
@@ -192,53 +235,150 @@ const STATUS_FILTERS = [
 const pages = computed(() => Math.max(1, Math.ceil(total.value / size)))
 const errorText = (err: unknown) => err instanceof ApiError ? err.message : '请求失败，请稍后重试。'
 
+// 服务端分页（20/页）：排序只作用于本页，UI 已标注「本页排序」。
+const sort = useListSort(
+  { username: 'asc', holdings: 'desc', created: 'desc', lastLogin: 'desc', status: 'asc' },
+  { username: '用户名', holdings: '持有号码数', created: '注册时间', lastLogin: '最近登录', status: '状态' },
+)
+const sortedRows = sort.sorted(rows, {
+  username: (user) => user.username,
+  holdings: (user) => user.numbers_count,
+  created: (user) => expiryTimestamp(user.created_at),
+  lastLogin: (user) => expiryTimestamp(user.last_login_at),
+  status: (user) => (user.status === 'active' ? '正常' : '已禁用'),
+})
+
+function exportCsv() {
+  downloadCsv(csvFilename('site-users'),
+    ['用户名', '邮箱', '状态', '来源', '持有号码', '兑换次数', '私有短信', '注册时间', '最近登录', '用户 ID'],
+    sortedRows.value.map((user) => [
+      user.username, user.email, user.status === 'active' ? '正常' : '已禁用',
+      user.oauth ? 'NodeLoc' : '站点注册', user.numbers_count, user.redemptions_count,
+      user.sms_count, user.created_at, user.last_login_at, user.id,
+    ]))
+  message.success(`已导出本页 ${sortedRows.value.length} 个站点账号`)
+}
+
 async function load(target = 1) {
-  const ticket = ++request
-  loading.value = true
   error.value = ''
-  try {
+  await run(async (signal) => {
     const data = await apiGet<Paged<SiteUserRow>>('/admin/site-users', {
       page: target, size, status: status.value || undefined, q: appliedQuery.value || undefined,
-    })
-    if (ticket !== request) return
+    }, { signal })
     rows.value = data.items
     total.value = data.total
     page.value = data.page
-  } catch (err) {
-    if (ticket === request) error.value = errorText(err)
-  } finally {
-    if (ticket === request) loading.value = false
-  }
+    pruneSelection(rows.value.map((user) => user.id))
+  }, (err) => { error.value = errorText(err) })
 }
 
 function applySearch() {
+  if (busy.value) return
   appliedQuery.value = q.value.trim()
   void load(1)
 }
 function setStatus(value: string) {
-  if (value === status.value) return
+  if (busy.value || value === status.value) return
   status.value = value
   void load(1)
 }
 function clearFilters() {
+  if (busy.value) return
   q.value = ''
   appliedQuery.value = ''
   status.value = ''
   void load(1)
 }
 
-async function updateStatus(user: SiteUserRow, next: 'active' | 'disabled') {
-  if (updating.value !== null) return
+/** 局部 patch 行与打开中的详情，不整表/详情重拉。 */
+function patchLocal(user: SiteUserRow, patch: Partial<SiteUserRow>) {
+  const row = rows.value.find((item) => item.id === user.id)
+  if (row) Object.assign(row, patch)
+  if (detail.value?.id === user.id) Object.assign(detail.value, patch)
+}
+
+/**
+ * 启停：乐观 patch + undo，失败回滚。
+ * 禁用会使现有会话失效；撤销（重新启用）不会恢复会话，用户需重新登录。
+ */
+async function updateStatus(
+  user: SiteUserRow, next: 'active' | 'disabled', withUndo = true, quiet = false,
+): Promise<boolean> {
+  if (busy.value && withUndo) return false
+  const previous = (rows.value.find((item) => item.id === user.id)?.status ?? user.status) as 'active' | 'disabled'
+  if (previous === next) return true
+  patchLocal(user, { status: next })
   updating.value = user.id
   try {
     const data = await apiPatch<SiteUserRow>(`/admin/site-users/${user.id}`, { status: next })
-    rows.value = rows.value.map(row => row.id === data.id ? data : row)
-    message.success(next === 'active' ? '站点账号已启用' : '站点账号已禁用，现有会话失效')
+    patchLocal(user, data)
+    if (!quiet) {
+      const text = next === 'active'
+        ? `已启用站点账号「${user.username}」`
+        : `已禁用站点账号「${user.username}」，现有会话已失效（撤销不会恢复会话）`
+      if (withUndo) message.undo(text, async () => { await updateStatus(user, previous, false) })
+      else message.success(text)
+    }
+    return true
   } catch (err) {
-    message.error(errorText(err))
+    patchLocal(user, { status: previous })
+    if (!quiet) message.error(errorText(err))
+    return false
   } finally {
     updating.value = null
-    if (showDetail.value) void loadDetail()
+  }
+}
+
+function bulkTargets(next: 'active' | 'disabled') {
+  return rows.value.filter((user) => selected.has(user.id) && user.status !== next)
+}
+
+function confirmBulkDisable() {
+  const targets = bulkTargets('disabled')
+  if (busy.value || !targets.length) return
+  dialog.warning({
+    title: `批量禁用 ${targets.length} 个站点账号？`,
+    content: `将禁用：${nameSummary(targets.map((user) => user.username))}。这些账号的现有会话会立即失效，无法兑换号码或查看私有短信；已持有号码与兑换记录不会删除。`,
+    positiveText: `禁用 ${targets.length} 个`,
+    negativeText: '保留账号',
+    onPositiveClick: () => { void bulkToggle('disabled') },
+  })
+}
+
+async function bulkToggle(next: 'active' | 'disabled') {
+  const targets = bulkTargets(next)
+  if (busy.value || !targets.length) return
+  bulkBusy.value = true
+  const verb = next === 'active' ? '启用' : '禁用'
+  try {
+    const { ok, failed } = await runBulk(targets, async (user) => {
+      const previous = user.status as 'active' | 'disabled'
+      patchLocal(user, { status: next })
+      try {
+        const data = await apiPatch<SiteUserRow>(`/admin/site-users/${user.id}`, { status: next })
+        patchLocal(user, data)
+        return true
+      } catch {
+        patchLocal(user, { status: previous })
+        return false
+      }
+    }, (done, count) => { bulkProgress.value = `${verb}中 ${done}/${count}` })
+    retainFailed(failed.map((user) => user.id))
+    if (failed.length) {
+      message.warning(`已${verb} ${ok.length} 个，失败 ${failed.length} 个（${nameSummary(failed.map((user) => user.username), 3)}），失败项已保留选中`)
+    } else {
+      const previous = next === 'active' ? 'disabled' : 'active'
+      const note = next === 'disabled' ? '，现有会话已失效（撤销不会恢复会话）' : ''
+      message.undo(`已批量${verb} ${ok.length} 个站点账号${note}`, async () => {
+        let restored = 0
+        for (const user of ok) if (await updateStatus(user, previous, false, true)) restored++
+        if (restored === ok.length) message.success(`已撤销批量${verb}`)
+        else message.warning(`撤销完成 ${restored}/${ok.length} 个，其余请手动处理`)
+      })
+    }
+  } finally {
+    bulkProgress.value = ''
+    bulkBusy.value = false
   }
 }
 
@@ -254,14 +394,17 @@ async function openDetail(user: SiteUserRow) {
 async function loadDetail() {
   const id = detailId.value
   if (!showDetail.value || !id) return
+  // version 守卫：快速切换/关闭后，旧响应不得回写到新详情。
+  const version = ++detailVersion
   detailLoading.value = true
   detailError.value = ''
   try {
-    detail.value = await apiGet<SiteUserDetail>(`/admin/site-users/${id}`)
+    const data = await apiGet<SiteUserDetail>(`/admin/site-users/${id}`)
+    if (detailVersion === version && detailId.value === id) detail.value = data
   } catch (err) {
-    detailError.value = errorText(err)
+    if (detailVersion === version && detailId.value === id) detailError.value = errorText(err)
   } finally {
-    detailLoading.value = false
+    if (detailVersion === version) detailLoading.value = false
   }
 }
 
@@ -306,16 +449,17 @@ function unbindOauth() {
 }
 
 function toggle(user: SiteUserRow) {
+  if (busy.value) return
   if (user.status !== 'active') {
     void updateStatus(user, 'active')
     return
   }
   dialog.warning({
     title: '禁用站点账号？',
-    content: `${user.username} 将无法继续使用当前会话、兑换号码或查看私人短信。已持有号码与兑换记录不会删除。`,
+    content: `${user.username} 将无法继续使用当前会话、兑换号码或查看私有短信。已持有号码与兑换记录不会删除。`,
     positiveText: '禁用账号',
     negativeText: '取消',
-    onPositiveClick: () => updateStatus(user, 'disabled'),
+    onPositiveClick: async () => { await updateStatus(user, 'disabled') },
   })
 }
 
@@ -346,11 +490,25 @@ onMounted(() => { void load(1) })
 .user-status { justify-items: start; }
 .cell-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .user-pager { padding-top: 2px; }
+.bulk-bar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 14px;
+  padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-md, 10px);
+  background: var(--acc-soft); font-size: var(--fs-13, 13px);
+}
+.danger-action { color: var(--bad); }
+.user-row.selected { background: var(--acc-soft); }
+.user-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.row-check { display: inline-flex; align-items: center; min-height: 40px; padding-inline: 2px; cursor: pointer; }
+.row-check input { width: 18px; height: 18px; accent-color: var(--acc); cursor: pointer; }
+.result-count { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px; }
+.sort-bar-wrap { display: none; }
 @container (max-width: 760px) {
   .user-columns { display: none; }
+  .sort-bar-wrap { display: block; }
   .user-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .user-identity { grid-column: 1 / -1; }
   .user-status { justify-items: start; }
+  .cell-label { position: static; width: auto; height: auto; overflow: visible; clip-path: none; color: var(--ink-3); font-size: var(--fs-12); }
 }
 @container (max-width: 430px) {
   .user-row { grid-template-columns: minmax(0, 1fr); }
@@ -378,5 +536,5 @@ onMounted(() => { void load(1) })
   .detail-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .detail-number { grid-template-columns: minmax(0, 1fr); }
 }
-@media (pointer: coarse) { .user-actions .btn, .detail-actions .btn { min-height: 44px; } }
+@media (pointer: coarse) { .user-sheet .btn, .detail-actions .btn, .row-check { min-height: 44px; } }
 </style>

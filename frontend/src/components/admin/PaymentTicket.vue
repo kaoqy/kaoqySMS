@@ -5,6 +5,7 @@
         <p class="eyebrow">PAYMENT TICKET</p>
         <p class="ticket-phone" :class="{ mono: !randomPending }">{{ ticketPhone }}</p>
         <p class="faint">订单号 <span class="mono">{{ order.order_no }}</span></p>
+        <p v-if="providerLabel" class="faint">上游插件 {{ providerLabel }}</p>
       </div>
       <StatusTag :status="order.status" />
     </div>
@@ -45,11 +46,12 @@ import { RANDOM_SUMMARY, normalizeAssignment } from '@/utils/candidates'
 import { fullTime, shortTime } from '@/utils/time'
 import { paymentHref } from './paymentHref'
 
-const props = withDefaults(defineProps<{ order: OrderCreated; openLabel?: string }>(), {
+const props = withDefaults(defineProps<{ order: OrderCreated; openLabel?: string; providerName?: string }>(), {
   openLabel: '打开支付宝付款',
 })
 
 // US/AU 随机分配：支付确认前没有具体号码，不展示空号码。
+const providerLabel = computed(() => props.providerName?.trim() || props.order.provider || '')
 const randomPending = computed(() =>
   normalizeAssignment(props.order.assignment) === 'random' && !props.order.phone_number.trim())
 const ticketPhone = computed(() => randomPending.value

@@ -69,7 +69,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { useMessage } from 'naive-ui'
+import { useMessage } from '@/feedback'
 import AppModal from './AppModal.vue'
 import AppButton from './AppButton.vue'
 import DeskState from './admin/DeskState.vue'

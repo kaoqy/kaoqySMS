@@ -8,7 +8,7 @@ const { createRouter, createMemoryHistory } = require('vue-router')
 
 // Exercise the same small TS modules under Node without a Vite/runtime dependency.
 function loadPureModule(name) {
-  const source = readFileSync(resolve(__dirname, '../src/utils', `${name}.ts`), 'utf8')
+  const source = readFileSync(resolve(__dirname, '../src', name.includes('/') ? `${name}.ts` : `utils/${name}.ts`), 'utf8')
   const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } })
   const exports = {}
   Function('exports', outputText)(exports)
@@ -138,7 +138,8 @@ test('new route components compile and resolve with the expected role guards', a
   const site = { active: false, needsPassword: false, async me() { return this.active } }
   const fakeModules = {
     'vue-router': { createRouter, createWebHistory: createMemoryHistory },
-    '@/api/client': { apiGet: async () => ({ needs_setup: false }) },
+    '@/api/client': { apiGet: async () => ({ needs_setup: false }), setAdminUnauthorizedHandler: () => {} },
+    '@/feedback': { useMessage: () => ({ warning: () => {} }) },
     '@/stores/siteAuth': { useSiteAuthStore: () => site },
   }
   const root = resolve(__dirname, '../src')
@@ -182,7 +183,7 @@ test('new route components compile and resolve with the expected role guards', a
   assert.equal(router.currentRoute.value.query.next, '/me')
   await go('/register', 'siteRegister', '注册站点账号')
   site.active = true
-  await go('/login', 'siteMe', '我的后台')
+  await go('/login', 'siteMe', '我的工作台')
   await go('/shop', 'siteShop', '号码兑换')
   site.needsPassword = true
   await go('/me', 'siteSetPassword', '设置站点密码')
@@ -191,7 +192,7 @@ test('new route components compile and resolve with the expected role guards', a
   await go('/set-password', 'siteSetPassword', '设置站点密码')
   site.needsPassword = false
   await go('/', 'home', '公开号码目录')
-  await go('/set-password', 'siteMe', '我的后台')
+  await go('/set-password', 'siteMe', '我的工作台')
   await go('/shop', 'siteShop', '号码兑换')
   await go('/admin/redeem-codes', 'login', '管理员登录')
   storage.set('kaoqysms_authed', '1')
@@ -411,4 +412,47 @@ test('legacy random-assignment error degrades to a random card, true failures st
   // 补卡后 total 至少覆盖实际候选项（后端 count=0 也不显示 0）
   const supplemented = groupCandidates([ca, us], batches, ['CA', 'US'])
   assert.equal(supplemented[1].total, 1)
+})
+
+const {
+  buildUrl, requestKey, shouldRetry, retryDelayMs,
+  isFresh, cachePrefixesForMutation, keyMatchesPrefixes,
+} = loadPureModule('api/httpCore')
+
+test('buildUrl skips empty params, expands arrays and respects existing query', () => {
+  assert.equal(buildUrl('/admin/orders', { page: 1, status: undefined, q: null }), '/admin/orders?page=1')
+  assert.equal(buildUrl('/x?countries=CA', { page: 2 }), '/x?countries=CA&page=2')
+  assert.equal(buildUrl('/x', { tag: ['a', 'b'], ok: false }), '/x?tag=a&tag=b&ok=false')
+  assert.equal(buildUrl('/x', {}), '/x')
+  assert.equal(buildUrl('/x'), '/x')
+  assert.equal(requestKey('get', '/x?page=1'), 'GET /x?page=1')
+})
+
+test('only idempotent GET gateway failures retry, writes and 429 never do', () => {
+  assert.equal(shouldRetry('GET', 503, 0), true)
+  assert.equal(shouldRetry('GET', 0, 1), true)
+  assert.equal(shouldRetry('GET', 503, 2), false)
+  assert.equal(shouldRetry('POST', 503, 0), false)
+  assert.equal(shouldRetry('DELETE', 0, 0), false)
+  assert.equal(shouldRetry('GET', 429, 0), false)
+  assert.equal(shouldRetry('GET', 400, 0), false)
+  assert.equal(shouldRetry('GET', 500, 0), false)
+  assert.ok(retryDelayMs(0, () => 0) >= 175 && retryDelayMs(0, () => 1) <= 350)
+  assert.ok(retryDelayMs(10, () => 1) <= 4000)
+})
+
+test('retry-after parsing and cache freshness/prefix invalidation', () => {
+  assert.equal(readRetryAfter('17'), 17)
+  assert.equal(readRetryAfter('0'), 1)
+  assert.equal(readRetryAfter(new Date(instant + 11_000).toUTCString(), instant), 11)
+  assert.equal(readRetryAfter('broken'), null)
+  assert.equal(readRetryAfter(null), null)
+  assert.equal(isFresh(1000, 5000, 5999), true)
+  assert.equal(isFresh(1000, 5000, 6000), false)
+  assert.equal(isFresh(1000, 0, 1001), false)
+  const prefixes = cachePrefixesForMutation('/admin/orders/42/cancel')
+  assert.ok(keyMatchesPrefixes('GET /admin/orders?page=1', prefixes))
+  assert.ok(keyMatchesPrefixes('GET /admin/orders/42', prefixes))
+  assert.equal(keyMatchesPrefixes('GET /admin/accounts', prefixes), false)
+  assert.equal(keyMatchesPrefixes('GET /admin/orders-archive', prefixes), false)
 })

@@ -7,6 +7,67 @@ export interface Paged<T> {
   size: number
 }
 
+/** 上游插件（v0.3.0，契约见 docs/PROVIDERS.md API 章节） */
+export type ProviderMode = 'auto' | 'manual'
+export type ProxyMode = 'none' | 'specified' | 'random'
+export type ProviderFieldType = 'text' | 'password' | 'email' | 'select' | 'textarea'
+
+export interface ProviderCountry {
+  code: string
+  name: string
+  assignment: NumberAssignment | string
+}
+
+export interface ProviderFieldOption {
+  value: string
+  label: string
+}
+
+/** 添加账号表单字段声明：前端按 modes 过滤、按 type 渲染、按 required_modes 校验。 */
+export interface ProviderAccountField {
+  name: string
+  label: string
+  type: ProviderFieldType | string
+  required: boolean
+  modes: ProviderMode[] | string[]
+  required_modes: ProviderMode[] | string[]
+  placeholder: string
+  help: string
+  secret: boolean
+  options: ProviderFieldOption[]
+}
+
+export interface Provider {
+  id: string
+  name: string
+  description: string
+  version: string
+  countries: ProviderCountry[]
+  capabilities: string[]
+  modes: ProviderMode[] | string[]
+  account_fields: ProviderAccountField[]
+  enabled: boolean
+  accounts_count: number
+  numbers_count: number
+  orders_count: number
+}
+
+export interface ProviderList {
+  items: Provider[]
+  total: number
+}
+
+/** POST /admin/accounts/add 响应（manual 时 account/login 有值，auto 时 task_id 有值）。 */
+export interface AddAccountResult {
+  mode: ProviderMode
+  provider: string
+  account_ids: number[]
+  task_id: string | null
+  account: Account | null
+  login: LoginOutcome | null
+  proxy_ids: (number | null)[]
+}
+
 export interface SetupStatus {
   needs_setup: boolean
   version: string
@@ -65,6 +126,9 @@ export type RegisterState =
 
 export interface Account {
   id: number
+  /** 所属上游插件 id（旧后端可能缺失，前端按 kitesim 兜底展示）。 */
+  provider?: string
+  upstream_user_id?: number | null
   numbers_count?: number
   proxy_name?: string | null
   email: string
@@ -93,19 +157,9 @@ export interface LoginOutcome {
   message: string
 }
 
-export interface ManualAccountResult {
-  account: Account
-  login: LoginOutcome
-}
-
-export interface VerifyResult {
-  valid: boolean
-  user?: { id: number; passport: string; balance: number }
-  message?: string
-}
-
 export interface AccountNumberRef {
   id: number
+  provider?: string
   phone_display: string
   status: string
   is_public: boolean
@@ -130,6 +184,7 @@ export interface Pkg {
 
 /** GET /admin/numbers/{id}/renew-options */
 export interface RenewOptions {
+  provider?: string
   phone_number: string
   country_code: string
   packages: Pkg[]
@@ -146,6 +201,7 @@ export interface SyncResult {
 export type NumberAssignment = 'selected' | 'random'
 
 export interface Candidate {
+  provider?: string
   /** CA 为具体号码；US/AU 随机分配时为空字符串，下单原样传空。 */
   phone_number: string
   /** CA 为展示号码；US/AU 随机分配时为「随机分配」。 */
@@ -172,13 +228,16 @@ export interface AvailableCountry {
 
 /** GET /admin/accounts/{id}/available-numbers?countries=CA,US,AU（旧 country=CA 兼容） */
 export interface AvailableNumbers {
-  batch_id: string
+  provider?: string
+  /** 无候选项时后端返回 null。 */
+  batch_id: string | null
   fetched_at: string
   items: Candidate[]
   countries?: AvailableCountry[]
 }
 
 export interface OrderCreated {
+  provider?: string
   order_no: string
   order_id: number | null
   number_id: number
@@ -201,6 +260,7 @@ export interface OrderCreated {
 export type OrderStatus = 'created' | 'pending' | 'paid' | 'expired' | 'cancelled' | 'failed'
 
 export interface OrderRow {
+  provider?: string
   id: number
   order_no: string
   order_id: number | null
@@ -225,6 +285,7 @@ export interface OrderRow {
 }
 
 export interface OrderDetailNumber {
+  provider?: string
   id: number
   phone_display: string
   status: string
@@ -237,6 +298,7 @@ export interface OrderDetail extends OrderRow {
 }
 
 export interface OrderCheckResult {
+  provider?: string
   status: 'paid' | 'pending' | 'expired' | 'failed'
   order_no: string
   message?: string
@@ -244,6 +306,7 @@ export interface OrderCheckResult {
 }
 
 export interface PayUrlResult {
+  provider?: string
   order_no: string
   pay_url: string
   out_trans_no: string
@@ -252,6 +315,7 @@ export interface PayUrlResult {
 export type NumberStatus = 'unpaid' | 'active' | 'expired' | 'released'
 
 export interface AdminNumber {
+  provider?: string
   id: number
   owner_user_id?: number | null
   account_id: number
@@ -302,6 +366,7 @@ export interface AdminNumberDetail extends AdminNumber {
   owner: { id: number; username: string; email: string | null; status: string } | null
   order: {
     order_no: string
+    provider?: string
     status: string
     channel_amount: number | null
     channel_currency: string | null
@@ -314,11 +379,6 @@ export interface AdminSmsResponse {
   number: AdminNumber
   items: AdminSms[]
   fetched_at: string
-}
-
-export interface NumberStats {
-  sms_count: number
-  last_sms_at: string | null
 }
 
 export interface Stats {
@@ -348,6 +408,14 @@ export interface Stats {
   site_users_today?: number
   redemptions_today?: number
   turnstile_enabled?: boolean
+  /** 近 14 个上海自然日序列（仪表盘趋势图）；旧后端可能不返回。 */
+  trend_14d?: {
+    days: string[]
+    sms: number[]
+    orders_paid: number[]
+    site_users: number[]
+    redemptions: number[]
+  }
 }
 
 export interface JobRow {
@@ -430,7 +498,3 @@ export interface AdminApiKey {
   revoked_at: string | null
 }
 
-export interface AdminMe {
-  username: string
-  last_login_at: string | null
-}

@@ -4,7 +4,7 @@
       <div>
         <p class="eyebrow exchange-index"><span aria-hidden="true" /> SIGNAL DESK / EXCHANGE</p>
         <h1 id="shop-title" class="display-type">号码兑换</h1>
-        <p>选择一个号码，使用兑换码将它加入你的私人工作台。无需在线付款；使用期按兑换码时长从兑换时开始计算，与运营商的号码服务期分开。</p>
+        <p>选择一个号码，使用兑换码将它加入「我的工作台」。无需在线付款；使用期按兑换码时长从兑换时开始计算，与运营商的号码服务期分开。</p>
       </div>
       <RouterLink :to="{ name: auth.username ? 'siteMe' : 'siteLogin', query: auth.username ? undefined : { next: '/shop' } }" class="btn exchange-link">
         <Icon :name="auth.username ? 'inbox' : 'lock'" :size="17" />{{ auth.username ? '我的工作台' : '登录后兑换' }}
@@ -25,7 +25,7 @@
           <div class="shop-tools">
             <div class="country-filter" role="group" aria-label="按国家或地区筛选">
               <button type="button" class="country-chip" :class="{ active: !country }" :aria-pressed="!country" @click="country = ''">全部</button>
-              <button v-for="value in countries" :key="value" type="button" class="country-chip" :class="{ active: country === value }" :aria-pressed="country === value" @click="country = value">{{ value }}</button>
+              <button v-for="value in countries" :key="value" type="button" class="country-chip" :class="{ active: country === value }" :aria-pressed="country === value" @click="country = value">{{ countryLabel(value) }}</button>
             </div>
             <AppButton variant="outline" size="sm" :loading="busy" @click="reload">
               <template #icon><Icon name="refresh" :size="15" /></template>刷新目录
@@ -37,7 +37,7 @@
         <div class="shop-grid">
           <article v-for="(line, index) in items" :key="line.id" class="shop-card">
             <header class="shop-card-head">
-              <span class="country-badge mono"><Icon name="signal" :size="13" />{{ line.country_code || '—' }}</span>
+              <span class="country-badge"><Icon name="signal" :size="13" />{{ line.country_code ? countryLabel(line.country_code) : '—' }}</span>
               <span class="shop-index mono">{{ String(index + 1).padStart(2, '0') }}</span>
             </header>
             <h3 class="shop-phone mono">{{ formatPhone(line.phone_masked) || '—' }}</h3>
@@ -69,7 +69,7 @@
       @update:model-value="closeDialog">
       <div v-if="result" class="sd-stack sd-dialog-copy">
         <p ref="resultNotice" class="notice ok" role="status" tabindex="-1"><Icon name="checkCircle" :size="17" />
-          {{ result.already_redeemed ? '这笔兑换已完成，未重复扣减兑换次数。' : '号码已加入你的私人工作台。' }}
+          {{ result.already_redeemed ? '这笔兑换已完成，未重复扣减兑换次数。' : '号码已加入「我的工作台」。' }}
         </p>
         <p class="mono redeemed-phone">{{ formatPhone(result.phone_display) }}</p>
         <dl class="exchange-facts">
@@ -112,6 +112,7 @@ import SiteSessionNotice from '@/components/siteDesk/SiteSessionNotice.vue'
 import { ApiError, apiPost } from '@/api/client'
 import type { AvailableSiteNumber, AvailableSiteNumbers, SiteRedeemResult } from '@/api/siteTypes'
 import { useSiteAuthStore } from '@/stores/siteAuth'
+import { countryLabel } from '@/utils/candidates'
 import { formatPhone } from '@/utils/format'
 import { dateTime } from '@/utils/time'
 
@@ -229,7 +230,7 @@ onBeforeUnmount(() => { live = false; resetDialog() })
 .country-filter { display: flex; flex-wrap: wrap; gap: 4px; }
 .country-chip {
   min-height: 40px; padding: 4px 12px; border: 1px solid var(--line); border-radius: var(--r-xs);
-  color: var(--ink-2); background: var(--surface); font: 650 var(--fs-12)/1.2 var(--font-mono);
+  color: var(--ink-2); background: var(--surface); font-size: var(--fs-12); font-weight: 650; line-height: 1.2;
   letter-spacing: .04em; cursor: pointer;
 }
 .country-chip:hover { border-color: var(--acc); color: var(--acc); }

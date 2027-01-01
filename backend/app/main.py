@@ -13,12 +13,14 @@ from fastapi.staticfiles import StaticFiles
 from . import errors
 from .config import settings
 from .db import init_db, ping
+from .providers import ApiError
 from .routers import (
     accounts,
     auth,
     mcp,
     numbers,
     orders,
+    providers,
     proxies,
     public,
     redeem,
@@ -30,7 +32,6 @@ from .routers import settings as settings_router
 from .routers import setup as setup_router
 from .services.bootstrap import seed_admin_if_needed
 from .services.instance import apply_to_settings
-from .services.kitesim import ApiError
 
 logging.basicConfig(level=settings.log_level,
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -119,6 +120,7 @@ app.include_router(users.router, prefix=API + "/admin", tags=["users"])
 app.include_router(site_keys.admin_router, prefix=API + "/admin", tags=["users"])
 app.include_router(redeem.router, prefix=API + "/admin", tags=["redeem"])
 app.include_router(accounts.router, prefix=API + "/admin", tags=["accounts"])
+app.include_router(providers.router, prefix=API + "/admin", tags=["providers"])
 app.include_router(proxies.router, prefix=API + "/admin", tags=["proxies"])
 app.include_router(orders.router, prefix=API + "/admin", tags=["orders"])
 app.include_router(numbers.router, prefix=API + "/admin", tags=["numbers"])
@@ -131,6 +133,12 @@ async def upstream_failure(_: Request, exc: ApiError):
     limited = str(exc.code) == "429"
     if limited and exc.retry_after is not None:
         headers["Retry-After"] = str(exc.retry_after)
+    plugin_codes = {"UNKNOWN_PROVIDER": 422, "PROVIDER_UNSUPPORTED": 422,
+                    "PROVIDER_DISABLED": 409}
+    if str(exc.code) in plugin_codes:
+        return JSONResponse(status_code=plugin_codes[str(exc.code)], headers=headers,
+                            content={"ok": False, "error": {
+                                "code": str(exc.code), "message": exc.message}})
     code = str(exc.code) if str(exc.code).startswith("PROXY_") else ("RATE_LIMITED" if limited else "UPSTREAM_ERROR")
     message = exc.message if code.startswith("PROXY_") else ("上游限流，请稍后重试" if limited else "上游请求暂未成功")
     return JSONResponse(status_code=429 if limited else 502, headers=headers,

@@ -195,7 +195,7 @@ async function verify() {
     chatId.value = ''
     clearChallenge()
     updated = true
-    feedback.value = { tone: 'ok', text: '已绑定私聊。之后收到的新私人短信会推送到该私聊。' }
+    feedback.value = { tone: 'ok', text: '已绑定私聊。之后收到的新私有短信会推送到该私聊。' }
   } catch (err) {
     if (!live) return
     let text = '无法验证绑定码。请确认使用最新的 8 位码，必要时重新发送。'
@@ -228,7 +228,7 @@ async function unbind() {
     chatId.value = ''
     unbindOpen.value = false
     done = true
-    feedback.value = { tone: 'ok', text: 'Telegram 已解除绑定，不再推送私人短信。' }
+    feedback.value = { tone: 'ok', text: 'Telegram 已解除绑定，不再推送私有短信。' }
   } catch (err) {
     if (live) unbindError.value = reject(err, '无法确认已解除绑定，请重试。')
   } finally { operation.value = null }

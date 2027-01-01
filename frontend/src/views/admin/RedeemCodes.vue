@@ -1,8 +1,8 @@
 <template>
   <div class="sd-page redeem-desk">
     <!-- @vue-generic {import('@/api/siteTypes').RedeemCodeRow} -->
-    <DeskList label="兑换码" :path="path" :params="filters" :revision="revision">
-      <template #toolbar="{ busy, reload }">
+    <DeskList label="兑换码" :path="path" :params="filters" :revision="revision" @loaded="onLoaded">
+      <template #toolbar="{ busy: listBusy, reload }">
         <header class="sd-toolbar">
           <div>
             <p class="eyebrow accent">REDEEM CODE LEDGER</p>
@@ -10,24 +10,50 @@
             <p class="sd-note">清单只显示脱敏值。有效期只决定何时还能用码，不会改变号码的服务期。</p>
           </div>
           <div class="sd-actions">
-            <AppButton size="sm" variant="outline" :loading="busy" @click="reload">
+            <AppButton size="sm" variant="outline" :loading="listBusy" :disabled="listBusy || busy" @click="reload">
               <template #icon><Icon name="refresh" :size="15" /></template>刷新清单
             </AppButton>
-            <AppButton variant="primary" aria-haspopup="dialog" @click="openGenerate">
+            <AppButton variant="primary" aria-haspopup="dialog" :disabled="busy" @click="openGenerate">
               <template #icon><Icon name="plus" :size="16" /></template>生成兑换码
             </AppButton>
           </div>
         </header>
         <div class="status-filter"><DeskFilters v-model="status" :options="statusOptions" label="按状态筛选兑换码" /></div>
-        <p v-if="feedback" class="notice ok" role="status"><Icon name="checkCircle" :size="17" />{{ feedback }}</p>
       </template>
       <template #default="{ items }">
+        <div v-if="selected.size" class="bulk-bar" role="region" aria-label="批量操作">
+          <p role="status">已选 <strong class="mono">{{ selected.size }}</strong> 枚兑换码<template v-if="bulkProgress"> · {{ bulkProgress }}</template></p>
+          <div class="sd-actions">
+            <AppButton size="sm" variant="outline" :disabled="busy || !bulkTargets(items, false).length" @click="bulkSetDisabled(items, false)">批量启用</AppButton>
+            <AppButton size="sm" variant="outline" class="disable-action" :disabled="busy || !bulkTargets(items, true).length" @click="confirmBulkDisable(items)">批量停用</AppButton>
+            <AppButton size="sm" variant="ghost" :disabled="busy" @click="clearSelection">清除选择</AppButton>
+          </div>
+        </div>
+        <div class="code-tools">
+          <div class="sort-bar-wrap">
+            <ListSortBar :options="sort.options.value" :state="sort.state.value" note="本页排序" @pick="sort.pick" @flip="sort.flip" />
+          </div>
+          <p v-if="sort.state.value.key" class="faint sort-scope" role="status">本页排序</p>
+          <AppButton size="sm" variant="ghost" @click="exportCsv(items)">导出本页 CSV</AppButton>
+        </div>
         <div class="card sd-ledger code-ledger">
-          <div class="sd-ledger-head" aria-hidden="true"><span>兑换码 / 状态</span><span>已用 / 上限</span><span>用码截止（上海时间）</span><span>创建信息</span><span>操作</span></div>
+          <div class="sd-ledger-head">
+            <SortHeader label="兑换码 / 状态" sort-key="status" :state="sort.state.value" @toggle="sort.toggle" />
+            <SortHeader label="已用 / 上限" sort-key="used" :state="sort.state.value" @toggle="sort.toggle" />
+            <SortHeader label="用码截止（上海时间）" sort-key="expires" :state="sort.state.value" @toggle="sort.toggle" />
+            <SortHeader label="创建信息" sort-key="created" :state="sort.state.value" @toggle="sort.toggle" />
+            <span>操作</span>
+          </div>
           <ul role="list">
-            <li v-for="row in items" :key="row.id" class="sd-ledger-row">
+            <li v-for="row in sortedItems(items)" :key="row.id" class="sd-ledger-row" :class="{ selected: selected.has(row.id) }">
               <div class="sd-cell sd-primary-cell">
-                <strong class="sd-name mono">{{ row.code_masked }}</strong>
+                <div class="code-title">
+                  <label class="row-check">
+                    <input type="checkbox" :checked="selected.has(row.id)" :disabled="busy"
+                      :aria-label="`选择兑换码 ${row.code_masked}`" @change="toggleSelect(row.id, ($event.target as HTMLInputElement).checked)" />
+                  </label>
+                  <strong class="sd-name mono">{{ row.code_masked }}</strong>
+                </div>
                 <span class="pill" :class="codeStatus[row.status].tone"><span class="dot" aria-hidden="true" />{{ codeStatus[row.status].label }}</span>
                 <p class="sd-note"><span class="mono">{{ row.package_id || '任意套餐' }}</span> · 标注 {{ row.duration_days }} 天</p>
                 <p v-if="row.note" class="sd-note">备注：{{ row.note }}</p>
@@ -47,8 +73,10 @@
                 <time v-if="row.created_at" class="sd-note mono" :datetime="row.created_at">{{ dateTime(row.created_at) }}（本机时间）</time>
               </div>
               <div class="sd-cell sd-actions">
-                <AppButton variant="outline" size="sm" aria-haspopup="dialog" :aria-label="`编辑兑换码 ${row.code_masked}`" @click="openEdit(row)">编辑</AppButton>
-                <AppButton v-if="!row.disabled" variant="ghost" size="sm" class="disable-action" aria-haspopup="dialog"
+                <AppButton variant="outline" size="sm" aria-haspopup="dialog" :disabled="busy" :aria-label="`编辑兑换码 ${row.code_masked}`" @click="openEdit(row)">编辑</AppButton>
+                <AppButton v-if="row.disabled" variant="ghost" size="sm" :loading="toggling === row.id" :disabled="busy"
+                  :aria-label="`启用兑换码 ${row.code_masked}`" @click="enable(row)">启用</AppButton>
+                <AppButton v-else variant="ghost" size="sm" class="disable-action" aria-haspopup="dialog" :disabled="busy"
                   :aria-label="`停用兑换码 ${row.code_masked}`" @click="openDisable(row)">停用</AppButton>
               </div>
             </li>
@@ -90,7 +118,7 @@
           </label>
           <label class="field sd-wide-field" for="redeem-create-expiry"><span class="field-label">用码截止时间（上海时间，选填）</span>
             <input id="redeem-create-expiry" v-model="form.expiry" class="sd-input mono" type="datetime-local" step="60" aria-describedby="redeem-expiry-hint" :disabled="generating" />
-            <span id="redeem-expiry-hint" class="field-hint">按中国标准时间 UTC+8 填写；留空表示不设截止时间。</span>
+            <span id="redeem-expiry-hint" class="field-hint">按上海时间填写；留空表示不设截止时间。</span>
           </label>
           <div class="field sd-wide-field">
             <label for="redeem-create-note" class="field-label">内部备注 <span class="faint">（选填）</span></label>
@@ -124,7 +152,7 @@
           <label for="redeem-edit-expiry" class="field-label">用码截止时间（上海时间）</label>
           <input id="redeem-edit-expiry" v-model="edit.expiry" class="sd-input mono" type="datetime-local" step="60"
             aria-describedby="redeem-edit-expiry-hint" :disabled="saving || edit.clearExpiry" />
-          <p id="redeem-edit-expiry-hint" class="field-hint">按 UTC+8 填写。留空保留现状；要删除已设截止时间，请勾选「移除截止时间」。</p>
+          <p id="redeem-edit-expiry-hint" class="field-hint">按上海时间填写。留空保留现状；要删除已设截止时间，请勾选「移除截止时间」。</p>
         </div>
         <label v-if="editRow.expires_at" class="edit-check"><input v-model="edit.clearExpiry" type="checkbox" :disabled="saving" />移除截止时间</label>
         <label class="edit-check"><input v-model="edit.disabled" type="checkbox" :disabled="saving" />停用此码（不影响已完成的兑换）</label>
@@ -149,7 +177,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useDialog, useMessage } from '@/feedback'
 import AppButton from '@/components/AppButton.vue'
 import AppInput from '@/components/AppInput.vue'
 import AppModal from '@/components/AppModal.vue'
@@ -157,11 +186,17 @@ import CopyButton from '@/components/CopyButton.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import Icon from '@/components/Icon.vue'
 import DeskFilters from '@/components/admin/DeskFilters.vue'
+import ListSortBar from '@/components/admin/ListSortBar.vue'
+import SortHeader from '@/components/admin/SortHeader.vue'
 import DeskList from '@/components/siteDesk/DeskList.vue'
 import { apiDelete, apiPatch, apiPost, ApiError } from '@/api/client'
 import type { CreateRedeemCodes, RedeemCodeRow, RedeemCodeStatus, UpdateRedeemCode } from '@/api/siteTypes'
+import { csvFilename, downloadCsv } from '@/utils/csvExport'
 import { expiryTimestamp } from '@/utils/expiry'
 import { dateTime } from '@/utils/time'
+import { useListSort } from '@/utils/useListSort'
+import { useQueryFilters } from '@/utils/useQueryFilters'
+import { nameSummary, runBulk, useSelection } from '@/utils/useSelection'
 
 const path = '/admin/redeem/redeem-codes'
 const codeStatus = {
@@ -171,10 +206,23 @@ const codeStatus = {
 const statusOptions = [
   { value: '', label: '全部' }, ...Object.entries(codeStatus).map(([value, { label }]) => ({ value, label })),
 ]
+const message = useMessage()
+const dialog = useDialog()
 const status = ref('')
+useQueryFilters({ status })
+if (!(status.value in codeStatus)) status.value = ''
 const filters = computed(() => ({ status: status.value || undefined }))
 const revision = ref(0)
-const feedback = ref('')
+const { selected, toggle: toggleSelect, clear: clearSelection, prune: pruneSelection, retainFailed } = useSelection()
+const toggling = ref<number | null>(null)
+const bulkBusy = ref(false)
+const bulkProgress = ref('')
+const busy = computed(() => bulkBusy.value || toggling.value !== null)
+watch(status, () => clearSelection())
+/** DeskList 每页加载后修剪选择：只保留当前页仍存在的码。 */
+function onLoaded(data: { items: RedeemCodeRow[] }) {
+  pruneSelection(data.items.map((row) => row.id))
+}
 const ledgerHeading = ref<HTMLElement | null>(null)
 let live = true
 
@@ -220,9 +268,34 @@ function writeError(err: unknown, fallback: string) {
 }
 function clearFilter() { status.value = ''; ledgerHeading.value?.focus() }
 
+// DeskList 服务端分页（20/页）：排序只作用于本页，UI 已标注「本页排序」。
+const sort = useListSort(
+  { status: 'asc', used: 'desc', expires: 'asc', created: 'desc' },
+  { status: '状态', used: '已用次数', expires: '用码截止', created: '创建时间' },
+)
+function sortedItems(items: RedeemCodeRow[]) {
+  return sort.sortArray(items, {
+    status: (row) => codeStatus[row.status].label,
+    used: (row) => row.used_count,
+    expires: (row) => expiryTimestamp(row.expires_at),
+    created: (row) => expiryTimestamp(row.created_at),
+  })
+}
+function exportCsv(items: RedeemCodeRow[]) {
+  // 只导出脱敏值，与列表展示一致；完整兑换码前端不持有。
+  const rows = sortedItems(items)
+  downloadCsv(csvFilename('redeem-codes'),
+    ['兑换码（脱敏）', '状态', '已用', '上限', '标注天数', '限制套餐', '用码截止', '备注', '创建时间', '创建者'],
+    rows.map((row) => [
+      row.code_masked, codeStatus[row.status].label, row.used_count, row.max_uses,
+      row.duration_days, row.package_id, row.expires_at, row.note, row.created_at, row.created_by,
+    ]))
+  message.success(`已导出本页 ${rows.length} 枚兑换码（脱敏值）`)
+}
+
 function openGenerate() {
   form.value = defaults()
-  feedback.value = generateError.value = ''
+  generateError.value = ''
   codes.value = []
   generateOpen.value = true
 }
@@ -250,7 +323,7 @@ async function generate() {
     if (!live) return
     codes.value = data.codes
     revision.value++
-    feedback.value = `已生成 ${data.codes.length} 枚兑换码，清单中只显示脱敏值。`
+    message.success(`已生成 ${data.codes.length} 枚兑换码，清单中只显示脱敏值`)
     await nextTick()
     revealNotice.value?.focus()
   } catch (err) {
@@ -258,7 +331,7 @@ async function generate() {
   } finally { generating.value = false }
 }
 function openEdit(row: RedeemCodeRow) {
-  feedback.value = editError.value = ''
+  editError.value = ''
   edit.value = { uses: row.max_uses, expiry: shanghaiMinute(row.expires_at), clearExpiry: false, disabled: row.disabled }
   editRow.value = row
 }
@@ -284,7 +357,8 @@ async function saveEdit() {
     await apiPatch<RedeemCodeRow>(`${path}/${row.id}`, payload)
     if (!live) return
     editRow.value = null
-    feedback.value = '兑换码已更新。'
+    if (payload.disabled === true) message.undo('兑换码已停用，历史兑换记录保留', () => undoDisable(row))
+    else message.success('兑换码已更新')
     revision.value++
     await nextTick()
     ledgerHeading.value?.focus({ preventScroll: true })
@@ -293,7 +367,7 @@ async function saveEdit() {
   } finally { saving.value = false }
 }
 function openDisable(row: RedeemCodeRow) {
-  feedback.value = disableError.value = ''
+  disableError.value = ''
   disableRow.value = row
 }
 function closeDisable(open: boolean) { if (!open && !disabling.value) disableRow.value = null }
@@ -306,13 +380,95 @@ async function disable() {
     await apiDelete(`${path}/${row.id}`)
     if (!live) return
     disableRow.value = null
-    feedback.value = '兑换码已停用，历史兑换记录保留。'
+    message.undo('兑换码已停用，历史兑换记录保留', () => undoDisable(row))
     revision.value++
     await nextTick()
     ledgerHeading.value?.focus({ preventScroll: true })
   } catch (err) {
     if (live) disableError.value = writeError(err, '暂时无法停用，请刷新清单后重试。')
   } finally { disabling.value = false }
+}
+/** 已停用行直达启用：PATCH {disabled:false}，revision 重拉拿服务端计算状态。 */
+async function enable(row: RedeemCodeRow) {
+  if (busy.value) return
+  toggling.value = row.id
+  try {
+    await apiPatch<RedeemCodeRow>(`${path}/${row.id}`, { disabled: false })
+    if (!live) return
+    message.success('兑换码已启用')
+    revision.value++
+  } catch (err) {
+    if (live) message.error(writeError(err, '暂时无法启用，请刷新清单后重试。'))
+  } finally { toggling.value = null }
+}
+
+async function undoDisable(row: RedeemCodeRow) {
+  try {
+    await apiPatch<RedeemCodeRow>(`${path}/${row.id}`, { disabled: false })
+  } catch (err) {
+    message.error(writeError(err, '撤销停用失败，请在清单中手动启用。'))
+    throw err // 保留 undo toast，让用户可重试
+  }
+  if (!live) return
+  message.success('已撤销停用')
+  revision.value++
+}
+
+function bulkTargets(items: RedeemCodeRow[], disabled: boolean) {
+  return items.filter((row) => selected.has(row.id) && row.disabled !== disabled)
+}
+
+function confirmBulkDisable(items: RedeemCodeRow[]) {
+  const targets = bulkTargets(items, true)
+  if (busy.value || !targets.length) return
+  dialog.warning({
+    title: `批量停用 ${targets.length} 枚兑换码？`,
+    content: `将停用：${nameSummary(targets.map((row) => row.code_masked))}。停用后不能再用这些码兑换，记录和已兑换号码不受影响，可重新启用。`,
+    positiveText: `停用 ${targets.length} 枚`,
+    negativeText: '保留当前状态',
+    onPositiveClick: () => { void bulkSetDisabled(items, true) },
+  })
+}
+
+/** 批量启停逐个调用单条接口，全部完成后 revision++ 一次重拉（不逐条刷新）。 */
+async function bulkSetDisabled(items: RedeemCodeRow[], disabled: boolean) {
+  const targets = bulkTargets(items, disabled)
+  if (busy.value || !targets.length) return
+  bulkBusy.value = true
+  const verb = disabled ? '停用' : '启用'
+  try {
+    const { ok, failed } = await runBulk(targets, async (row) => {
+      try {
+        if (disabled) await apiDelete(`${path}/${row.id}`)
+        else await apiPatch<RedeemCodeRow>(`${path}/${row.id}`, { disabled: false })
+        return true
+      } catch {
+        return false
+      }
+    }, (done, count) => { bulkProgress.value = `${verb}中 ${done}/${count}` })
+    retainFailed(failed.map((row) => row.id))
+    if (ok.length) revision.value++
+    if (!live) return
+    if (failed.length) {
+      message.warning(`已${verb} ${ok.length} 枚，失败 ${failed.length} 枚（${nameSummary(failed.map((row) => row.code_masked), 3)}），失败项已保留选中`)
+    } else if (disabled) {
+      message.undo(`已批量停用 ${ok.length} 枚兑换码`, async () => {
+        let restored = 0
+        for (const row of ok) {
+          try {
+            await apiPatch<RedeemCodeRow>(`${path}/${row.id}`, { disabled: false })
+            restored++
+          } catch { /* 汇总里报告 */ }
+        }
+        if (restored) revision.value++
+        if (restored === ok.length) message.success('已撤销批量停用')
+        else message.warning(`撤销完成 ${restored}/${ok.length} 枚，其余请手动启用`)
+      })
+    } else message.success(`已批量启用 ${ok.length} 枚兑换码`)
+  } finally {
+    bulkProgress.value = ''
+    bulkBusy.value = false
+  }
 }
 onBeforeUnmount(() => { live = false; codes.value = [] })
 </script>
@@ -323,11 +479,29 @@ onBeforeUnmount(() => { live = false; codes.value = [] })
 .code-ledger { --sd-columns: minmax(0, 1.34fr) minmax(0, .65fr) minmax(0, .95fr) minmax(0, 1fr) minmax(109px, .63fr); }
 .code-ledger .sd-ledger-head span:last-child { text-align: end; }
 .disable-action { color: var(--bad); }
+.bulk-bar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 14px;
+  margin-bottom: 10px; padding: 8px 12px;
+  border: 1px solid var(--line-strong); border-radius: var(--r-md, 10px); background: var(--acc-soft);
+  font-size: var(--fs-13, 13px);
+}
+.sd-ledger-row.selected { background: var(--acc-soft); }
+.code-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.row-check { display: inline-flex; align-items: center; min-height: 40px; padding-inline: 2px; cursor: pointer; }
+.row-check input { width: 18px; height: 18px; accent-color: var(--acc); cursor: pointer; }
+@media (pointer: coarse) { .row-check { min-height: 44px; } }
 .edit-check { display: flex; align-items: center; gap: 9px; min-height: 44px; cursor: pointer; }
 .edit-check input { width: 17px; height: 17px; flex: none; margin: 0; accent-color: var(--acc); }
 .code-slip { border-block: 1px solid var(--line); }
 .code-slip li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 3px 10px; padding: 5px 9px; }
 .code-slip li + li { border-top: 1px solid var(--line); }
 .code-slip code { font-size: var(--fs-16); font-weight: var(--fw-bold); overflow-wrap: anywhere; }
-@container (max-width: 690px) { .code-creator { grid-column: 1 / -1; } }
+.code-tools { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px 10px; }
+.sort-bar-wrap { display: none; margin-inline-end: auto; }
+.sort-scope { font-size: var(--fs-12, 12px); margin-inline-end: auto; }
+@container (max-width: 690px) {
+  .code-creator { grid-column: 1 / -1; }
+  .sort-bar-wrap { display: block; }
+  .sort-scope { display: none; }
+}
 </style>

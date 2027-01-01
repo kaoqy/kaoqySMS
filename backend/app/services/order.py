@@ -1,14 +1,12 @@
 """下单与支付判定（PROMPT.md §8.6）。"""
 from __future__ import annotations
 
-import json
 import logging
 import time
 from datetime import timedelta
 
 from sqlalchemy.orm import Session
 
-from ..config import settings
 from ..expiry import (
     expiry_fields,
     expiry_iso,
@@ -19,24 +17,15 @@ from ..expiry import (
     storage_time,
 )
 from ..models import Account, Number, NumberStatus, Order, OrderStatus
-from . import account_ops, settings_store
+from ..providers import ApiError, Provider, get_provider, is_enabled
+from . import account_ops
 from . import sms as sms_service
-from .kitesim import ApiError, KitesimService, alipay_form, alipay_url
-from .phone import (
-    assignment_for_country,
-    format_phone_display,
-    is_random_assignment_notice,
-    normalize_country,
-)
+from .phone import format_phone_display, normalize_country
 
 log = logging.getLogger("kaoqysms.order")
 
-UPSTREAM_HINTS = {
-    "9105": "该号码已被他人购买，请换一个号码",
-    "9108": "该账号还有未支付订单，请先在订单页取消",
-    "9116": "该账号已有生效中的号码（平台限制：一个账号一个号）",
-    "0012": "支付参数签名失败（tradeInformation 必须是紧凑 JSON）",
-}
+# 兼容旧 import；提示文案已移入各插件的 error_hint。
+UPSTREAM_HINTS: dict[str, str] = {}
 
 
 class OrderError(Exception):
@@ -46,10 +35,27 @@ class OrderError(Exception):
         self.message = message
 
 
-def _kite(db: Session, account: Account) -> KitesimService:
+def _provider(account: Account | None = None, order: Order | None = None) -> Provider:
+    pid = (getattr(order, "provider", None) if order is not None else None) \
+        or (getattr(account, "provider", None) if account is not None else None) \
+        or "kitesim"
+    return get_provider(pid)
+
+
+def _enabled(provider: Provider) -> bool:
+    return is_enabled(provider.id)
+
+
+def _hint(provider: Provider, exc: ApiError) -> str:
+    return provider.error_hint(exc) or exc.message
+
+
+def _kite(db: Session, account: Account):
+    """取账号插件 client 并探活；401 时重登一次。"""
+    provider = _provider(account)
     kite = account_ops.get_client(account)
     try:
-        kite.user_info()
+        provider.status(kite)
     except ApiError as exc:
         if str(exc.code) == "401":
             account_ops.login_account(db, account)
@@ -72,9 +78,12 @@ def create_order(db: Session, account: Account, phone_number: str | None = "",
     占位号（可为空字符串落库，支付确认时详情号码同步）。旧调用带
     具体号码下 US/AU 单仍兼容（该号作占位）。
     """
+    provider = _provider(account)
+    if not _enabled(provider):
+        raise OrderError("PROVIDER_DISABLED", f"上游插件已停用：{provider.id}")
     country = normalize_country(country) or "CA"
     phone_number = str(phone_number or "").strip()
-    assignment = assignment_for_country(country)
+    assignment = provider.assignment_for_country(country)
     if not phone_number and assignment != "random":
         raise OrderError(
             "VALIDATION",
@@ -89,24 +98,21 @@ def create_order(db: Session, account: Account, phone_number: str | None = "",
     placeholder = phone_number
     if assignment == "random" and not placeholder:
         try:
-            candidates = kite.available_numbers(country) or []
+            candidates = provider.available_numbers(kite, country) or []
         except ApiError as exc:
-            if str(exc.code) == "401" or not is_random_assignment_notice(exc):
-                raise OrderError(
-                    str(exc.code),
-                    UPSTREAM_HINTS.get(str(exc.code), exc.message)) from exc
+            if str(exc.code) == "401" or not provider.is_random_assignment_notice(exc):
+                raise OrderError(str(exc.code), _hint(provider, exc)) from exc
             candidates = []  # 随机分配提示：随机模式，空号继续下单
         rows = [row for row in candidates
-                if isinstance(row, dict) and row.get("phoneNumber")] \
+                if isinstance(row, dict) and row.get("phone_number")] \
             if isinstance(candidates, list) else []
-        placeholder = str(rows[0]["phoneNumber"]) if rows else ""
+        placeholder = str(rows[0]["phone_number"]) if rows else ""
 
     try:
         # placeholder 为空（随机国无候选）时套餐用空号查（实测可查）。
-        packages = kite.number_packages(country, placeholder)
+        packages = provider.packages(kite, country, placeholder)
     except ApiError as exc:
-        raise OrderError(str(exc.code),
-                         UPSTREAM_HINTS.get(str(exc.code), exc.message)) from exc
+        raise OrderError(str(exc.code), _hint(provider, exc)) from exc
     if not packages:
         raise OrderError(
             "NO_PACKAGE",
@@ -117,25 +123,25 @@ def create_order(db: Session, account: Account, phone_number: str | None = "",
     if package_id:
         pkg = next((p for p in packages if str(p["id"]) == str(package_id)), None)
     if pkg is None:
-        pkg = min(packages, key=lambda p: float(p.get("buyPrice") or 0))
+        pkg = min(packages, key=lambda p: float(p.get("buy_price") or 0))
 
     try:
-        upstream = kite.buy_number(country, placeholder, str(pkg["id"]))
+        upstream = provider.buy(kite, country, placeholder, str(pkg["id"]))
     except ApiError as exc:
-        raise OrderError(str(exc.code), UPSTREAM_HINTS.get(str(exc.code), exc.message)) from exc
+        raise OrderError(str(exc.code), _hint(provider, exc)) from exc
 
-    order_no = upstream["orderNo"]
-    detail = kite.order_detail(order_no) or {}
+    order_no = upstream["order_no"]
+    detail = provider.order_detail(kite, order_no) or {}
 
     # 随机分配的实际号码：buy 响应优先，其次订单详情，最后占位号
     # （空号下单且上游未回号码时为空字符串，支付确认再同步详情号码）。
-    actual_phone = str(upstream.get("phoneNumber") or "").strip() \
-        or str(detail.get("phoneNumber") or "").strip() or placeholder
+    actual_phone = str(upstream.get("phone_number") or "").strip() \
+        or str(detail.get("phone_number") or "").strip() or placeholder
     actual_country = normalize_country(
-        upstream.get("countryCode") or detail.get("countryCode")) or country
+        upstream.get("country_code") or detail.get("country_code")) or country
 
     number = Number(
-        account_id=account.id, country_code=actual_country,
+        account_id=account.id, provider=provider.id, country_code=actual_country,
         phone_number=actual_phone,
         phone_display=format_phone_display(actual_phone, actual_country)
         or ("随机分配" if assignment == "random" else ""),
@@ -145,39 +151,28 @@ def create_order(db: Session, account: Account, phone_number: str | None = "",
     db.add(number)
     db.flush()
 
-    method_id = int(pay_method_id or settings_store.get_int(
-        "kitesim_pay_method_id", settings.kitesim_pay_method_id))
-    methods = kite.pay_methods("H5")
-    method = next((m for m in methods if int(m["id"]) == method_id), None)
-    if method is None:
-        raise OrderError("NO_PAY_METHOD", f"支付方式 {method_id} 不可用")
-
-    body = KitesimService.build_payment_body(
-        order_no=order_no,
-        amount=float(upstream.get("paidAmount") or pkg.get("buyPrice") or 0),
-        pay_method=method,
-        goods_detail="number",
-    )
-    pay = kite.payment_create(body)
-    if str(pay.get("returnCode")) != "0000":
-        raise OrderError(str(pay.get("returnCode")),
-                         f"支付单创建失败：{pay.get('returnMsg')}")
-
-    pay_info = json.loads(pay["payInfo"])
-    url = alipay_url(pay_info)
-    form = alipay_form(pay_info)
+    method_id = int(pay_method_id or provider.default_pay_method_id() or 0)
+    try:
+        pay = provider.create_payment(
+            kite, order_no=order_no,
+            amount=float(upstream.get("paid_amount") or pkg.get("buy_price") or 0),
+            pay_method_id=method_id)
+    except ApiError as exc:
+        raise OrderError(str(exc.code), _hint(provider, exc)) from exc
+    url = pay["pay_url"]
 
     order = Order(
-        account_id=account.id, number_id=number.id, phone_number=actual_phone,
+        account_id=account.id, provider=provider.id, number_id=number.id,
+        phone_number=actual_phone,
         order_no=order_no, order_id=detail.get("id"), package_id=str(pkg["id"]),
-        amount=float(upstream.get("paidAmount") or 0), currency="USD",
-        pay_method_id=method_id, pay_url=url, pay_form_html=form,
-        out_trans_no=pay.get("outTransNo"), out_trade_no=pay_info.get("out_trade_no"),
-        channel_amount=float(pay_info.get("total_fee") or 0) or None,
-        channel_currency=pay_info.get("currency") or None,
+        amount=float(upstream.get("paid_amount") or 0), currency="USD",
+        pay_method_id=method_id, pay_url=url, pay_form_html=pay.get("pay_form_html"),
+        out_trans_no=pay.get("out_trans_no"), out_trade_no=pay.get("out_trade_no"),
+        channel_amount=pay.get("channel_amount"),
+        channel_currency=pay.get("channel_currency"),
         status=OrderStatus.pending.value,
-        expire_at=(parse_upstream_time(detail.get("orderExpireTime"))
-                   or parse_upstream_time(upstream.get("orderExpireTime"))
+        expire_at=(parse_upstream_time(detail.get("order_expire_time"))
+                   or parse_upstream_time(upstream.get("order_expire_time"))
                    or (account_ops.local_naive() + timedelta(minutes=20))),
     )
     db.add(order)
@@ -186,6 +181,7 @@ def create_order(db: Session, account: Account, phone_number: str | None = "",
              order_no, actual_phone, assignment)
 
     return {
+        "provider": provider.id,
         "order_no": order_no,
         "order_id": detail.get("id"),
         "number_id": number.id,
@@ -209,54 +205,50 @@ def create_renewal(db: Session, number: Number, package_id: str | None = None,
     account = db.get(Account, number.account_id)
     if not account:
         raise OrderError("NOT_FOUND", "号码所属账号不存在")
+    provider = _provider(account)
+    if not _enabled(provider):
+        raise OrderError("PROVIDER_DISABLED", f"上游插件已停用：{provider.id}")
 
     kite = _kite(db, account)
 
-    packages = kite.number_packages(number.country_code, number.phone_number)
+    packages = provider.packages(kite, number.country_code, number.phone_number)
     if not packages:
         raise OrderError("NO_PACKAGE", "该号码暂无可续费套餐")
     pkg = None
     if package_id:
         pkg = next((p for p in packages if str(p["id"]) == str(package_id)), None)
     if pkg is None:
-        pkg = min(packages, key=lambda p: float(p.get("buyPrice") or 0))
+        pkg = min(packages, key=lambda p: float(p.get("buy_price") or 0))
 
     try:
-        upstream = kite.create_renewal_order(number.phone_number, str(pkg["id"]),
-                                            number.country_code)
+        upstream = provider.renew(kite, number.phone_number, str(pkg["id"]),
+                                  number.country_code)
     except ApiError as exc:
-        raise OrderError(str(exc.code), UPSTREAM_HINTS.get(str(exc.code), exc.message)) from exc
+        raise OrderError(str(exc.code), _hint(provider, exc)) from exc
 
-    order_no = upstream["orderNo"]
-    amount = float(upstream.get("paidAmount") or upstream.get("originalAmount")
-                   or pkg.get("buyPrice") or 0)
+    order_no = upstream["order_no"]
+    amount = float(upstream.get("paid_amount") or upstream.get("originalAmount")
+                   or pkg.get("buy_price") or 0)
 
-    method_id = int(pay_method_id or settings_store.get_int(
-        "kitesim_pay_method_id", settings.kitesim_pay_method_id))
-    methods = kite.pay_methods("H5")
-    method = next((m for m in methods if int(m["id"]) == method_id), None)
-    if method is None:
-        raise OrderError("NO_PAY_METHOD", f"支付方式 {method_id} 不可用")
-
-    body = KitesimService.build_payment_body(
-        order_no=order_no, amount=amount, pay_method=method, goods_detail="number")
-    pay = kite.payment_create(body)
-    if str(pay.get("returnCode")) != "0000":
-        raise OrderError(str(pay.get("returnCode")), f"支付单创建失败：{pay.get('returnMsg')}")
-
-    pay_info = json.loads(pay["payInfo"])
-    url = alipay_url(pay_info)
+    method_id = int(pay_method_id or provider.default_pay_method_id() or 0)
+    try:
+        pay = provider.create_payment(kite, order_no=order_no, amount=amount,
+                                      pay_method_id=method_id)
+    except ApiError as exc:
+        raise OrderError(str(exc.code), _hint(provider, exc)) from exc
+    url = pay["pay_url"]
 
     order = Order(
-        account_id=account.id, number_id=number.id, phone_number=number.phone_number,
-        order_no=order_no, order_id=upstream.get("id"), package_id=str(pkg["id"]),
+        account_id=account.id, provider=provider.id, number_id=number.id,
+        phone_number=number.phone_number,
+        order_no=order_no, order_id=upstream.get("order_id"), package_id=str(pkg["id"]),
         amount=amount, currency=str(upstream.get("currency") or "USD"),
-        pay_method_id=method_id, pay_url=url, pay_form_html=alipay_form(pay_info),
-        out_trans_no=pay.get("outTransNo"), out_trade_no=pay_info.get("out_trade_no"),
-        channel_amount=float(pay_info.get("total_fee") or 0) or None,
-        channel_currency=pay_info.get("currency") or None,
+        pay_method_id=method_id, pay_url=url, pay_form_html=pay.get("pay_form_html"),
+        out_trans_no=pay.get("out_trans_no"), out_trade_no=pay.get("out_trade_no"),
+        channel_amount=pay.get("channel_amount"),
+        channel_currency=pay.get("channel_currency"),
         status=OrderStatus.pending.value,
-        expire_at=(parse_upstream_time(upstream.get("orderExpireTime"))
+        expire_at=(parse_upstream_time(upstream.get("order_expire_time"))
                    or (account_ops.local_naive() + timedelta(minutes=20))),
     )
     db.add(order)
@@ -264,7 +256,8 @@ def create_renewal(db: Session, number: Number, package_id: str | None = None,
     log.info("续费下单成功 order=%s phone=%s", order_no, number.phone_number)
 
     return {
-        "order_no": order_no, "order_id": upstream.get("id"), "number_id": number.id,
+        "provider": provider.id,
+        "order_no": order_no, "order_id": upstream.get("order_id"), "number_id": number.id,
         "phone_number": number.phone_number, "phone_display": number.phone_display,
         "paid_amount": amount, "currency": order.currency,
         "channel_amount": order.channel_amount, "channel_currency": order.channel_currency,
@@ -283,11 +276,13 @@ def _activate_number(db: Session, order: Order, detail: dict) -> Number:
                   .filter(Number.order_no == order.order_no).first())
     # 随机分配（US/AU）支付后才确认实际号码：详情带 phoneNumber /
     # countryCode 且与下单占位不同时，以详情为准同步 Number 与 Order。
-    detail_phone = str(detail.get("phoneNumber") or "").strip()
-    detail_country = normalize_country(detail.get("countryCode"))
+    detail_phone = str(detail.get("phone_number") or "").strip()
+    detail_country = normalize_country(detail.get("country_code"))
     if number is None:
         country_code = detail_country or "CA"
-        number = Number(account_id=order.account_id, country_code=country_code,
+        number = Number(account_id=order.account_id,
+                        provider=getattr(order, "provider", None) or "kitesim",
+                        country_code=country_code,
                         phone_number=order.phone_number,
                         phone_display=format_phone_display(order.phone_number,
                                                            country_code),
@@ -359,9 +354,10 @@ def check_paid(db: Session, order_no: str) -> dict:
         return {"status": "failed", "order_no": order.order_no,
                 "message": order.error_msg}
 
+    provider = _provider(account, order)
     try:
         kite = _kite(db, account)
-        result = kite.payment_query(order.out_trans_no, "allinpay")
+        result = provider.check_payment(kite, order)
     except ApiError as exc:
         if str(exc.code) == "429" or str(exc.code).startswith("PROXY_") or exc.code == "NETWORK":
             # 未取得渠道结果；修复连接后仍需继续确认，不能误标支付失败。
@@ -371,41 +367,42 @@ def check_paid(db: Session, order_no: str) -> dict:
         db.commit()
         return {"status": "failed", "order_no": order.order_no, "message": str(exc)}
 
-    return_code = str(result.get("returnCode") or "")
-    result_code = str(result.get("resultCode") or "")
+    return_code = str(result.get("return_code") or "")
+    result_code = str(result.get("result_code") or "")
+    raw_result = result.get("raw") or {}
     order.upstream_result_code = result_code or return_code
 
     if return_code != "0000":
         order.status = OrderStatus.failed.value
-        order.error_msg = result.get("returnMsg") or "渠道返回失败"
+        order.error_msg = raw_result.get("returnMsg") or result.get("message") or "渠道返回失败"
         db.commit()
         return {"status": "failed", "order_no": order.order_no,
-                "message": order.error_msg, "upstream": result}
+                "message": order.error_msg, "upstream": raw_result}
 
     if result_code in ("P000", "9997"):
         order.status = OrderStatus.pending.value
         db.commit()
         return {"status": "pending", "order_no": order.order_no,
                 "message": "渠道处理中，请稍后再点一次（后台也会自动轮询）",
-                "upstream": result}
+                "upstream": raw_result}
 
     if result_code != "0000":
         order.status = OrderStatus.failed.value
-        order.error_msg = result.get("resultMsg") or f"渠道返回 {result_code}"
+        order.error_msg = raw_result.get("resultMsg") or result.get("message") or f"渠道返回 {result_code}"
         db.commit()
         return {"status": "failed", "order_no": order.order_no,
-                "message": order.error_msg, "upstream": result}
+                "message": order.error_msg, "upstream": raw_result}
 
     # resultCode == 0000 → 二次确认订单已生效
     detail: dict = {}
     for attempt in range(3):
         try:
-            detail = kite.order_detail(order.order_no) or {}
+            detail = provider.order_detail(kite, order.order_no) or {}
         except ApiError as exc:
             if str(exc.code) == "429":
                 break
         else:
-            if str(detail.get("orderStatus")) == "2":
+            if str(detail.get("order_status")) == "2":
                 break
         detail = {}  # 未确认的详情不能提供号码的有效期。
         if attempt < 2:
@@ -413,9 +410,9 @@ def check_paid(db: Session, order_no: str) -> dict:
 
     order.status = OrderStatus.paid.value
     order.paid_at = account_ops.local_naive()
-    order.channel_amount = float(detail.get("channelPayAmount") or order.channel_amount or 0) \
+    order.channel_amount = float(detail.get("channel_amount") or order.channel_amount or 0) \
         or order.channel_amount
-    order.channel_currency = detail.get("channelCurrency") or order.channel_currency
+    order.channel_currency = detail.get("channel_currency") or order.channel_currency
     number = _activate_number(db, order, detail)
     order.number_id = number.id
     db.commit()
@@ -427,22 +424,25 @@ def check_paid(db: Session, order_no: str) -> dict:
 
 def _paid_payload(order: Order, number: Number | None, detail: dict | None = None) -> dict:
     now = shanghai_now()
+    provider = _provider(order=order)
     return {
         "status": "paid",
+        "provider": provider.id,
         "order_no": order.order_no,
         "paid_at": order.paid_at.isoformat() if order.paid_at else None,
         "channel_amount": order.channel_amount,
         "channel_currency": order.channel_currency,
         "upstream": {
             "result_code": order.upstream_result_code,
-            "pay_time": (detail or {}).get("paymentTime"),
+            "pay_time": (detail or {}).get("pay_time"),
         },
         "number": {
             "id": number.id if number else None,
             "phone_number": number.phone_number if number else order.phone_number,
             "phone_display": number.phone_display if number else None,
             "country_code": number.country_code if number else None,
-            "assignment": assignment_for_country(number.country_code)
+            "provider": number.provider if number else provider.id,
+            "assignment": provider.assignment_for_country(number.country_code)
             if number else None,
             "status": number.effective_status(now) if number else None,
             **(number.validity(now) if number else expiry_fields(None, now)),
@@ -457,10 +457,11 @@ def _try_cancel_upstream(db: Session, order: Order) -> None:
     if not account:
         return
     try:
+        provider = _provider(account, order)
         kite = account_ops.get_client(account)
-        detail = kite.order_detail(order.order_no)
-        if detail and detail.get("id") and int(detail.get("orderStatus") or 0) == 1:
-            kite.delete_order(detail["id"])
+        detail = provider.order_detail(kite, order.order_no)
+        if detail and detail.get("id") and int(detail.get("order_status") or 0) == 1:
+            provider.cancel_order(kite, detail["id"])
     except Exception as exc:
         log.warning("上游取消订单失败 %s: %s", order.order_no, exc)
 
@@ -488,24 +489,25 @@ def regenerate_pay_url(db: Session, order_no: str) -> dict:
     if order.status == OrderStatus.paid.value:
         raise OrderError("CONFLICT", "订单已支付")
     account = db.get(Account, order.account_id)
+    provider = _provider(account, order)
     kite = _kite(db, account)
-    methods = kite.pay_methods("H5")
-    method = next((m for m in methods if int(m["id"]) == order.pay_method_id), None)
-    if not method:
-        raise OrderError("NO_PAY_METHOD", "支付方式不可用")
-    body = KitesimService.build_payment_body(order_no=order.order_no, amount=order.amount,
-                                             pay_method=method, goods_detail="number")
-    pay = kite.payment_create(body)
-    if str(pay.get("returnCode")) != "0000":
-        raise OrderError(str(pay.get("returnCode")), pay.get("returnMsg") or "支付单创建失败")
-    info = json.loads(pay["payInfo"])
-    order.pay_url = alipay_url(info)
-    order.pay_form_html = alipay_form(info)
-    order.out_trans_no = pay.get("outTransNo")
-    order.out_trade_no = info.get("out_trade_no")
-    order.channel_amount = float(info.get("total_fee") or 0) or order.channel_amount
-    order.channel_currency = info.get("currency") or order.channel_currency
+    try:
+        pay = provider.create_payment(kite, order_no=order.order_no,
+                                      amount=order.amount,
+                                      pay_method_id=order.pay_method_id)
+    except ApiError as exc:
+        if str(exc.code) == "NO_PAY_METHOD":
+            raise OrderError("NO_PAY_METHOD", "支付方式不可用") from exc
+        raise OrderError(str(exc.code),
+                         exc.message if "支付单创建失败" in exc.message
+                         else f"支付单创建失败：{exc.message}") from exc
+    order.pay_url = pay["pay_url"]
+    order.pay_form_html = pay.get("pay_form_html")
+    order.out_trans_no = pay.get("out_trans_no")
+    order.out_trade_no = pay.get("out_trade_no")
+    order.channel_amount = pay.get("channel_amount") or order.channel_amount
+    order.channel_currency = pay.get("channel_currency") or order.channel_currency
     order.status = OrderStatus.pending.value
     db.commit()
-    return {"order_no": order.order_no, "pay_url": order.pay_url,
-            "out_trans_no": order.out_trans_no}
+    return {"provider": provider.id, "order_no": order.order_no,
+            "pay_url": order.pay_url, "out_trans_no": order.out_trans_no}

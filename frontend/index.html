@@ -6,6 +6,17 @@
     <meta name="theme-color" content="#f6f4ee" />
     <meta name="description" content="kaoqySMS 信号簿：自托管的个人号码与短信收件箱。" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script>
+      // 首屏主题：在样式表绘制前落位，避免暗色用户闪白（与 theme/boot 同步逻辑的极简版）
+      try {
+        var t = JSON.parse(localStorage.getItem('kaoqysms_theme') || 'null')
+        var mode = t && (t.mode === 'dark' || t.mode === 'light') ? t.mode
+          : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+        document.documentElement.dataset.theme = mode
+        document.documentElement.dataset.accent = t && t.accent ? t.accent : 'aurora'
+        document.querySelector('meta[name="theme-color"]').setAttribute('content', mode === 'dark' ? '#1a221e' : '#f6f4ee')
+      } catch (e) { /* 主题引导失败不阻塞首屏 */ }
+    </script>
     <title>kaoqySMS · 信号簿</title>
   </head>
   <body>

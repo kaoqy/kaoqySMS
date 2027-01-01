@@ -166,6 +166,7 @@ def _serialize(number: Number, now) -> dict:
         status = "active"
     return {
         "number_id": number.id,
+        "provider": number.provider or "kitesim",
         "phone": number.phone_number,
         "phone_display": number.phone_display or number.phone_number,
         "country_code": number.country_code,

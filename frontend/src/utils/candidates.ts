@@ -1,4 +1,5 @@
-/** CA/US/AU 选号的纯逻辑：国家选择、随机分配、分组与筛选（无框架依赖，可单测）。 */
+/** 选号纯逻辑：国家选择、随机分配、分组与筛选（无框架依赖，可单测）。
+ * 默认国家集为内置 CA/US/AU；传入插件 countries 声明后按声明泛化（v0.3.0）。 */
 
 export type CountryCode = 'CA' | 'US' | 'AU'
 
@@ -16,6 +17,15 @@ export interface CountryMeta {
   assignment: Assignment
   /** 筛选别名，如澳洲。 */
   aliases: readonly string[]
+}
+
+/** 插件 countries 声明的最小形态（ProviderCountry 可直接传入）。 */
+export interface CountryOptionLike {
+  code: string
+  name?: string
+  assignment?: string
+  english?: string
+  aliases?: readonly string[]
 }
 
 /** 固定顺序 CA → US → AU，保证请求参数、分组与摘要展示稳定。 */
@@ -37,7 +47,6 @@ export const RANDOM_LABEL = '随机分配'
 /** 随机项卡片标题：先说清是随机分配，再说清号码在购买后才定。 */
 export const RANDOM_CARD_TITLE = '随机分配 · 购买后随机分配号码'
 export const RANDOM_SUMMARY = '随机分配（支付后确认）'
-export const RANDOM_HINT = '号码由系统随机分配，不可挑选具体号码，支付后确认。'
 /** buy_price 为 null/未知时的价格文案，绝不显示 $0 或 -- 冒充已知价格。 */
 export const PRICE_UNKNOWN_LABEL = '价格以支付页为准'
 /** 随机项 packages 为空时的套餐文案：仍可下单，套餐由后端/支付页确认。 */
@@ -47,34 +56,58 @@ export function normalizeCountryCode(value: string | null | undefined): string {
   return (value ?? '').trim().toUpperCase()
 }
 
-export function isCountryCode(value: string | null | undefined): value is CountryCode {
-  return COUNTRIES.some((c) => c.code === normalizeCountryCode(value))
+export function isCountryCode(
+  value: string | null | undefined,
+  available: readonly CountryOptionLike[] = COUNTRIES,
+): boolean {
+  return available.some((c) => normalizeCountryCode(c.code) === normalizeCountryCode(value)
+    && normalizeCountryCode(value) !== '')
 }
 
-export function countryMeta(code: string | null | undefined): CountryMeta | undefined {
+export function countryMeta(
+  code: string | null | undefined,
+  available: readonly CountryOptionLike[] = COUNTRIES,
+): (CountryOptionLike & { code: string; name: string; assignment: Assignment }) | undefined {
   const normalized = normalizeCountryCode(code)
-  return COUNTRIES.find((c) => c.code === normalized)
+  const found = available.find((c) => normalizeCountryCode(c.code) === normalized)
+    // 插件声明里没有的已知国家仍能解析国名（如候选项多返回的国家）。
+    ?? COUNTRIES.find((c) => c.code === normalized)
+  if (!found) return undefined
+  return {
+    ...found,
+    code: normalized,
+    name: found.name?.trim() || normalized,
+    assignment: normalizeAssignment(found.assignment) ?? 'selected',
+  }
 }
 
 /** 未知国家代码原样展示，避免把后端新国家误标成已知国家。 */
-export function countryName(code: string | null | undefined): string {
-  return countryMeta(code)?.name ?? (normalizeCountryCode(code) || '未知国家')
+export function countryName(
+  code: string | null | undefined, available?: readonly CountryOptionLike[],
+): string {
+  return countryMeta(code, available)?.name ?? (normalizeCountryCode(code) || '未知国家')
 }
 
-export function countryLabel(code: string | null | undefined): string {
+export function countryLabel(
+  code: string | null | undefined, available?: readonly CountryOptionLike[],
+): string {
   const normalized = normalizeCountryCode(code)
-  const meta = countryMeta(normalized)
+  const meta = countryMeta(normalized, available)
   return meta ? `${meta.name} ${meta.code}` : normalized || '未知国家'
 }
 
-/** 该国是否为随机分配（US/AU）；未知国家返回 false。 */
-export function isRandomCountry(code: string | null | undefined): boolean {
-  return countryMeta(code)?.assignment === 'random'
+/** 该国是否为随机分配；未知国家返回 false。 */
+export function isRandomCountry(
+  code: string | null | undefined, available?: readonly CountryOptionLike[],
+): boolean {
+  return countryMeta(code, available)?.assignment === 'random'
 }
 
 /** 该国的分配方式；未知国家返回 undefined。 */
-export function assignmentForCountry(code: string | null | undefined): Assignment | undefined {
-  return countryMeta(code)?.assignment
+export function assignmentForCountry(
+  code: string | null | undefined, available?: readonly CountryOptionLike[],
+): Assignment | undefined {
+  return countryMeta(code, available)?.assignment
 }
 
 export function normalizeAssignment(value: string | null | undefined): Assignment | undefined {
@@ -82,27 +115,44 @@ export function normalizeAssignment(value: string | null | undefined): Assignmen
   return normalized === 'random' || normalized === 'selected' ? normalized : undefined
 }
 
-/** 按 CA、US、AU 的固定顺序去重；空选择回落为三国全开，调用方无需再兜底。 */
-export function normalizeCountries(selected: readonly string[]): CountryCode[] {
-  const picked = COUNTRIES.map((c) => c.code).filter((code) =>
+/**
+ * 按可用国家声明顺序去重；空选择回落为声明全开，调用方无需再兜底。
+ * 声明为空（插件未声明国家）时返回空数组，不臆造国家。
+ */
+export function normalizeCountries(
+  selected: readonly string[],
+  available: readonly CountryOptionLike[] = COUNTRIES,
+): string[] {
+  const codes: string[] = []
+  for (const country of available) {
+    const code = normalizeCountryCode(country.code)
+    if (code && !codes.includes(code)) codes.push(code)
+  }
+  const picked = codes.filter((code) =>
     selected.some((value) => normalizeCountryCode(value) === code),
   )
-  return picked.length ? picked : [...DEFAULT_SELECTED_COUNTRIES]
+  return picked.length ? picked : codes
 }
 
 /** 切换一个国家；至少保留一个，取消最后一个时返回原选择（新数组）。 */
-export function toggleCountry(selected: readonly string[], code: string): CountryCode[] {
-  const current = normalizeCountries(selected)
+export function toggleCountry(
+  selected: readonly string[], code: string,
+  available: readonly CountryOptionLike[] = COUNTRIES,
+): string[] {
+  const current = normalizeCountries(selected, available)
   const target = normalizeCountryCode(code)
-  if (!isCountryCode(target)) return current
-  if (!current.includes(target)) return normalizeCountries([...current, target])
+  if (!isCountryCode(target, available)) return current
+  if (!current.includes(target)) return normalizeCountries([...current, target], available)
   if (current.length === 1) return current
   return current.filter((value) => value !== target)
 }
 
 /** 请求参数值，如 `CA,US,AU`。 */
-export function countriesParam(selected: readonly string[]): string {
-  return normalizeCountries(selected).join(',')
+export function countriesParam(
+  selected: readonly string[],
+  available: readonly CountryOptionLike[] = COUNTRIES,
+): string {
+  return normalizeCountries(selected, available).join(',')
 }
 
 export interface PackageLike {
@@ -233,14 +283,15 @@ export function randomFallbackCountries(
   items: readonly CandidateLike[],
   batches: readonly CountryBatchLike[] | null | undefined,
   selected: readonly string[],
+  available: readonly CountryOptionLike[] = COUNTRIES,
 ): string[] {
-  const wanted = new Set(normalizeCountries(selected))
+  const wanted = new Set(normalizeCountries(selected, available))
   const codes: string[] = []
   for (const batch of batches ?? []) {
     const code = normalizeCountryCode(batch.country_code)
-    if (!code || !wanted.has(code as CountryCode) || codes.includes(code)) continue
+    if (!code || !wanted.has(code) || codes.includes(code)) continue
     if (!isRandomAssignmentNotice(batch.error)) continue
-    const assignment = normalizeAssignment(batch.assignment) ?? assignmentForCountry(code)
+    const assignment = normalizeAssignment(batch.assignment) ?? assignmentForCountry(code, available)
     if (assignment !== 'random') continue
     if (items.some((item) => normalizeCountryCode(item.country_code) === code)) continue
     codes.push(code)
@@ -274,11 +325,14 @@ export function candidateKey(candidate: CandidateLike): string {
  * 筛选匹配：号码数字、展示号码、国家代码/国名/英文名/别名，随机项另可搜「随机」。
  * 多个词以空格分隔且需全部命中，如 `CA 613`、`澳大利亚`、`随机`。
  */
-export function candidateMatches(candidate: CandidateLike, query: string): boolean {
+export function candidateMatches(
+  candidate: CandidateLike, query: string,
+  available: readonly CountryOptionLike[] = COUNTRIES,
+): boolean {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   if (!terms.length) return true
   const code = normalizeCountryCode(candidate.country_code)
-  const meta = countryMeta(code)
+  const meta = countryMeta(code, available)
   const random = isRandomCandidate(candidate)
   const haystack = [
     candidate.phone_number,
@@ -306,13 +360,14 @@ export function groupCandidates<T extends CandidateLike>(
   batches: readonly CountryBatchLike[] | null | undefined,
   selected: readonly string[],
   query = '',
+  available: readonly CountryOptionLike[] = COUNTRIES,
 ): CandidateGroup<T>[] {
   const batchByCode = new Map<string, CountryBatchLike>()
   for (const batch of batches ?? []) {
     const code = normalizeCountryCode(batch.country_code)
     if (code && !batchByCode.has(code)) batchByCode.set(code, batch)
   }
-  const codes: string[] = [...normalizeCountries(selected)]
+  const codes: string[] = [...normalizeCountries(selected, available)]
   for (const code of batchByCode.keys()) if (!codes.includes(code)) codes.push(code)
   for (const item of items) {
     const code = normalizeCountryCode(item.country_code)
@@ -326,14 +381,14 @@ export function groupCandidates<T extends CandidateLike>(
     const error = isRandomAssignmentNotice(rawError) ? null : rawError
     const assignment = normalizeAssignment(batch?.assignment)
       ?? (own.length ? candidateAssignment(own[0]) : undefined)
-      ?? assignmentForCountry(code)
+      ?? assignmentForCountry(code, available)
       ?? 'selected'
     return {
       code,
-      name: countryName(code),
-      label: countryLabel(code),
+      name: countryName(code, available),
+      label: countryLabel(code, available),
       assignment,
-      items: own.filter((item) => candidateMatches(item, query)),
+      items: own.filter((item) => candidateMatches(item, query, available)),
       // 前端补的随机卡不在后端 count 里，total 至少覆盖实际候选项数。
       total: typeof batch?.count === 'number' && Number.isFinite(batch.count)
         ? Math.max(0, batch.count, own.length)

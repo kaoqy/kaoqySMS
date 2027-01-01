@@ -55,7 +55,7 @@ async function render() {
       'error-callback': () => { emit('update:token', ''); loadError.value = '人机验证加载失败，请刷新页面重试。' },
     })
   } catch {
-    if (live) loadError.value = '无法加载 Cloudflare 人机验证，请检查网络或稍后重试。'
+    if (live) loadError.value = '无法加载 Turnstile 人机验证，请检查网络或稍后重试。'
   }
 }
 

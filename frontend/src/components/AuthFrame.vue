@@ -1,7 +1,7 @@
 <template>
   <div class="auth-frame">
     <aside class="auth-art" aria-hidden="true">
-      <p class="eyebrow">KAOQYSMS <span>/</span> PRIVATE WORKSPACE</p>
+      <p class="eyebrow">kaoqySMS <span>/</span> SIGNAL DESK</p>
       <div>
         <SignalArtwork />
         <p class="display-type">信号簿</p>
@@ -12,7 +12,7 @@
     <div class="auth-content">
       <header class="auth-bar"><BrandMark /><ThemeSwitch variant="toggle" /></header>
       <main class="auth-main"><slot /></main>
-      <footer class="auth-footer"><span>KAOQYSMS / SIGNAL DESK</span><slot name="footer" /></footer>
+      <footer class="auth-footer"><span>kaoqySMS / SIGNAL DESK</span><slot name="footer" /></footer>
     </div>
   </div>
 </template>

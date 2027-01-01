@@ -30,11 +30,11 @@
           <h2 id="my-lines-title" class="section-title">我的私有号码 <span class="mono result-count">{{ mine.length }}</span></h2>
           <p class="my-note">只对你可见；点「进入收件箱」查看归属期间的短信。</p>
         </div>
-        <RouterLink to="/me" class="btn btn-outline btn-sm">用户中心 <Icon name="arrowRight" :size="14" /></RouterLink>
+        <RouterLink to="/me" class="btn btn-outline btn-sm">我的工作台 <Icon name="arrowRight" :size="14" /></RouterLink>
       </header>
       <div class="my-grid">
         <article v-for="line in mine" :key="line.id" class="my-card">
-          <header><span class="country">{{ line.country_code || '—' }}</span><span class="faint mono">#{{ line.id }}</span></header>
+          <header><span class="country">{{ line.country_code ? countryLabel(line.country_code) : '—' }}</span><span class="faint mono">#{{ line.id }}</span></header>
           <h3 class="mono">{{ formatPhone(line.phone_number, line.phone_display) }}</h3>
           <p v-if="line.label" class="faint my-label">{{ line.label }}</p>
           <div class="my-expiry">
@@ -62,14 +62,7 @@
       </header>
 
       <p v-if="error" class="notice bad" role="alert"><Icon name="alert" :size="17" /><span>{{ error }}</span><button class="btn btn-outline btn-sm" type="button" @click="retry">重试</button></p>
-      <div v-if="!loaded && !error && loading" class="waiting directory-skeleton" role="status" aria-label="正在读取号码目录">
-        <span class="sr-only">正在读取号码目录…</span>
-        <div v-for="i in 4" :key="i" class="dir-skeleton-row" aria-hidden="true">
-          <span class="skeleton skeleton-line short" />
-          <span class="skeleton skeleton-line mid" />
-          <span class="skeleton skeleton-line short" />
-        </div>
-      </div>
+      <SkeletonRows v-if="!loaded && !error && loading" :rows="4" label="正在读取号码目录" />
       <EmptyState v-else-if="loaded && numbers.length === 0" icon="inbox" title="暂无公开号码"
         hint="管理员主动公开仍在有效期内的号码后，它们才会出现在这里。">
         <template #action><RouterLink class="btn btn-outline btn-sm" to="/admin">进入管理后台</RouterLink></template>
@@ -82,7 +75,7 @@
         <ul class="lines" role="list">
           <li v-for="n in filtered" :key="n.slug" class="number-line">
             <div class="identity">
-              <span class="country" :title="n.country_code || '未知地区'"><Icon name="signal" :size="15" /><span class="mono">{{ n.country_code || '—' }}</span></span>
+              <span class="country"><Icon name="signal" :size="15" /><span>{{ n.country_code ? countryLabel(n.country_code) : '—' }}</span></span>
               <div class="identity-copy">
                 <RouterLink class="phone mono" :to="{ name: 'number', params: { slug: n.slug } }">{{ formatPhone(n.phone_number, n.phone_display) }}</RouterLink>
                 <p>{{ n.label || '未添加标签' }}</p>
@@ -121,12 +114,14 @@ import AppInput from '@/components/AppInput.vue'
 import CopyButton from '@/components/CopyButton.vue'
 import DaysLeft from '@/components/DaysLeft.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import SkeletonRows from '@/components/SkeletonRows.vue'
 import Icon from '@/components/Icon.vue'
 import SignalArtwork from '@/components/SignalArtwork.vue'
 import { apiGet, ApiError } from '@/api/client'
 import type { PublicNumber, PublicNumbersResponse } from '@/api/types'
 import type { SiteNumber } from '@/api/siteTypes'
 import { useSiteAuthStore } from '@/stores/siteAuth'
+import { countryLabel } from '@/utils/candidates'
 import { formatPhone } from '@/utils/format'
 import { dateTime, fullTime, relativeTime } from '@/utils/time'
 
@@ -147,19 +142,19 @@ const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
   if (!q) return numbers.value
   const digits = q.replace(/[+()（）.\s-]/g, '')
-  return numbers.value.filter(n => [formatPhone(n.phone_number, n.phone_display), n.label ?? '', n.country_code].some(s => s.toLowerCase().includes(q)) ||
+  return numbers.value.filter(n => [formatPhone(n.phone_number, n.phone_display), n.label ?? '', n.country_code, countryLabel(n.country_code)].some(s => s.toLowerCase().includes(q)) ||
     (/^\d+$/.test(digits) && n.phone_number.replace(/\D/g, '').includes(digits)))
 })
 function clearQuery() {
   query.value = ''
   ledger.value?.querySelector('input')?.focus()
 }
-async function load() {
+async function load(force = false) {
   const ticket = ++requestTicket
   loading.value = true
   error.value = ''
   try {
-    const data = await apiGet<PublicNumbersResponse>('/public/numbers')
+    const data = await apiGet<PublicNumbersResponse>('/public/numbers', undefined, { cacheTtlMs: force ? 0 : 20_000 })
     if (!live || ticket !== requestTicket) return
     numbers.value = data.items
     updatedAt.value = data.updated_at
@@ -199,7 +194,7 @@ async function loadMine(force = false) {
   }
 }
 function retryMine() { void loadMine(true) }
-function retry() { void load() }
+function retry() { void load(true) }
 watch(() => [site.username, site.needsPassword], () => {
   mineTicket++
   mine.value = []
@@ -240,18 +235,14 @@ h1 { font-size: clamp(2.1rem, 5vw, 4.15rem); margin: 14px 0 12px; }
 .result-count { color: var(--edition); font-size: var(--fs-13); margin-left: 5px; }
 .searchbar { display: flex; align-items: stretch; gap: 8px; min-width: 0; }
 .searchbar :deep(.inp) { min-width: 0; width: min(35vw, 270px); background: var(--surface); }
-.directory-skeleton { display: grid; gap: 9px; width: 100%; }
-.dir-skeleton-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .6fr); gap: 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
-.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-.notice + .ledger, .notice + .waiting, .notice + .notice { margin-top: 12px; }
-.waiting { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding: 23px 0; color: var(--ink-3); }
+.notice + .ledger, .notice + .notice { margin-top: 12px; }
 .ledger { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); }
 .columns, .number-line { display: grid; grid-template-columns: minmax(205px, 1.43fr) minmax(135px, 1fr) minmax(70px, .55fr) auto; align-items: center; gap: clamp(8px, 2vw, 22px); padding-inline: clamp(13px, 2vw, 23px); }
 .columns { min-height: 42px; color: var(--ink-3); font-size: var(--fs-12); background: var(--muted-surface); border-radius: 11px 11px 0 0; }
 .columns span:last-child { min-width: 177px; }
 .number-line { border-top: 1px solid var(--line); padding-block: 15px; }
 .identity { display: flex; gap: 11px; align-items: center; min-width: 0; }
-.country { flex: none; width: 43px; min-height: 44px; padding: 5px 2px; display: grid; align-content: center; justify-items: center; gap: 2px; background: var(--acc-soft); border-radius: var(--r-sm); color: var(--acc); font-size: var(--fs-10); }
+.country { flex: none; min-width: 43px; min-height: 44px; padding: 5px 7px; white-space: nowrap; display: grid; align-content: center; justify-items: center; gap: 2px; background: var(--acc-soft); border-radius: var(--r-sm); color: var(--acc); font-size: var(--fs-10); }
 .identity-copy { min-width: 0; }
 .phone { display: inline-flex; align-items: center; min-height: 40px; color: var(--ink-1); font-size: clamp(.95rem, 1.7vw, 1.22rem); font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
 .phone:hover { color: var(--acc); text-decoration: underline; text-underline-offset: .2em; }

@@ -1,29 +1,24 @@
 <template>
-  <n-config-provider :theme="naiveTheme" :theme-overrides="overrides" abstract>
-    <n-message-provider placement="top-right" :max="3" :duration="3200">
-      <n-dialog-provider>
-        <div class="route-progress" :class="{ active: navigating }" aria-hidden="true"><span /></div>
-        <router-view />
-      </n-dialog-provider>
-    </n-message-provider>
-  </n-config-provider>
+  <div class="route-progress" :class="{ active: navigating }" aria-hidden="true"><span /></div>
+  <p v-if="!online" class="offline-banner" role="alert">网络已断开，恢复后数据会自动继续加载。</p>
+  <ErrorBoundary><router-view /></ErrorBoundary>
+  <FeedbackHost />
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import {
-  NConfigProvider,
-  NDialogProvider,
-  NMessageProvider,
-  darkTheme,
-  type GlobalThemeOverrides,
-} from 'naive-ui'
-import { naivePalette, useTheme } from './theme'
+import FeedbackHost from './components/FeedbackHost.vue'
+import ErrorBoundary from './components/ErrorBoundary.vue'
 
-const { mode, accent } = useTheme()
 const router = useRouter()
 const navigating = ref(false)
+const online = ref(navigator.onLine)
+function syncOnline() { online.value = navigator.onLine }
+onMounted(() => {
+  window.addEventListener('online', syncOnline)
+  window.addEventListener('offline', syncOnline)
+})
 let progressDone: number | undefined
 const stopStart = router.beforeEach(() => {
   window.clearTimeout(progressDone)
@@ -34,42 +29,11 @@ const stopEnd = router.afterEach(() => {
   progressDone = window.setTimeout(() => { navigating.value = false }, 180)
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('online', syncOnline)
+  window.removeEventListener('offline', syncOnline)
   stopStart()
   stopEnd()
   window.clearTimeout(progressDone)
-})
-
-const FONT = 'system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
-
-const naiveTheme = computed(() => (mode.value === 'dark' ? darkTheme : null))
-
-const overrides = computed<GlobalThemeOverrides>(() => {
-  const p = naivePalette(mode.value, accent.value)
-  const dark = mode.value === 'dark'
-  return {
-    common: {
-      primaryColor: p.primary,
-      primaryColorHover: p.primaryHover,
-      primaryColorPressed: p.primaryPressed,
-      primaryColorSuppl: p.primarySuppl,
-      borderRadius: '8px',
-      borderRadiusSmall: '6px',
-      fontFamily: FONT,
-      textColorBase: dark ? '#f3f2e9' : '#202923',
-      textColor2: dark ? '#d5dfd3' : '#414f45',
-      textColor3: dark ? '#b3c2b5' : '#5b675d',
-      bodyColor: dark ? '#1a221e' : '#f6f4ee',
-      cardColor: dark ? '#232f28' : '#fffefa',
-      modalColor: dark ? '#232f28' : '#fffefa',
-      popoverColor: dark ? '#2a382e' : '#fffefa',
-      dividerColor: dark ? '#3d4b41' : '#dedfd5',
-      borderColor: dark ? '#66786a' : '#afb7aa',
-      errorColor: dark ? '#ffaaa0' : '#a22f32',
-      successColor: dark ? '#a3d9ac' : '#235b41',
-      warningColor: dark ? '#ffc890' : '#884408',
-      infoColor: dark ? '#a4d1e4' : '#2a5773',
-    },
-  }
 })
 </script>
 
@@ -83,6 +47,13 @@ const overrides = computed<GlobalThemeOverrides>(() => {
   display: block; height: 100%; width: 38%; border-radius: 0 2px 2px 0;
   background: linear-gradient(90deg, var(--acc), var(--acc-soft));
   animation: route-slide 1.05s ease-in-out infinite;
+}
+.offline-banner {
+  position: fixed; inset: auto 12px max(12px, env(safe-area-inset-bottom)) 12px; z-index: var(--z-toast);
+  margin-inline: auto; width: fit-content; max-width: calc(100vw - 24px);
+  padding: 10px 16px; border: 1px solid var(--warn); border-radius: var(--r-md);
+  background: var(--warn-soft); color: var(--warn); font-size: var(--fs-13); font-weight: var(--fw-semibold);
+  box-shadow: var(--sh-2); text-align: center;
 }
 @keyframes route-slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(300%); } }
 </style>

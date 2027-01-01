@@ -102,6 +102,12 @@ class RegisterIn(BaseModel):
     invite: str = ""
     country: str | None = None
     proxy_id: int | None = Field(default=None, ge=1, le=2**63 - 1)
+    # v0.3.0 插件化：provider 插件 id；proxy_mode none|specified|random
+    # （省略时 proxy_id 有值=specified、无值=none，保持旧行为）；
+    # fields 为插件声明的额外账号字段。
+    provider: str = Field(default="kitesim", min_length=1, max_length=32)
+    proxy_mode: str | None = Field(default=None, pattern="^(none|specified|random)$")
+    fields: dict[str, Any] | None = None
 
 
 class AccountCreate(BaseModel):
@@ -112,6 +118,35 @@ class AccountCreate(BaseModel):
     country: str | None = None
     try_login: bool = True
     proxy_id: int | None = Field(default=None, ge=1, le=2**63 - 1)
+    provider: str = Field(default="kitesim", min_length=1, max_length=32)
+    proxy_mode: str | None = Field(default=None, pattern="^(none|specified|random)$")
+    fields: dict[str, Any] | None = None
+
+
+class AccountAddIn(BaseModel):
+    """统一添加账号（v0.3.0）：provider + mode(auto|manual) + 代理选择。
+
+    manual 用 email/password/note/try_login；auto 用 count/password(可空)/
+    invite/country。fields 承载插件声明的额外字段（与顶层同名字段合并，
+    顶层优先）。proxy_mode: none=直连，specified=用 proxy_id，
+    random=从启用代理池随机抽取（auto 多账号时每账号独立抽取）。
+    """
+    provider: str = Field(default="kitesim", min_length=1, max_length=32)
+    mode: str = Field(pattern="^(auto|manual)$")
+    email: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, max_length=255)
+    note: str | None = None
+    country: str | None = None
+    invite: str = ""
+    count: int = Field(default=1, ge=1, le=5)
+    try_login: bool = True
+    proxy_id: int | None = Field(default=None, ge=1, le=2**63 - 1)
+    proxy_mode: str | None = Field(default=None, pattern="^(none|specified|random)$")
+    fields: dict[str, Any] | None = None
+
+
+class ProviderPatchIn(BaseModel):
+    enabled: bool
 
 
 class AccountPatch(BaseModel):

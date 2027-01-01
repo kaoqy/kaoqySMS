@@ -1,5 +1,6 @@
 <template>
   <div class="desk-dashboard">
+    <HealthAlerts :stats="stats" />
     <section class="metrics" aria-labelledby="desk-metrics-title" :aria-busy="loading">
       <header class="section-head metrics-head">
         <div>
@@ -14,13 +15,17 @@
       <DeskState v-if="statsError" class="inline-state" kind="error" title="统计暂不可用" :hint="statsError" />
       <dl class="metrics-grid">
         <div v-for="m in metrics" :key="m.label" class="metric">
-          <dt>{{ m.label }}</dt>
-          <dd class="metric-value mono">
-            {{ m.value === undefined ? '—' : formatInt(m.value) }}<span v-if="m.value !== undefined" class="metric-unit">{{ m.unit }}</span>
-          </dd>
-          <dd class="metric-note faint">{{ m.note }}</dd>
+          <RouterLink :to="m.to" class="metric-link" :aria-label="`${m.label}，查看详情`">
+            <dt>{{ m.label }} <Icon name="arrowRight" :size="13" class="metric-arrow" /></dt>
+            <dd class="metric-value mono">
+              {{ m.value === undefined ? '—' : formatInt(m.value) }}<span v-if="m.value !== undefined" class="metric-unit">{{ m.unit }}</span>
+            </dd>
+            <dd class="metric-note faint">{{ m.note }}</dd>
+          </RouterLink>
         </div>
       </dl>
+      <TrendChart :stats="stats" />
+      <RatioBars :stats="stats" />
       <div class="ops-strip" aria-label="今日与账号状态">
         <div v-for="item in todayItems" :key="item.label" class="ops-cell">
           <span class="ops-label">{{ item.label }}</span>
@@ -106,9 +111,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { useMessage } from 'naive-ui'
+import { useMessage } from '@/feedback'
+import { useLatest } from '@/utils/useLatest'
 import AppButton from '@/components/AppButton.vue'
 import DeskState from '@/components/admin/DeskState.vue'
+import HealthAlerts from '@/components/admin/dashboard/HealthAlerts.vue'
+import RatioBars from '@/components/admin/dashboard/RatioBars.vue'
+import TrendChart from '@/components/admin/dashboard/TrendChart.vue'
 import Icon from '@/components/Icon.vue'
 import type { IconName } from '@/components/icons'
 import { auditActionLabel } from '@/components/admin/auditLabels'
@@ -121,33 +130,32 @@ const message = useMessage()
 const stats = ref<Stats | null>(null)
 const jobs = ref<JobRow[]>([])
 const activity = ref<AuditLog[]>([])
-const loading = ref(true)
 const running = ref<string | null>(null)
 const statsError = ref('')
 const jobsError = ref('')
 const activityError = ref('')
-let requestVersion = 0
+const { loading, run } = useLatest(true)
 
 const metrics = computed(() => {
   const s = stats.value
   return [
-    { label: '正常账号', value: s?.accounts_active, unit: '个', note: s ? `共 ${formatInt(s.accounts)} 个账号` : '账号池' },
-    { label: '生效号码', value: s?.numbers_active, unit: '个', note: s ? `共 ${formatInt(s.numbers)} 个 · 已公开 ${formatInt(s.numbers_public)} 个` : '已购号码' },
+    { label: '正常账号', value: s?.accounts_active, unit: '个', to: '/admin/accounts?status=active', note: s ? `共 ${formatInt(s.accounts)} 个账号` : '账号池' },
+    { label: '生效号码', value: s?.numbers_active, unit: '个', to: '/admin/numbers?status=active', note: s ? `共 ${formatInt(s.numbers)} 个 · 已公开 ${formatInt(s.numbers_public)} 个` : '已购号码' },
     {
-      label: '站点用户', value: s?.site_users_active, unit: '人',
+      label: '站点用户', value: s?.site_users_active, unit: '人', to: '/admin/site-users',
       note: s ? `共 ${formatInt(s.site_users)} 个 · ${formatInt(s.api_keys)} 个 API Key` : '已注册站点账号',
     },
     {
-      label: '待真实续费', value: s?.renewals_needed, unit: '个',
-      note: '用户使用期已超过上游服务期，需要到 KiteSim 续费',
+      label: '待真实续费', value: s?.renewals_needed, unit: '个', to: '/admin/numbers?renewal=1',
+      note: '用户使用期已超过上游服务期，需要到上游续费',
     },
     {
-      label: '公开号码查询', value: s?.public_polls, unit: '次',
+      label: '公开号码查询', value: s?.public_polls, unit: '次', to: '/admin/numbers?public=1',
       note: '公开号码按需刷新累计次数，不占用后台轮询队列',
     },
-    { label: '累计短信', value: s?.sms, unit: '条', note: '本地已接收并保存' },
+    { label: '累计短信', value: s?.sms, unit: '条', to: '/admin/numbers', note: '本地已接收并保存' },
     {
-      label: '已支付订单', value: s?.orders_paid, unit: '笔',
+      label: '已支付订单', value: s?.orders_paid, unit: '笔', to: '/admin/orders?status=paid',
       note: s?.orders ? `共 ${formatInt(s.orders)} 笔 · 支付成功率 ${Math.round(s.pay_success_rate * 100)}%` : s ? '尚无订单' : '全部订单',
     },
   ]
@@ -160,10 +168,10 @@ const todayItems = computed(() => {
     { label: '今日查询', value: s?.polls_today, note: '今日有上游查询的号码' },
     { label: '今日新用户', value: s?.site_users_today, note: '站点注册' },
     { label: '今日兑换', value: s?.redemptions_today, note: '号码兑换次数' },
-    { label: '待重登账号', value: s?.accounts_need_relogin, note: s ? `封禁 ${s.accounts_banned ?? 0} · 停用 ${s.accounts_disabled ?? 0}` : '账号状态' },
+    { label: '待重登账号', value: s?.accounts_need_relogin, note: s ? `已封禁 ${s.accounts_banned ?? 0} · 已禁用 ${s.accounts_disabled ?? 0}` : '账号状态' },
     { label: '空账号', value: s?.accounts_empty, note: s ? `${formatInt(s.accounts_with_numbers ?? 0)} 个持有号码` : '可用于选号' },
     { label: '7 天内到期', value: s?.numbers_expiring_7d, note: '生效号码' },
-    { label: '旋转门', value: s?.turnstile_enabled ? 1 : 0, note: s?.turnstile_enabled ? '已启用' : '未启用' },
+    { label: 'Turnstile 人机验证', value: s?.turnstile_enabled ? 1 : 0, note: s?.turnstile_enabled ? '已启用' : '未启用' },
   ]
 })
 
@@ -189,21 +197,20 @@ function errorText(reason: unknown) {
 }
 
 async function load() {
-  const version = ++requestVersion
-  loading.value = true
-  const [s, j, a] = await Promise.allSettled([
-    apiGet<Stats>('/admin/stats'),
-    apiGet<{ items: JobRow[] }>('/admin/jobs'),
-    apiGet<Paged<AuditLog>>('/admin/audit-logs', { page: 1, size: 5 }),
-  ])
-  if (version !== requestVersion) return
-  if (s.status === 'fulfilled') stats.value = s.value
-  if (j.status === 'fulfilled') jobs.value = j.value.items
-  if (a.status === 'fulfilled') activity.value = a.value.items
-  statsError.value = s.status === 'rejected' ? errorText(s.reason) : ''
-  jobsError.value = j.status === 'rejected' ? errorText(j.reason) : ''
-  activityError.value = a.status === 'rejected' ? errorText(a.reason) : ''
-  loading.value = false
+  await run(async (signal) => {
+    const [s, j, a] = await Promise.allSettled([
+      apiGet<Stats>('/admin/stats', undefined, { signal }),
+      apiGet<{ items: JobRow[] }>('/admin/jobs', undefined, { signal }),
+      apiGet<Paged<AuditLog>>('/admin/audit-logs', { page: 1, size: 5 }, { signal }),
+    ])
+    if (signal.aborted) return
+    if (s.status === 'fulfilled') stats.value = s.value
+    if (j.status === 'fulfilled') jobs.value = j.value.items
+    if (a.status === 'fulfilled') activity.value = a.value.items
+    statsError.value = s.status === 'rejected' ? errorText(s.reason) : ''
+    jobsError.value = j.status === 'rejected' ? errorText(j.reason) : ''
+    activityError.value = a.status === 'rejected' ? errorText(a.reason) : ''
+  })
 }
 
 async function runJob(id: string) {
@@ -260,15 +267,18 @@ onMounted(load)
 }
 
 .metric {
-  padding: clamp(13px, 2.4vw, 24px);
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.metric-link { padding: clamp(13px, 2.4vw, 24px); }
 
 .metric + .metric { border-left: 1px solid var(--line); }
 .metric:nth-child(3n + 1) { border-left: 0; }
 .metric:nth-child(n + 4) { border-top: 1px solid var(--line); }
-.metric dt { color: var(--ink-2); font-weight: 600; }
+.metric-link { display: block; min-height: 44px; color: inherit; }
+.metric-link:hover dt { text-decoration: underline; text-underline-offset: 3px; }
+.metric-arrow { vertical-align: -2px; color: var(--ink-3); }
+.metric dt { display: flex; align-items: center; gap: 4px; color: var(--ink-2); font-weight: 600; }
 .metric dd { margin: 0; }
 .metric .metric-value {
   margin: 5px 0 6px;

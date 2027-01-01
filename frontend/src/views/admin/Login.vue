@@ -3,7 +3,7 @@
     <form class="sign-in" @submit.prevent="submit">
       <header>
         <p class="eyebrow accent">ADMIN ACCESS</p>
-        <h1 class="display-type">登录工作台</h1>
+        <h1 class="display-type">登录管理后台</h1>
         <p class="faint">使用初始化时设置的管理员账号登录。</p>
       </header>
       <div class="field">

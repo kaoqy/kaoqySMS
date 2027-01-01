@@ -139,7 +139,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { useDialog, useMessage } from 'naive-ui'
+import { useDialog, useMessage } from '@/feedback'
 import AppButton from '@/components/AppButton.vue'
 import AppInput from '@/components/AppInput.vue'
 import AppSelect from '@/components/AppSelect.vue'
@@ -190,7 +190,7 @@ const sampleConfig = computed(() => JSON.stringify({
     kaoqysms: {
       type: 'http',
       url: endpointUrl.value,
-      headers: { Authorization: 'Bearer ksms_你的Key' },
+      headers: { Authorization: 'Bearer ksms_你的 Key' },
     },
   },
 }, null, 2))

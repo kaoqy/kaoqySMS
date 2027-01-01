@@ -43,6 +43,12 @@ def put_settings(body: SettingsIn, request: Request, db: Session = Depends(get_d
     if unknown:
         fail(422, "VALIDATION", f"不支持的配置项: {', '.join(unknown)}")
     values = body.values.copy()
+    if "providers_enabled" in values:
+        enabled_map = values["providers_enabled"]
+        if not isinstance(enabled_map, dict) or not all(
+                isinstance(k, str) and isinstance(v, bool)
+                for k, v in enabled_map.items()):
+            fail(422, "VALIDATION", "providers_enabled 须为 {provider_id: bool}")
     for key in ("tg_enabled", "tg_daily_report", "nodeloc_oauth_enabled", "mcp_enabled",
                 "renewal_reminder_enabled", "cf_turnstile_enabled"):
         if key in values and not isinstance(values[key], bool):
@@ -87,7 +93,7 @@ def put_settings(body: SettingsIn, request: Request, db: Session = Depends(get_d
         secret = values.get("cf_turnstile_secret",
                             settings_store.get("cf_turnstile_secret", ""))
         if not str(site_key or "").strip() or not str(secret or "").strip():
-            fail(422, "VALIDATION", "启用 Cloudflare 旋转门前请填写 Site Key 和 Secret Key")
+            fail(422, "VALIDATION", "启用 Turnstile 人机验证前请填写 Site Key 和 Secret Key")
     if "public_base_url" in values:
         value = values["public_base_url"]
         if not isinstance(value, str):
@@ -192,7 +198,34 @@ def stats(db: Session = Depends(get_db), _: Admin = Depends(current_admin)):
     day_start = (datetime.combine(now.date(), time.min, SHANGHAI)
                  .astimezone(timezone.utc).replace(tzinfo=None))
     accounts_with_numbers = db.query(Account.id).filter(Account.numbers.any()).count()
+    # 近 14 个上海自然日的趋势序列（仪表盘图表）：一次取时间戳在 Python 分桶，
+    # 避免为每个指标写 14 条 count 查询；存储时间为 UTC naive。
+    trend_start_day = now.date() - timedelta(days=13)
+    trend_start = (datetime.combine(trend_start_day, time.min, SHANGHAI)
+                   .astimezone(timezone.utc).replace(tzinfo=None))
+
+    def daily_counts(column, *filters):
+        buckets = [0] * 14
+        rows = db.query(column).filter(column >= trend_start, *filters).all()
+        for (ts,) in rows:
+            if ts is None:
+                continue
+            day = ts.replace(tzinfo=timezone.utc).astimezone(SHANGHAI).date()
+            idx = (day - trend_start_day).days
+            if 0 <= idx < 14:
+                buckets[idx] += 1
+        return buckets
+
+    trend_days = [(trend_start_day + timedelta(days=i)).isoformat() for i in range(14)]
+    trend_14d = {
+        "days": trend_days,
+        "sms": daily_counts(Sms.fetched_at),
+        "orders_paid": daily_counts(Order.paid_at, Order.status == OrderStatus.paid.value),
+        "site_users": daily_counts(User.created_at),
+        "redemptions": daily_counts(UserRedemption.created_at),
+    }
     return {"ok": True, "data": {
+        "trend_14d": trend_14d,
         "accounts_need_relogin": db.query(Account).filter(Account.status == "need_relogin").count(),
         "accounts_banned": db.query(Account).filter(Account.status == "banned").count(),
         "accounts_disabled": db.query(Account).filter(Account.status == "disabled").count(),

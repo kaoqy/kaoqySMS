@@ -12,10 +12,11 @@
       <h2 class="section-title payment-heading" tabindex="-1">{{ order.status === 'paid' ? '支付已确认' : '订单与付款' }}</h2>
       <template v-if="order.status === 'paid'">
         <p class="notice ok" role="status"><Icon name="checkCircle" :size="17" /> {{ checkResult || '支付已确认。' }}</p>
-        <p class="faint">订单号 <span class="mono">{{ order.order_no }}</span></p>
+        <p class="faint">订单号 <span class="mono">{{ order.order_no }}</span>
+          <ProviderBadge :provider="order.provider" :name="providerState.nameOf(order.provider)" /></p>
       </template>
       <template v-else>
-        <PaymentTicket :order="order" />
+        <PaymentTicket :order="order" :provider-name="providerState.nameOf(order.provider)" />
         <p v-if="checkResult" class="notice" :class="checkTone" :role="checkTone === 'bad' ? 'alert' : 'status'">{{ checkResult }}</p>
         <p v-else class="faint pay-note">付款后回到这里，点击「已完成支付」确认结果。</p>
       </template>
@@ -38,30 +39,54 @@
         <section class="step" aria-labelledby="purchase-source-title">
           <header class="step-head">
             <p class="eyebrow">01 / SOURCE</p>
-            <h2 id="purchase-source-title" class="section-title" tabindex="-1">选择账号与国家</h2>
-            <p class="faint">只有正常状态且未持有号码的账号可以选号；已占号账号自动过滤。加拿大可挑具体号码，美国与澳大利亚由系统随机分配；三国可同时拉取、同屏分组选号。</p>
+            <h2 id="purchase-source-title" class="section-title" tabindex="-1">选择上游、账号与国家</h2>
+            <p class="faint">先选上游插件，再选该上游下正常状态且未持有号码的账号；已占号账号自动过滤。国家选项来自插件声明，可多选同屏分组拉取；随机分配国家不可挑选具体号码。</p>
           </header>
           <DeskState v-if="accountsError" kind="error" title="无法读取账号池" :hint="accountsError">
             <template #action><AppButton size="sm" variant="outline" @click="loadAccounts">重试</AppButton></template>
           </DeskState>
           <DeskState v-else-if="loadingAccounts" kind="loading" icon="clock" title="正在读取账号池…" />
-          <DeskState v-else-if="!accounts.length" icon="users" title="没有可下单的空账号" hint="持有号码的账号已自动过滤；可先在账号池添加账号，或释放账号下的号码后再来选号。">
+          <div v-if="!accountsError && !loadingAccounts" class="provider-pick">
+            <div class="source-field">
+              <span class="field-name">上游插件</span>
+              <select class="form-select" :value="selectedProviderId" :disabled="loadingNumbers || ordering"
+                aria-label="上游插件" @change="pickProvider">
+                <option value="">全部上游（账号按插件分组）</option>
+                <option v-for="provider in providerState.providers.value" :key="provider.id"
+                  :value="provider.id" :disabled="!provider.enabled">
+                  {{ provider.name }}{{ provider.enabled ? '' : '（已停用，不可选择）' }}
+                </option>
+              </select>
+            </div>
+            <p v-if="providerState.error.value" class="faint country-hint">
+              上游插件清单读取失败（{{ providerState.error.value }}），暂按账号所属插件分组、内置国家展示。
+            </p>
+            <p v-else-if="disabledProviders.length" class="faint country-hint">
+              已停用插件（{{ disabledProviders.map((provider) => provider.name).join('、') }}）不可选号下单，可在设置页重新启用。
+            </p>
+          </div>
+          <DeskState v-if="!accountsError && !loadingAccounts && !filteredAccounts.length" icon="users" title="没有可下单的空账号"
+            :hint="selectedProviderId ? '该上游下没有未持有号码的账号；可切换上游，或先在账号池为该上游添加账号。' : '持有号码的账号已自动过滤；可先在账号池添加账号，或收回账号下的号码后再来选号。'">
             <template #action><RouterLink to="/admin/accounts" class="btn btn-outline btn-sm">去账号池</RouterLink></template>
           </DeskState>
-          <form v-else class="source-form" @submit.prevent="loadNumbers">
+          <form v-if="!accountsError && !loadingAccounts && filteredAccounts.length" class="source-form" @submit.prevent="loadNumbers">
             <div class="source-field account-field">
               <span class="field-name">下单账号</span>
               <select class="form-select" :value="accountId ?? ''" :disabled="loadingNumbers || ordering || !activeAccountCount" aria-label="下单账号" @change="pickAccount">
                 <option v-if="accountId === null" value="" disabled>没有可用账号</option>
-                <option v-for="a in accounts" :key="a.id" :value="a.id" :disabled="a.status !== 'active'">
-                  #{{ a.id }} {{ a.email }} · {{ statusMeta(a.status).label }}<template v-if="a.balance != null"> · 余额 {{ a.balance }}</template>
-                </option>
+                <optgroup v-for="group in accountGroups" :key="group.providerId"
+                  :label="group.enabled === false ? `${group.name}（已停用）` : group.name">
+                  <option v-for="a in group.items" :key="a.id" :value="a.id"
+                    :disabled="a.status !== 'active' || group.enabled === false">
+                    #{{ a.id }} {{ a.email }} · {{ statusMeta(a.status).label }}<template v-if="a.balance != null"> · 余额 {{ a.balance }}</template>
+                  </option>
+                </optgroup>
               </select>
             </div>
             <fieldset class="source-field country-field" :disabled="loadingNumbers || ordering">
               <legend class="field-name">国家（可多选）</legend>
               <div class="country-toggle" role="group" aria-label="选择国家" aria-describedby="country-toggle-hint">
-                <label v-for="c in COUNTRIES" :key="c.code" class="country-chip"
+                <label v-for="c in availableCountries" :key="c.code" class="country-chip"
                   :class="{ active: selectedCountries.includes(c.code) }">
                   <input type="checkbox" :checked="selectedCountries.includes(c.code)"
                     :disabled="loadingNumbers || ordering || (selectedCountries.length === 1 && selectedCountries.includes(c.code))"
@@ -69,13 +94,19 @@
                   <span>{{ c.name }}</span><span class="mono country-code">{{ c.code }}</span><span v-if="c.assignment === 'random'" class="country-mode">随机</span>
                 </label>
               </div>
-              <p id="country-toggle-hint" class="faint country-hint">至少选一个；三国同屏分组展示。加拿大挑具体号码，美国、澳大利亚随机分配、不可挑选。</p>
+              <p id="country-toggle-hint" class="faint country-hint">{{ countryHint }}</p>
             </fieldset>
-            <AppButton type="submit" variant="primary" :loading="loadingNumbers" :disabled="accountId === null || ordering" class="fetch-action">
+            <AppButton type="submit" variant="primary" :loading="loadingNumbers" :disabled="accountId === null || ordering || providerDisabled || !availableCountries.length" class="fetch-action">
               <template #icon><Icon name="refresh" :size="15" /></template>
               {{ fetchLabel }}
             </AppButton>
-            <p v-if="!activeAccountCount" class="faint long-field">当前没有正常账号。<RouterLink to="/admin/accounts" class="text-link">去账号池查看</RouterLink></p>
+            <p v-if="providerDisabled" class="notice warn long-field" role="alert">
+              上游 {{ effectiveProviderName }} 已停用，不能选号下单；请切换上游或在设置页重新启用。
+            </p>
+            <p v-else-if="!availableCountries.length" class="notice warn long-field" role="alert">
+              上游 {{ effectiveProviderName }} 未声明支持国家，无法选号。
+            </p>
+            <p v-else-if="!activeAccountCount" class="faint long-field">当前没有正常账号。<RouterLink to="/admin/accounts" class="text-link">去账号池查看</RouterLink></p>
           </form>
         </section>
 
@@ -84,7 +115,7 @@
             <div>
               <p class="eyebrow">02 / SELECTION</p>
               <h2 id="purchase-selection-title" class="section-title">选择号码与套餐</h2>
-              <p class="faint">已购套餐不可重复购买；美国与澳大利亚随机分配号码，不可挑选具体号码。</p>
+              <p class="faint">已购套餐不可重复购买；随机分配国家不可挑选具体号码，支付后确认实际号码。</p>
             </div>
             <p v-if="matchingBatch && fetchedAt" class="faint batch-time mono">本批 {{ shortTime(fetchedAt) }}</p>
           </header>
@@ -102,7 +133,8 @@
             <div class="candidate-toolbar">
               <div class="candidate-title">
                 <span class="field-name">可选号码与随机选项</span>
-                <p class="faint">{{ candidates.length }} 个选项（{{ groupSummary }}）<template v-if="candidateQuery.trim()"> · 匹配 {{ filteredCount }} 个</template></p>
+                <p class="faint"><ProviderBadge :provider="batchProvider" :name="providerState.nameOf(batchProvider)" />
+                  {{ candidates.length }} 个选项（{{ groupSummary }}）<template v-if="candidateQuery.trim()"> · 匹配 {{ filteredCount }} 个</template></p>
               </div>
               <AppInput v-model="candidateQuery" type="search" icon="search" size="sm" placeholder="筛选号码 / 国家 / 随机" aria-label="筛选号码、国家或随机分配" />
             </div>
@@ -151,7 +183,9 @@
               <strong v-if="selectedRandom">{{ RANDOM_CARD_TITLE }}</strong>
               <strong v-else class="mono">{{ formatPhone(selectedCandidate.phone_number, selectedCandidate.phone_display) }}</strong>
               <span class="country-badge mono">{{ normalizeCountryCode(selectedCandidate.country_code) }}</span>
-              <span class="faint">{{ countryLabel(selectedCandidate.country_code) }}<template v-if="selectedRandom"> · 不可挑选具体号码，支付后确认</template> · {{ packageSummary(selectedCandidate) }}</span>
+              <ProviderBadge :provider="selectedCandidate.provider || batchProvider"
+                :name="providerState.nameOf(selectedCandidate.provider || batchProvider)" />
+              <span class="faint">{{ countryLabel(selectedCandidate.country_code, availableCountries) }}<template v-if="selectedRandom"> · 不可挑选具体号码，支付后确认</template> · {{ packageSummary(selectedCandidate) }}</span>
             </div>
             <fieldset v-if="selectedCandidate?.packages.length" class="packages" :disabled="ordering">
               <legend class="field-name">可用套餐</legend>
@@ -178,6 +212,7 @@
         <p class="eyebrow">03 / REVIEW</p>
         <h2 id="purchase-summary-title" class="section-title">订单摘要</h2>
         <dl class="summary-lines">
+          <div><dt>上游</dt><dd>{{ effectiveProviderName }}</dd></div>
           <div><dt>账号</dt><dd class="mono">{{ accountLabel }}</dd></div>
           <div><dt>国家</dt><dd>{{ summaryCountry }}</dd></div>
           <div><dt>号码</dt><dd :class="{ mono: !selectedRandom }">{{ summaryPhone }}</dd></div>
@@ -202,12 +237,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { useMessage } from 'naive-ui'
+import { useMessage } from '@/feedback'
 import AppButton from '@/components/AppButton.vue'
 import AppInput from '@/components/AppInput.vue'
 import DeskState from '@/components/admin/DeskState.vue'
 import Icon from '@/components/Icon.vue'
 import PaymentTicket from '@/components/admin/PaymentTicket.vue'
+import ProviderBadge from '@/components/admin/ProviderBadge.vue'
 import { apiGet, apiPost, ApiError } from '@/api/client'
 import type { Account, AvailableCountry, AvailableNumbers, Candidate, OrderCheckResult, OrderCreated, Paged } from '@/api/types'
 import {
@@ -217,8 +253,12 @@ import {
   isRandomAssignmentNotice, isRandomCandidate, normalizeCountryCode, orderPackageId,
   orderPhoneNumber, packageSummaryLabel, pickDefaultCandidate, priceLabel,
   randomFallbackCountries, toggleCountry,
-  type CandidateGroup, type CountryCode,
+  type CandidateGroup,
 } from '@/utils/candidates'
+import { useProviders } from '@/composables/useProviders'
+import {
+  groupByProvider, providerById, providerCountries, providerIdOf,
+} from '@/utils/providers'
 import { statusMeta } from '@/utils/labels'
 import { formatAmount, formatPhone } from '@/utils/format'
 import { shortTime } from '@/utils/time'
@@ -228,7 +268,11 @@ const accounts = ref<Account[]>([])
 const loadingAccounts = ref(true)
 const accountsError = ref('')
 const accountId = ref<number | null>(null)
-const selectedCountries = ref<CountryCode[]>([...DEFAULT_SELECTED_COUNTRIES])
+const providerState = useProviders()
+/** 先选的上游插件；空 = 全部上游（账号按插件分组选择）。 */
+const selectedProviderId = ref('')
+const selectedCountries = ref<string[]>([...DEFAULT_SELECTED_COUNTRIES])
+const batchProvider = ref('')
 const candidates = ref<Candidate[]>([])
 const selected = ref('')
 const candidateQuery = ref('')
@@ -248,17 +292,53 @@ const error = ref('')
 const paymentPanel = ref<HTMLElement | null>(null)
 const selectionPanel = ref<HTMLElement | null>(null)
 
-const stages = ['账号与国家', '号码与套餐', '确认与付款']
-const requestCountries = computed(() => countriesParam(selectedCountries.value))
+const stages = ['上游、账号与国家', '号码与套餐', '确认与付款']
+const filteredAccounts = computed(() => selectedProviderId.value
+  ? accounts.value.filter((a) => providerIdOf(a) === selectedProviderId.value)
+  : accounts.value)
+const accountGroups = computed(() =>
+  groupByProvider(filteredAccounts.value, providerState.providers.value))
+const disabledProviders = computed(() =>
+  providerState.providers.value.filter((provider) => !provider.enabled))
+const currentAccount = computed(() => accounts.value.find((a) => a.id === accountId.value))
+/** 生效上游：先选的插件优先，否则跟随所选账号所属插件。 */
+const effectiveProviderId = computed(() =>
+  selectedProviderId.value || (currentAccount.value ? providerIdOf(currentAccount.value) : ''))
+const effectiveProvider = computed(() =>
+  providerById(providerState.providers.value, effectiveProviderId.value))
+const effectiveProviderName = computed(() =>
+  effectiveProviderId.value ? providerState.nameOf(effectiveProviderId.value) : '未选择')
+const providerDisabled = computed(() => effectiveProvider.value?.enabled === false)
+/** 国家选项来自插件声明；清单未加载/插件未声明时回落内置三国（旧后端兼容）。 */
+const availableCountries = computed(() => {
+  const declared = providerCountries(effectiveProvider.value)
+  if (declared.length) return declared
+  return effectiveProvider.value ? [] : COUNTRIES.map((c) => ({
+    code: c.code as string, name: c.name, assignment: c.assignment as string,
+  }))
+})
+const countryHint = computed(() => {
+  const random = availableCountries.value.filter((c) => c.assignment === 'random')
+  const picked = availableCountries.value.filter((c) => c.assignment !== 'random')
+  const parts = ['至少选一个；多国同屏分组展示。']
+  if (picked.length) parts.push(`${picked.map((c) => c.name).join('、')}可挑具体号码。`)
+  if (random.length) parts.push(`${random.map((c) => c.name).join('、')}随机分配、不可挑选。`)
+  return parts.join('')
+})
+const requestCountries = computed(() =>
+  countriesParam(selectedCountries.value, availableCountries.value))
 const matchingBatch = computed(() =>
   fetchedCountries.value === requestCountries.value && fetchedAccountId.value === accountId.value)
-const activeAccountCount = computed(() => accounts.value.filter((a) => a.status === 'active').length)
+const activeAccountCount = computed(() => filteredAccounts.value.filter((a) =>
+  a.status === 'active'
+  && providerById(providerState.providers.value, providerIdOf(a))?.enabled !== false).length)
 const selectedCandidate = computed(() => matchingBatch.value
   ? candidates.value.find((c) => candidateKey(c) === selected.value)
   : undefined,
 )
-const candidateGroups = computed(() =>
-  groupCandidates(candidates.value, countryBatches.value, selectedCountries.value, candidateQuery.value))
+const candidateGroups = computed(() => groupCandidates(
+  candidates.value, countryBatches.value, selectedCountries.value,
+  candidateQuery.value, availableCountries.value))
 const filteredCount = computed(() => candidateGroups.value.reduce((sum, g) => sum + g.items.length, 0))
 const countryErrors = computed(() => candidateGroups.value.filter((g) => g.error))
 const groupSummary = computed(() => candidateGroups.value
@@ -271,10 +351,12 @@ const summaryPhone = computed(() => !selectedCandidate.value
     : formatPhone(selectedCandidate.value.phone_number, selectedCandidate.value.phone_display))
 const fetchLabel = computed(() => !matchingBatch.value || !candidates.value.length
   ? '拉取号码'
-  : selectedCountries.value.includes('CA') ? '换一批号码' : '重新拉取')
+  : availableCountries.value.some((c) =>
+      c.assignment !== 'random' && selectedCountries.value.includes(c.code))
+    ? '换一批号码' : '重新拉取')
 const summaryCountry = computed(() => selectedCandidate.value
-  ? countryLabel(selectedCandidate.value.country_code)
-  : selectedCountries.value.map((code) => countryLabel(code)).join(' + '))
+  ? countryLabel(selectedCandidate.value.country_code, availableCountries.value)
+  : selectedCountries.value.map((code) => countryLabel(code, availableCountries.value)).join(' + '))
 const selectedPkg = computed(() => selectedCandidate.value?.packages.find((p) => p.id === packageId.value && !p.already_bought))
 const summaryPackage = computed(() => selectedPkg.value?.label
   ?? (selectedRandom.value ? PACKAGE_UNKNOWN_LABEL : '未选择'))
@@ -290,6 +372,7 @@ const accountLabel = computed(() => {
 })
 // 随机项无套餐也可下单（package_id 不传）；挑选项仍必须选中可购套餐。
 const canOrder = computed(() => accountId.value !== null
+  && !providerDisabled.value
   && canOrderCandidate(selectedCandidate.value, packageId.value)
   && !loadingNumbers.value && !ordering.value && !order.value)
 const activeStep = computed(() => order.value || canOrder.value || ordering.value ? 3 : matchingBatch.value ? 2 : 1)
@@ -314,13 +397,13 @@ function groupMeta(group: CandidateGroup<Candidate>) {
 
 function candidateAriaLabel(candidate: Candidate) {
   if (!isRandomCandidate(candidate)) {
-    return `${countryLabel(candidate.country_code)} ${formatPhone(candidate.phone_number, candidate.phone_display)}`
+    return `${countryLabel(candidate.country_code, availableCountries.value)} ${formatPhone(candidate.phone_number, candidate.phone_display)}`
   }
   const extras = [
     hasPackage(candidate) ? '' : PACKAGE_UNKNOWN_LABEL,
     isKnownPrice(candidate.buy_price) ? '' : PRICE_UNKNOWN_LABEL,
   ].filter(Boolean).join('，')
-  return `${countryLabel(candidate.country_code)}${RANDOM_CARD_TITLE}，不可挑选具体号码，支付后确认${extras ? `，${extras}` : ''}`
+  return `${countryLabel(candidate.country_code, availableCountries.value)}${RANDOM_CARD_TITLE}，不可挑选具体号码，支付后确认${extras ? `，${extras}` : ''}`
 }
 
 function packageSummary(candidate: Candidate) {
@@ -343,8 +426,12 @@ async function loadAccounts() {
     // 服务端已按“未持有号码”过滤；前端再过滤一次，避免旧接口返回已占号账号。
     const free = data.items.filter((a) => !a.numbers_count)
     accounts.value = free
-    if (accountId.value === null || !free.some((a) => a.id === accountId.value)) {
-      accountId.value = free.find((a) => a.status === 'active')?.id ?? null
+    const pool = selectedProviderId.value
+      ? free.filter((a) => providerIdOf(a) === selectedProviderId.value)
+      : free
+    if (accountId.value === null || !pool.some((a) => a.id === accountId.value)) {
+      accountId.value = pool.find((a) => a.status === 'active'
+        && providerById(providerState.providers.value, providerIdOf(a))?.enabled !== false)?.id ?? null
     }
   } catch (err) {
     if (ticket !== accountsSeq) return
@@ -363,6 +450,7 @@ function resetBatch() {
   fetchedAt.value = null
   fetchedCountries.value = null
   fetchedAccountId.value = null
+  batchProvider.value = ''
   numbersError.value = ''
   error.value = ''
   candidateQuery.value = ''
@@ -370,15 +458,46 @@ function resetBatch() {
 
 watch(requestCountries, resetBatch)
 
-function toggleSelectedCountry(code: CountryCode) {
+// 切换生效上游（选插件或换账号跨插件）：国家重置为该插件声明全集，旧批次作废。
+watch(effectiveProviderId, (next, previous) => {
+  if (next === previous) return
+  selectedCountries.value = availableCountries.value.map((c) => c.code)
+  resetBatch()
+})
+// 插件清单后到时，若当前国家选择不在声明内（如声明只有 US），重置为声明全集。
+watch(() => availableCountries.value.map((c) => c.code).join(','), () => {
+  const codes = availableCountries.value.map((c) => c.code)
+  if (codes.length && selectedCountries.value.some((code) => !codes.includes(code))) {
+    selectedCountries.value = codes
+  }
+})
+
+function toggleSelectedCountry(code: string) {
   if (loadingNumbers.value || ordering.value) return
-  selectedCountries.value = toggleCountry(selectedCountries.value, code)
+  selectedCountries.value = toggleCountry(selectedCountries.value, code, availableCountries.value)
+}
+
+function pickProvider(event: Event) {
+  const id = (event.target as HTMLSelectElement).value
+  if (loadingNumbers.value || ordering.value || id === selectedProviderId.value) return
+  if (id && providerById(providerState.providers.value, id)?.enabled === false) return
+  selectedProviderId.value = id
+  const pool = id
+    ? accounts.value.filter((a) => providerIdOf(a) === id)
+    : accounts.value
+  if (!pool.some((a) => a.id === accountId.value && a.status === 'active')) {
+    accountId.value = pool.find((a) => a.status === 'active'
+      && providerById(providerState.providers.value, providerIdOf(a))?.enabled !== false)?.id ?? null
+  }
+  resetBatch()
 }
 
 function pickAccount(event: Event) {
   const id = Number((event.target as HTMLSelectElement).value)
   if (loadingNumbers.value || ordering.value || id === accountId.value) return
-  if (!accounts.value.some((a) => a.id === id && a.status === 'active')) return
+  const target = accounts.value.find((a) => a.id === id && a.status === 'active')
+  if (!target) return
+  if (providerById(providerState.providers.value, providerIdOf(target))?.enabled === false) return
   accountId.value = id
   resetBatch()
 }
@@ -391,6 +510,7 @@ function setDefaultPackage() {
 
 async function loadNumbers() {
   if (accountId.value === null || loadingNumbers.value || ordering.value) return
+  if (providerDisabled.value || !availableCountries.value.length) return
   const id = accountId.value
   const markets = requestCountries.value
   const force = matchingBatch.value && candidates.value.length > 0
@@ -409,6 +529,7 @@ async function loadNumbers() {
     const fallback = selectedCountries.value.length === 1 ? selectedCountries.value[0] : ''
     const items: Candidate[] = (data.items ?? []).map((item) => ({
       ...item,
+      provider: item.provider || data.provider || effectiveProviderId.value,
       phone_number: item.phone_number ?? '',
       phone_display: item.phone_display ?? '',
       buy_price: item.buy_price ?? null,
@@ -425,8 +546,9 @@ async function loadNumbers() {
     // 防御旧后端：error 里写「将为用户随机分配号码」不是拉取失败。
     // 补一张可选的随机分配卡（无套餐、价格未知，可直接下单），并清掉该组 error，
     // 不再显示红色失败条；真失败文案不命中，保留失败+重试样式。
-    for (const code of randomFallbackCountries(items, batches, selectedCountries.value)) {
+    for (const code of randomFallbackCountries(items, batches, selectedCountries.value, availableCountries.value)) {
       items.push({
+        provider: data.provider || effectiveProviderId.value,
         phone_number: '', phone_display: '随机分配', buy_price: null,
         country_code: code, assignment: 'random', packages: [],
       })
@@ -440,6 +562,7 @@ async function loadNumbers() {
       }
     }
     candidates.value = items
+    batchProvider.value = data.provider || effectiveProviderId.value
     countryBatches.value = batches
     candidateQuery.value = ''
     fetchedAt.value = data.fetched_at
@@ -498,7 +621,7 @@ async function check() {
   try {
     const data = await apiPost<OrderCheckResult>(`/admin/orders/${orderNo}/check`)
     if (ticket !== checkSeq || order.value?.order_no !== orderNo) return
-    order.value = { ...order.value, status: data.status }
+    order.value = { ...order.value, status: data.status, provider: data.provider || order.value.provider }
     if (data.status === 'paid') {
       checkResult.value = '支付成功，号码已进入「我的号码」。'
       message.success('支付成功')
@@ -534,7 +657,7 @@ async function resetOrder() {
   selectionPanel.value?.querySelector<HTMLElement>('h2')?.focus()
 }
 
-onMounted(loadAccounts)
+onMounted(() => { void providerState.load(); void loadAccounts() })
 </script>
 
 <style scoped>
@@ -571,6 +694,7 @@ onMounted(loadAccounts)
 .step-head .faint, .pay-note, .source-form .faint { font-size: var(--fs-13, 13px); line-height: var(--lh-snug); }
 .step :deep(.desk-state) { margin: var(--step-pad); }
 .source-form, .candidate-pick { display: grid; gap: 14px; padding: var(--step-pad); }
+.provider-pick { display: grid; gap: 6px; padding: var(--step-pad) var(--step-pad) 0; }
 .source-form { align-items: start; }
 .fetch-action { margin-top: 26px; min-height: 44px; }
 .source-form { grid-template-columns: minmax(0, 1.05fr) minmax(0, 20em) auto; }

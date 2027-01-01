@@ -12,8 +12,8 @@ from ..db import get_db
 from ..deps import audit, current_admin, no_store, site_write_guard
 from ..errors import fail
 from ..models import Account, Admin, Proxy
+from ..providers import ApiError, get_provider
 from ..security import encrypt
-from ..services.kitesim import ApiError, probe_proxy
 from ..services.proxy_config import ProxyConfigError, http_proxy, stored_password, validated_host
 from ..services.proxy_subscription import SubscriptionError, import_subscription
 
@@ -184,7 +184,7 @@ def patch_proxy(proxy_id: int, body: ProxyPatch, request: Request, db: Session =
 def delete_proxy(proxy_id: int, request: Request, db: Session = Depends(get_db),
                  admin: Admin = Depends(current_admin)):
     proxy = _get_proxy(db, proxy_id)
-    in_use = "代理仍绑定到账号，请先在账号详情中解绑再删除"
+    in_use = "代理仍绑定到账号，请先在账号详情中解除绑定再删除"
     if db.query(Account.id).filter(Account.proxy_id == proxy_id).first():
         fail(409, "PROXY_IN_USE", in_use)
     try:
@@ -200,11 +200,16 @@ def delete_proxy(proxy_id: int, request: Request, db: Session = Depends(get_db),
 
 
 @router.post("/proxies/{proxy_id}/test")
-def test_proxy_connection(proxy_id: int, request: Request, db: Session = Depends(get_db),
+def test_proxy_connection(proxy_id: int, request: Request, provider: str = "kitesim",
+                          db: Session = Depends(get_db),
                           admin: Admin = Depends(current_admin)):
     proxy = _get_proxy(db, proxy_id)
     try:
-        probe_proxy(http_proxy(proxy))
+        plugin = get_provider(provider)
+    except ApiError as exc:
+        fail(422, exc.code, exc.message)
+    try:
+        plugin.probe_proxy(http_proxy(proxy))
         result = {"ok": True}
     except (ProxyConfigError, ApiError) as exc:
         if isinstance(exc, ApiError) and exc.retry_after is not None:

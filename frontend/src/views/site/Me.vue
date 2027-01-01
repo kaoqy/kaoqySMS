@@ -4,7 +4,7 @@
       <div>
         <p class="eyebrow accent">SIGNAL DESK / PRIVATE</p>
         <h1 class="display-type">我的工作台</h1>
-        <p class="faint">管理已兑换的号码、私人短信、Agent 接入与站点账号设置。</p>
+        <p class="faint">管理已兑换的号码、私有短信、Agent 接入与站点账号设置。</p>
         <p v-if="auth.email || auth.oauth" class="account-origin">
           <span v-if="auth.oauth" class="origin-chip"><Icon name="globe" :size="13" />NodeLoc</span>
           <span v-if="auth.email" class="mono">{{ auth.email }}</span>
@@ -78,19 +78,27 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import AppButton from '@/components/AppButton.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import Icon from '@/components/Icon.vue'
 import DeskList from '@/components/siteDesk/DeskList.vue'
-import RedemptionLedger from '@/components/siteDesk/RedemptionLedger.vue'
-import SiteApiKeys from '@/components/siteDesk/SiteApiKeys.vue'
 import SiteInbox from '@/components/siteDesk/SiteInbox.vue'
 import SiteNumbersLedger from '@/components/siteDesk/SiteNumbersLedger.vue'
-import SitePasswordForm from '@/components/siteDesk/SitePasswordForm.vue'
 import SiteSessionNotice from '@/components/siteDesk/SiteSessionNotice.vue'
-import SiteTelegramForm from '@/components/siteDesk/SiteTelegramForm.vue'
+import SkeletonRows from '@/components/SkeletonRows.vue'
+
+// 非默认标签页懒加载：首屏只下号码清单，API/Telegram/密码/记录点开才取 chunk。
+const asyncTab = (loader: () => Promise<unknown>) => defineAsyncComponent({
+  loader: loader as () => Promise<never>,
+  loadingComponent: SkeletonRows,
+  delay: 120,
+})
+const RedemptionLedger = asyncTab(() => import('@/components/siteDesk/RedemptionLedger.vue'))
+const SiteApiKeys = asyncTab(() => import('@/components/siteDesk/SiteApiKeys.vue'))
+const SiteTelegramForm = asyncTab(() => import('@/components/siteDesk/SiteTelegramForm.vue'))
+const SitePasswordForm = asyncTab(() => import('@/components/siteDesk/SitePasswordForm.vue'))
 import { apiGet, ApiError } from '@/api/client'
 import type { SiteNumber } from '@/api/siteTypes'
 import type { Paged } from '@/api/types'

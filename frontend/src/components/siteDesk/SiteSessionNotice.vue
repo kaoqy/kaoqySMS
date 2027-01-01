@@ -1,5 +1,5 @@
 <template>
-  <EmptyState icon="lock" title="请重新验证站点登录" hint="当前无法验证你的站点会话。已隐藏私人内容。">
+  <EmptyState icon="lock" title="请重新验证站点登录" hint="当前无法验证你的站点会话。已隐藏私有内容。">
     <template #action><AppButton variant="primary" :loading="busy" @click="recover">重新验证登录</AppButton></template>
   </EmptyState>
 </template>

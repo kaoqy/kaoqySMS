@@ -6,7 +6,7 @@
         <div>
           <p class="eyebrow accent">{{ inbox ? 'SMS INBOX' : 'ASSIGNED LINES' }}</p>
           <h2 class="section-title">{{ inbox ? '选择收件号码' : '我的号码' }}</h2>
-          <p class="sd-note">{{ inbox ? '每个号码有独立收件箱，只显示归属期间收到的短信。' : '只有你登录后才能在这里查看完整号码和私人短信。' }}</p>
+          <p class="sd-note">{{ inbox ? '每个号码有独立收件箱，只显示归属期间收到的短信。' : '只有你登录后才能在这里查看完整号码和私有短信。' }}</p>
         </div>
         <AppButton size="sm" variant="outline" :loading="busy" @click="reload">
           <template #icon><Icon name="refresh" :size="15" /></template>刷新号码
@@ -15,7 +15,7 @@
     </template>
     <template #default="{ items }">
       <div class="card sd-ledger private-lines">
-        <div class="sd-ledger-head" aria-hidden="true"><span>号码 / 地区</span><span>使用期（本机时间）</span><span>短信数</span><span>操作</span></div>
+        <div class="sd-ledger-head" aria-hidden="true"><span>号码 / 国家 / 地区</span><span>使用期（本机时间）</span><span>短信数</span><span>操作</span></div>
         <ul role="list">
           <li v-for="line in items" :key="line.id" class="sd-ledger-row">
             <div class="sd-cell sd-primary-cell">
@@ -60,7 +60,7 @@
       </div>
     </template>
     <template #empty>
-      <EmptyState :icon="inbox ? 'inbox' : 'phone'" title="还没有私人号码" hint="兑换成功后，可在这里查看完整号码和归属期间收到的短信。">
+      <EmptyState :icon="inbox ? 'inbox' : 'phone'" title="还没有私有号码" hint="兑换成功后，可在这里查看完整号码和归属期间收到的短信。">
         <template #action><RouterLink :to="{ name: 'siteShop' }" class="btn btn-outline btn-sm">前往号码兑换<Icon name="arrowRight" :size="15" /></RouterLink></template>
       </EmptyState>
     </template>

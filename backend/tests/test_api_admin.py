@@ -41,5 +41,11 @@ def test_settings_roundtrip(admin_client):
 
 
 def test_stats_and_jobs(admin_client):
-    assert admin_client.get("/api/admin/stats").status_code == 200
+    resp = admin_client.get("/api/admin/stats")
+    assert resp.status_code == 200
+    trend = resp.json()["data"]["trend_14d"]
+    assert len(trend["days"]) == 14
+    for key in ("sms", "orders_paid", "site_users", "redemptions"):
+        assert len(trend[key]) == 14
+        assert all(isinstance(v, int) and v >= 0 for v in trend[key])
     assert admin_client.get("/api/admin/jobs").status_code == 200

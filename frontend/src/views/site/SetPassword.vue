@@ -34,7 +34,7 @@
       </AppButton>
       <p class="faint site-auth-note">设置完成后，你仍可以随时用 NodeLoc 登录；站点密码也可用于普通登录。</p>
     </form>
-    <template #footer><span>仅此一步完成后才能使用私人号码与短信</span></template>
+    <template #footer><span>仅此一步完成后才能使用私有号码与短信</span></template>
   </AuthFrame>
 </template>
 

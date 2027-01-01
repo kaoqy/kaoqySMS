@@ -1,5 +1,8 @@
 # 上游接口实测存档
 
+> v0.3.0 起上游已插件化（KiteSim 为内置插件），插件接口与开发指南见
+> [PROVIDERS.md](PROVIDERS.md)；本文继续记录 KiteSim 原始接口指纹。
+
 > 这份文件记录**当时**的真实响应指纹。上游改字段时以这里为基线排查。
 > 由 `scripts/probe_temp_mail.py` / `scripts/probe_kitesim.py` 追加。
 

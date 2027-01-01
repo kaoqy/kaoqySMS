@@ -14,6 +14,7 @@
             <p class="eyebrow">NUMBER RECORD <span class="mono">/ {{ detail.country_code }}</span></p>
             <h2 id="detail-number-title" class="number-title mono">{{ formatPhone(detail.phone_number, detail.phone_display) }}</h2>
             <div class="status-line">
+              <ProviderBadge :provider="detail.provider" :name="providerState.nameOf(detail.provider)" />
               <StatusTag :status="detail.status" />
               <span v-if="detail.label" class="faint">{{ detail.label }}</span>
             </div>
@@ -31,9 +32,15 @@
         </p>
         <dl class="detail-metadata">
           <div>
-            <dt>上游服务期（KiteSim）</dt>
+            <dt>上游服务期（{{ providerState.nameOf(detail.provider) }}）</dt>
             <dd><DaysLeft :days-left="detail.days_left" :expire-at="detail.expire_at" :remaining-seconds="detail.remaining_seconds" :expired="detail.expired" :expiring-soon="detail.expiring_soon" /></dd>
             <dd v-if="detail.expire_at" class="faint mono secondary" :title="fullTime(detail.expire_at, 'upstream')">{{ shortTime(detail.expire_at, 'upstream') }} 到期</dd>
+            <dd v-if="serviceProgress !== null" class="service-progress">
+              <span class="progress-track" role="progressbar" aria-label="上游服务期剩余（以 90 天为满格）"
+                :aria-valuenow="Math.round(serviceProgress)" aria-valuemin="0" aria-valuemax="100">
+                <span class="progress-fill" :class="{ warn: detail.expiring_soon, bad: detail.expired }" :style="{ width: `${serviceProgress}%` }" />
+              </span>
+            </dd>
           </div>
           <div>
             <dt>归属账号</dt><dd class="mono">#{{ detail.account_id }}</dd>
@@ -87,7 +94,7 @@
               <dt>真实续费</dt>
               <dd>
                 <span class="pill" :class="detail.needs_upstream_renewal ? 'warn' : 'ok'">
-                  {{ detail.needs_upstream_renewal ? '需要去 KiteSim 续费' : '服务期足够' }}
+                  {{ detail.needs_upstream_renewal ? '需要去上游续费' : '服务期足够' }}
                 </span>
               </dd>
               <dd v-if="detail.upstream_expiring" class="faint secondary">上游即将到期</dd>
@@ -135,16 +142,20 @@
         <time v-if="fetchedAt" :datetime="fetchedAt" class="faint mono" :title="fullTime(fetchedAt)">上次读取 {{ shortTime(fetchedAt) }}</time>
         <span v-if="auto && loading" class="faint" role="status">正在更新…</span>
       </div>
+      <div v-if="items.length > 3" class="inbox-search">
+        <AppInput v-model="smsQuery" icon="search" type="search" placeholder="搜索发件人 / 内容 / 验证码" aria-label="搜索已加载短信" />
+        <p v-if="smsQuery.trim()" class="faint" role="status">匹配 <strong class="mono">{{ filteredItems.length }}</strong> / {{ items.length }} 条</p>
+      </div>
       <div v-if="detail?.last_error" class="notice bad poll-error" role="alert">
         <Icon name="alert" :size="16" /> <span>最近抓取错误：{{ detail.last_error }}</span>
       </div>
       <DeskState v-if="smsError" class="sms-error" kind="error" title="无法读取短信" :hint="smsError" />
       <SmsList
         v-if="!smsError || items.length"
-        :items="items"
+        :items="filteredItems"
         :loading="loading && !items.length"
-        empty-title="此号码还没有收到短信"
-        empty-hint="短信由后台错峰抓取；可加入高频轮询，稍后再刷新查看。"
+        :empty-title="smsQuery.trim() ? '没有匹配的短信' : '此号码还没有收到短信'"
+        :empty-hint="smsQuery.trim() ? '换个关键词，或清除搜索查看全部已加载短信。' : '短信由后台错峰抓取；可加入高频轮询，稍后再刷新查看。'"
       />
     </section>
 
@@ -159,10 +170,11 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { useDialog, useMessage } from 'naive-ui'
+import { useDialog, useMessage } from '@/feedback'
 import AppButton from '@/components/AppButton.vue'
+import AppInput from '@/components/AppInput.vue'
 import AppNumber from '@/components/AppNumber.vue'
 import AppSwitch from '@/components/AppSwitch.vue'
 import CopyButton from '@/components/CopyButton.vue'
@@ -174,6 +186,8 @@ import RefreshButton from '@/components/RefreshButton.vue'
 import RenewDialog from '@/components/RenewDialog.vue'
 import SmsList from '@/components/SmsList.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import ProviderBadge from '@/components/admin/ProviderBadge.vue'
+import { useProviders } from '@/composables/useProviders'
 import { apiGet, apiPatch, apiPost, ApiError } from '@/api/client'
 import type { AdminNumber, AdminNumberDetail, AdminSms, AdminSmsResponse } from '@/api/types'
 import { formatAmount, formatPhone } from '@/utils/format'
@@ -184,6 +198,7 @@ const route = useRoute()
 const message = useMessage()
 const dialog = useDialog()
 const id = Number(route.params.id)
+const providerState = useProviders()
 const detail = ref<AdminNumber | null>(null)
 const full = ref<AdminNumberDetail | null>(null)
 const items = ref<AdminSms[]>([])
@@ -198,6 +213,19 @@ const showRenew = ref(false)
 const adjustDays = ref(30)
 const adjusting = ref(false)
 const releasing = ref(false)
+const smsQuery = ref('')
+const filteredItems = computed(() => {
+  const q = smsQuery.value.trim().toLowerCase()
+  if (!q) return items.value
+  return items.value.filter((item) => [item.sender, item.content, item.code]
+    .some((v) => String(v ?? '').toLowerCase().includes(q)))
+})
+/** 服务期剩余进度：以 90 天为满格的粗略刻度，只用于视觉提示。 */
+const serviceProgress = computed(() => {
+  const days = detail.value?.days_left
+  if (days === null || days === undefined) return null
+  return Math.min(100, Math.max(0, (days / 90) * 100))
+})
 let poller: ReturnType<typeof createVisibilityPoller> | undefined
 let alive = true
 let loadingInFlight = false
@@ -245,15 +273,21 @@ function refreshAfterRenew() {
   else void load()
 }
 
-async function togglePublic(value: boolean) {
+async function togglePublic(value: boolean, withUndo = true) {
   if (!detail.value || loading.value || toggling.value || polling.value) return
+  const previous = detail.value
+  // 乐观更新：先切 UI，失败回滚整份详情快照。
+  detail.value = { ...detail.value, is_public: value }
   toggling.value = true
   try {
     const data = await apiPatch<AdminNumber>(`/admin/numbers/${id}`, { is_public: value })
     detail.value = data
     if (full.value) full.value = { ...full.value, ...data }
-    message.success(data.is_public ? '已公开到前台' : '已取消公开')
+    const text = data.is_public ? '已公开到前台' : '已取消公开'
+    if (withUndo) message.undo(text, () => togglePublic(previous.is_public, false))
+    else message.success(text)
   } catch (err) {
+    detail.value = previous
     message.error(err instanceof ApiError ? err.message : '无法修改公开状态')
   } finally {
     toggling.value = false
@@ -302,7 +336,7 @@ function release() {
   if (!detail.value || adjusting.value || releasing.value) return
   dialog.warning({
     title: '收回这个号码？',
-    content: `${formatPhone(detail.value.phone_number, detail.value.phone_display)} 会从当前用户的工作台移除，站点使用期同时清空；上游号码本身不受影响。`,
+    content: `${formatPhone(detail.value.phone_number, detail.value.phone_display)} 会从当前用户的「我的工作台」移除，站点使用期同时清空；上游号码本身不受影响。`,
     positiveText: '收回号码',
     negativeText: '取消',
     onPositiveClick: async () => {
@@ -333,7 +367,7 @@ watch(auto, (on) => {
   poller.start()
 })
 
-onMounted(() => { void load() })
+onMounted(() => { void providerState.load(); void load() })
 onUnmounted(() => { alive = false; poller?.stop(); poller = undefined })
 </script>
 
@@ -405,6 +439,14 @@ onUnmounted(() => { alive = false; poller?.stop(); poller = undefined })
 .inbox-head h2 { margin: 2px 0 4px; }
 .inbox-preferences { border-block: 1px solid var(--line); padding: 7px 0; }
 .auto-refresh { min-height: var(--touch); }
+.service-progress { margin-top: 6px; }
+.progress-track { display: block; height: 6px; border-radius: 3px; background: var(--muted-surface); overflow: hidden; }
+.progress-fill { display: block; height: 100%; border-radius: 3px; background: var(--ok); transition: width var(--dur-3, .3s) var(--ease-out, ease); }
+.progress-fill.warn { background: var(--warn); }
+.progress-fill.bad { background: var(--bad); }
+.inbox-search { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.inbox-search > :first-child { flex: 0 1 320px; min-width: 0; }
+.inbox-search p { font-size: var(--fs-12, 12px); }
 .poll-error { overflow-wrap: anywhere; }
 .poll-error svg { flex-shrink: 0; }
 .sms-error { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg, 12px); }

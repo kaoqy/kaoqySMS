@@ -12,7 +12,6 @@
 .sd-toolbar > * { min-width: 0; }
 .sd-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
 .sd-waiting { display: flex; align-items: center; gap: 9px; padding-block: 15px; color: var(--ink-3); }
-.sd-skeleton { display: grid; gap: 10px; padding-block: var(--sp-3); }
 .sd-ledger { --sd-pad: clamp(12px, 2vw, 23px); min-width: 0; }
 .sd-ledger-head, .sd-ledger-row {
   display: grid; grid-template-columns: var(--sd-columns, repeat(3, minmax(0, 1fr)));

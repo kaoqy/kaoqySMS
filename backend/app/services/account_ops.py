@@ -1,4 +1,4 @@
-"""账号通用操作：解密取客户端、登录、保活排期。"""
+"""账号通用操作：按账号 provider 路由插件、解密取客户端、登录、保活排期。"""
 from __future__ import annotations
 
 import logging
@@ -11,9 +11,9 @@ from sqlalchemy.orm import Session, object_session
 
 from ..expiry import shanghai_now, storage_time
 from ..models import Account, AccountStatus, Proxy
+from ..providers import ApiError, ClientContext, Provider, get_provider
 from ..security import decrypt, encrypt
-from ..vendor.kitesim import ocr
-from .kitesim import ApiError, KitesimHTTP, KitesimService
+from ..vendor.kitesim import ocr  # noqa: F401  兼容旧 patch 点（插件登录共用同一模块）
 from .proxy_config import ProxyConfigError, http_proxy
 
 log = logging.getLogger("kaoqysms.account")
@@ -40,8 +40,15 @@ def gen_password(length: int = 11) -> str:
     return "".join(chars)
 
 
-def get_client(account: Account, token: str | None = None) -> KitesimService:
-    """Resolve the account's route once for a KiteSim operation (never fall back)."""
+def provider_for(account: Account, *, require_enabled: bool = False) -> Provider:
+    """按账号的 provider 字段取插件；未知插件抛 UNKNOWN_PROVIDER。"""
+    return get_provider(getattr(account, "provider", None) or "kitesim",
+                        require_enabled=require_enabled)
+
+
+def get_client(account: Account, token: str | None = None):
+    """Resolve the account's provider + proxy route once (never fall back)."""
+    provider = provider_for(account)
     tok = token if token is not None else decrypt(account.token_enc)
     proxy = None
     if account.proxy_id is not None:
@@ -50,53 +57,46 @@ def get_client(account: Account, token: str | None = None) -> KitesimService:
             raise ApiError("PROXY_UNAVAILABLE", "无法读取账号绑定的代理")
         row = db.get(Proxy, account.proxy_id, populate_existing=True)
         if row is None:
-            raise ApiError("PROXY_UNAVAILABLE", "账号绑定的代理已不存在，请改绑或解绑")
+            raise ApiError("PROXY_UNAVAILABLE", "账号绑定的代理已不存在，请改绑或解除绑定")
         try:
             proxy = http_proxy(row)
         except ProxyConfigError as exc:
             raise ApiError("PROXY_UNAVAILABLE", str(exc)) from None
-    return KitesimService(http=KitesimHTTP(token=tok or None, proxy=proxy))
+    return provider.create_client(ClientContext(
+        token=tok or None, proxy=proxy, account_id=account.id))
 
 
 def login_account(db: Session, account: Account, password: str | None = None,
-                  service: KitesimService | None = None) -> str:
-    """用 OCR 过图形验证码登录，成功则把 token 落库并返回。"""
+                  service=None) -> str:
+    """经账号所属插件登录，成功则把 token 落库并返回。"""
     pwd = password or decrypt(account.password_enc)
     if not pwd:
         raise ApiError("NO_PASSWORD", "账号没有可用密码")
-
-    kite = service or get_client(account, token="")
-    last_err = None
-    for _ in range(6):
-        code, key = ocr.solve_captcha(kite)
-        try:
-            token = kite.sign_in(account.email, pwd, code, key)
-        except ApiError as exc:
-            last_err = exc
-            if str(exc.code) == "9004":
-                continue
-            raise
-        account.token_enc = encrypt(token)
-        account.token_updated_at = utcnow()
-        account.last_login_at = utcnow()
-        account.status = AccountStatus.active.value
-        account.next_keepalive_at = schedule_next_keepalive()
-        account.last_error = None
-        db.commit()
-        return token
-    raise last_err or ApiError("LOGIN_FAILED", "验证码连续不通过")
+    provider = provider_for(account)
+    client = service or get_client(account, token="")
+    token = provider.login(client, account.email, pwd)
+    account.token_enc = encrypt(token)
+    account.token_updated_at = utcnow()
+    account.last_login_at = utcnow()
+    account.status = AccountStatus.active.value
+    account.next_keepalive_at = schedule_next_keepalive()
+    account.last_error = None
+    db.commit()
+    return token
 
 
 def touch_user_info(db: Session, account: Account) -> dict | None:
-    """探活：能拉到 user/info 说明 token 还有效。"""
+    """探活：能拉到上游 status 说明 token 还有效（401 返回 None）。"""
+    provider = provider_for(account)
     try:
-        info = get_client(account).user_info()
+        info = provider.status(get_client(account))
     except ApiError as exc:
         if str(exc.code) == "401":
             return None
         raise
-    account.kitesim_user_id = info.get("id") or account.kitesim_user_id
-    account.balance = info.get("balance")
+    if isinstance(info, dict):
+        account.kitesim_user_id = info.get("id") or account.kitesim_user_id
+        account.balance = info.get("balance")
     account.last_login_at = utcnow()
     db.commit()
     return info

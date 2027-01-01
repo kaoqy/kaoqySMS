@@ -13,11 +13,26 @@ from sqlalchemy.orm import Session
 from ..db import begin_serial_write, session_scope
 from ..expiry import is_expired, parse_upstream_time, service_expiry, shanghai_now, storage_time
 from ..models import Account, Number, NumberStatus, Sms, UserRedemption
+from ..providers import ApiError, get_provider
 from ..schedule import PollPlan, windows_from_settings
 from . import account_ops, notify
-from .kitesim import ApiError, upstream_cooldown_remaining
 
 log = logging.getLogger("kaoqysms.sms")
+
+
+def upstream_cooldown_remaining(provider_id: str = "kitesim") -> int:
+    """某插件的限流冷却剩余秒数（默认 kitesim，兼容旧调用）。"""
+    try:
+        return get_provider(provider_id).cooldown_remaining()
+    except ApiError:
+        return 0
+
+
+def _cooldown(provider_id: str | None) -> int:
+    pid = provider_id or "kitesim"
+    if pid == "kitesim":
+        return upstream_cooldown_remaining()
+    return upstream_cooldown_remaining(pid)
 
 _poll_lock = Lock()
 _polling: set[int] = set()
@@ -47,7 +62,7 @@ def request_refresh(db: Session, number: Number) -> dict:
     if number.effective_status(shanghai_now()) != NumberStatus.active.value:
         restart_schedule(number_id)
         return {"refreshed": False, "added": 0, "reason": "inactive", "retry_after": 0}
-    wait = upstream_cooldown_remaining()
+    wait = _cooldown(getattr(number, 'provider', None))
     if wait:
         restart_schedule(number_id)
         return {"refreshed": False, "added": 0, "reason": "cooldown", "retry_after": wait}
@@ -85,8 +100,9 @@ def _fetch_and_store(db: Session, number: Number, kite, notify_new: bool) -> int
     number_id, upstream_order, phone = number.id, number.order_id, number.phone_number
     try:
         kite = kite or account_ops.get_client(account)
+        provider = account_ops.provider_for(account)
         db.rollback()
-        data = kite.sms(upstream_order, phone)
+        data = provider.poll_sms(kite, upstream_order, phone)
     except ApiError as exc:
         db.rollback()
         number.last_error = str(exc)
@@ -108,7 +124,7 @@ def _fetch_and_store(db: Session, number: Number, kite, notify_new: bool) -> int
     if claimed_at is not None and claimed_at.utcoffset() is None:
         claimed_at = claimed_at.replace(tzinfo=timezone.utc)
     cutoff = storage_time(claimed_at) if claimed_at is not None else None
-    order_info = (data or {}).get("orderInfo")
+    order_info = (data or {}).get("order_info")
     if (isinstance(order_info, dict) and str(order_info.get("orderStatus")) == "2"
             and str(order_info.get("id")) == str(number.order_id)):
         expire = service_expiry(order_info)
@@ -122,10 +138,10 @@ def _fetch_and_store(db: Session, number: Number, kite, notify_new: bool) -> int
             db.expire(number, ["expire_at"])
 
     added: list[Sms] = []
-    notes = (data or {}).get("noteList") or []
+    notes = (data or {}).get("messages") or []
     # 一次查询取出已存在的 remote_id，避免每条短信一次 SQL（高并发下最耗时的部分）。
     remote_ids = list(dict.fromkeys(
-        str(note["id"]) for note in notes if note.get("id") is not None))
+        str(note["remote_id"]) for note in notes if note.get("remote_id") is not None))
     existing_ids: set[str] = set()
     if remote_ids:
         existing_ids = {row[0] for row in
@@ -133,21 +149,21 @@ def _fetch_and_store(db: Session, number: Number, kite, notify_new: bool) -> int
                         .filter(Sms.number_id == number_id, Sms.remote_id.in_(remote_ids))
                         .all()}
     for note in notes:
-        if note.get("id") is None:
+        if note.get("remote_id") is None:
             continue
-        remote_id = str(note["id"])
+        remote_id = str(note["remote_id"])
         if remote_id in existing_ids:
             continue
         existing_ids.add(remote_id)
         content = note.get("content") or ""
-        sent = note.get("sendTime") or note.get("createTime")
+        sent = note.get("send_time")
         sent_at = parse_upstream_time(sent)
         # Unknown/historical timestamps never grant access to prior-owner messages.
         after_claim = cutoff is not None and sent_at is not None and sent_at > cutoff
         added.append(Sms(number_id=number_id, remote_id=remote_id,
                          was_public=number.is_public,
                          owner_user_id=owner_id if after_claim else None,
-                         sender=note.get("caller"), receiver=note.get("callee"),
+                         sender=note.get("sender"), receiver=note.get("receiver"),
                          content=content, code=account_ops.extract_code(content),
                          send_time=sent))
     if added:
@@ -180,12 +196,12 @@ def _poll_one(number_id: int) -> int | None:
     None 表示本轮未真正尝试（上游冷却），调用方不应重排该号码，
     让它保持到期状态、下一轮优先重试，与旧串行逻辑的 break 语义一致。
     """
-    if upstream_cooldown_remaining():
-        return None
     with session_scope() as db:
         number = db.get(Number, number_id, populate_existing=True)
         if number is None or number.owner_user_id is None or number.is_public:
             return 0
+        if _cooldown(getattr(number, "provider", None)):
+            return None
         return fetch_and_store(db, number)
 
 
@@ -201,7 +217,7 @@ def poll_private(db: Session) -> int:
     try:
         started = time.monotonic()
         now = shanghai_now()
-        eligible = (db.query(Number.id)
+        eligible = (db.query(Number.id, Number.provider)
                     .filter(Number.status == NumberStatus.active.value,
                             Number.is_public.is_(False),
                             Number.order_id.is_not(None),
@@ -211,12 +227,15 @@ def poll_private(db: Session) -> int:
         db.rollback()  # 不在上游 I/O 期间持有候选列表的读快照。
         clock = time.monotonic()
         windows = windows_from_settings()
-        numbers = {number_id: 0 for (number_id,) in eligible}
+        provider_of = {row[0]: (row[1] if len(row) > 1 else "kitesim")
+                       for row in eligible}
+        numbers = {number_id: 0 for number_id in provider_of}
         due = _plan.due(clock, numbers, windows, at=now)
         # 号码越多，单轮处理越多，但仍受上限与上游节流保护。
         budget = min(_SWEEP_MAX_BUDGET, max(_SWEEP_MIN_BUDGET, len(numbers) // 2))
-        batch = due[:budget]
-        if not batch or upstream_cooldown_remaining():
+        batch = [nid for nid in due
+                 if not _cooldown(provider_of.get(nid))][:budget]
+        if not batch:
             return 0
         total = processed = failed = 0
         with ThreadPoolExecutor(max_workers=min(_SWEEP_WORKERS, len(batch)),

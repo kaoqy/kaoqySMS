@@ -74,7 +74,7 @@ def stored_password(proxy: Proxy) -> str | None:
 
 def http_proxy(proxy: Proxy) -> httpx.Proxy:
     if proxy.status != "active":
-        raise ProxyConfigError("代理已停用，请启用、改绑或解绑")
+        raise ProxyConfigError("代理已停用，请启用、改绑或解除绑定")
     password = stored_password(proxy)
     host = validated_host(proxy.scheme, proxy.host, proxy.port, proxy.username, password)
     authority = f"[{host}]" if ":" in host else host

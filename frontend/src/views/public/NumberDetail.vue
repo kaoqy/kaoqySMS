@@ -45,10 +45,10 @@
           <dl class="facts">
             <div>
               <dt>国家 / 地区</dt>
-              <dd class="mono">{{ detail.country_code || '—' }}</dd>
+              <dd>{{ detail.country_code ? countryLabel(detail.country_code) : '—' }}</dd>
             </div>
             <div v-if="detail.expire_at">
-              <dt>到期时间（本机时区）</dt>
+              <dt>到期时间（本机时间）</dt>
               <dd><time class="mono" :datetime="detail.expire_at">{{ fullTime(detail.expire_at, 'upstream') }}</time></dd>
             </div>
             <div>
@@ -64,7 +64,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import CopyButton from '@/components/CopyButton.vue'
 import DaysLeft from '@/components/DaysLeft.vue'
@@ -73,6 +73,7 @@ import Icon from '@/components/Icon.vue'
 import SmsList from '@/components/SmsList.vue'
 import { apiGet, ApiError } from '@/api/client'
 import type { PublicNumber, PublicSms, PublicSmsResponse } from '@/api/types'
+import { countryLabel } from '@/utils/candidates'
 import { formatPhone } from '@/utils/format'
 import { dateTime, fullTime } from '@/utils/time'
 
@@ -153,7 +154,7 @@ onUnmounted(() => { live = false })
 .inbox-label { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 14px; color: var(--ink-3); margin-top: 9px; overflow-wrap: anywhere; }
 .inbox-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(245px, 300px); align-items: start; gap: clamp(16px, 3vw, 42px); }
 .message-ledger { display: grid; gap: 12px; min-width: 0; }
-.toolbar, .toolbar-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 14px; }
+.toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 14px; }
 .toolbar h2, .inbox-facts h2 { margin-top: 4px; }
 .auto-note { margin-top: -6px; }
 .auto-note span { display: block; }
@@ -165,8 +166,6 @@ onUnmounted(() => { live = false })
 .facts dt, .auto-note { color: var(--ink-3); font-size: var(--fs-12); }
 .facts dd { overflow-wrap: anywhere; }
 .fact-time { display: flex; align-items: center; gap: 8px; }
-.auto-choice { display: flex; width: fit-content; align-items: center; min-height: 44px; gap: 8px; cursor: pointer; }
-.auto-choice input { width: 17px; height: 17px; margin: 0; accent-color: var(--acc); }
 .waiting { display: flex; align-items: center; gap: 10px; color: var(--ink-3); }
 .retry { margin-left: auto; }
 @media (max-width: 740px) {

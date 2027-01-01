@@ -61,7 +61,7 @@ onUnmounted(() => { mounted = false; window.clearTimeout(timer) })
 
 <style scoped>
 .sms-records { min-width: 0; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
-.message-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 12px; padding: clamp(11px, 2.2vw, 20px); }
+.message-row { content-visibility: auto; contain-intrinsic-size: auto 120px; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 12px; padding: clamp(11px, 2.2vw, 20px); }
 .message-row + .message-row { border-top: 1px solid var(--line); }
 .sender-mark { width: 34px; height: 34px; display: grid; place-items: center; border-radius: var(--r-sm); background: var(--acc-soft); color: var(--acc); }
 .message-head, .message-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; }
