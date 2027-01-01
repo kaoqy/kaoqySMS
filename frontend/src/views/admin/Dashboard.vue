@@ -252,7 +252,7 @@ onMounted(load)
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 16px;
-  padding: clamp(14px, 2vw, 22px);
+  padding: clamp(11px, 1.8vw, 18px);
   border-bottom: 1px solid var(--line);
 }
 
@@ -270,7 +270,7 @@ onMounted(load)
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.metric-link { padding: clamp(13px, 2.4vw, 24px); }
+.metric-link { padding: clamp(11px, 2vw, 18px); }
 
 .metric + .metric { border-left: 1px solid var(--line); }
 .metric:nth-child(3n + 1) { border-left: 0; }
@@ -281,9 +281,9 @@ onMounted(load)
 .metric dt { display: flex; align-items: center; gap: 4px; color: var(--ink-2); font-weight: 600; }
 .metric dd { margin: 0; }
 .metric .metric-value {
-  margin: 5px 0 6px;
+  margin: 3px 0 4px;
   color: var(--ink-1);
-  font-size: clamp(25px, 4vw, 46px);
+  font-size: clamp(22px, 3vw, 34px);
   font-weight: 700;
   line-height: 1.05;
   letter-spacing: -.045em;
@@ -311,7 +311,7 @@ onMounted(load)
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 5px 12px;
-  padding: 12px clamp(14px, 2vw, 22px);
+  padding: 10px clamp(12px, 1.8vw, 18px);
   overflow-wrap: anywhere;
 }
 

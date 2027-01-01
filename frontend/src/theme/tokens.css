@@ -56,9 +56,9 @@
   --maxw: 1200px; --sidebar-w: 248px; --header-h: 68px;
   /* 触摸与密度：所有可点控件至少 --touch 高；卡片/页面间距统一走 token。 */
   --touch: 44px; --control-h: 44px;
-  --card-pad: clamp(14px, 2.4vw, 24px);
-  --page-gap: clamp(16px, 2.6vw, 28px);
-  --row-pad-y: 12px;
+  --card-pad: clamp(12px, 2vw, 20px);
+  --page-gap: clamp(12px, 2.2vw, 22px);
+  --row-pad-y: 10px;
   --z-behind: -1; --z-base: 0; --z-raised: 1; --z-sticky: 10; --z-header: 40;
   --z-drawer: 60; --z-overlay: 70; --z-modal: 80; --z-toast: 90; --z-tooltip: 100;
 }

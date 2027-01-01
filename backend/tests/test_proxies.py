@@ -172,12 +172,13 @@ def test_binding_requires_active_proxy_and_explicit_unbind_to_delete(admin_clien
 
 def test_binding_is_followed_by_get_post_and_login_then_unbind_is_direct(admin_client, monkeypatch):
     monkeypatch.setattr(account_ops.ocr, "solve_captcha", lambda service: (
-        service.captcha()["value"], "key"))
+        service.captcha()["captchaKey"], "key"))
 
     def respond(request):
         values = {
             "/user/info": {"id": 41, "balance": 0},
-            "/index/captcha-image-base64": {"value": "ABC1"},
+            "/index/captcha-image-base64": {"captchaKey": "ABC1",
+                                            "captchaImageBase64": "aW1n"},
             "/index/sign-in": "new-token",
             "/payment/query": {"mock": True},
         }
@@ -293,10 +294,10 @@ def test_registration_uses_bound_proxy_without_sending_credentials_to_mail_provi
 
     monkeypatch.setattr(register, "get_provider", MailProvider)
     monkeypatch.setattr(register.ocr, "solve_captcha", lambda service: (
-        service.captcha()["value"], "key"))
+        service.captcha()["captchaKey"], "key"))
 
     def respond(request):
-        data = {"/index/captcha-image-base64": {"value": "CODE"}, "/index/sign-in": "reg-token"}
+        data = {"/index/captcha-image-base64": {"captchaKey": "CODE", "captchaImageBase64": "aW1n"}, "/index/sign-in": "reg-token"}
         return httpx.Response(200, json={"code": 200, "data": data.get(request.url.path)})
 
     calls, requests = _capture_http(monkeypatch, respond)

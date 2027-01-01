@@ -11,7 +11,7 @@
         </nav>
         <div class="top-tools">
           <template v-if="site.username">
-            <RouterLink to="/me" class="viewer-chip" :title="site.username">
+            <RouterLink to="/me" class="viewer-chip" :title="site.username" :aria-label="`我的工作台（${site.username}）`">
               <span class="avatar" aria-hidden="true">{{ site.username.slice(0, 1).toUpperCase() }}</span>
               <span class="viewer mono">{{ site.username }}</span>
             </RouterLink>
@@ -87,7 +87,7 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
   transition: box-shadow var(--t), background var(--t);
 }
 .public-top.scrolled { background: color-mix(in srgb, var(--surface) 94%, transparent); box-shadow: 0 10px 30px rgb(24 47 39 / 9%); }
-.top-inner { display: flex; gap: 10px 18px; justify-content: space-between; align-items: center; min-height: 64px; }
+.top-inner { display: flex; gap: 10px 18px; justify-content: space-between; align-items: center; min-height: 60px; }
 .main-nav {
   display: flex; align-items: center; gap: 3px; padding: 4px; min-width: 0;
   border: 1px solid var(--line); border-radius: var(--r-full); background: var(--muted-surface);
@@ -113,22 +113,27 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
 .register-btn { border-radius: var(--r-full); padding-inline: 16px; }
 .exit-error { margin-bottom: 12px; }
 .admin-link { display: inline-flex; gap: 6px; align-items: center; min-height: 44px; }
-.public-content { flex: 1; padding-block: clamp(20px, 3.6vw, 44px) clamp(42px, 6vw, 75px); }
+.public-content { flex: 1; padding-block: clamp(14px, 3vw, 36px) clamp(36px, 5vw, 64px); }
 .public-footer { border-top: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 55%, transparent); }
 .foot-inner { min-height: 66px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 5px 12px; padding-block: 14px; color: var(--ink-3); font-size: var(--fs-12); }
 .foot-mark { letter-spacing: .09em; }
 @media (max-width: 760px) {
-  .top-inner { flex-wrap: wrap; padding-block: 8px 10px; row-gap: 8px; }
-  .main-nav { order: 3; flex: 1 0 100%; justify-content: stretch; }
-  .main-nav .top-link { flex: 1 1 0; padding-inline: 8px; }
-  .top-tools { margin-left: auto; }
-  .viewer { max-width: 10ch; }
-  .logout-btn { padding-inline: 7px; }
+  /* 紧凑两行：品牌+用户/退出/主题一行，导航一行。用户芯片只留头像，
+     长用户名不再把工具区挤到第二行（全名在 title/aria-label）。 */
+  .public-width { padding-inline: 12px; }
+  .top-inner { flex-wrap: wrap; min-height: 0; padding-block: 6px 8px; gap: 6px 8px; }
+  .top-inner :deep(.brand-mark) { gap: 7px; min-height: 40px; }
+  .top-inner :deep(.brand-mark .mark) { width: 32px; height: 32px; }
+  .top-inner :deep(.brand-mark strong) { font-size: 1rem; }
+  .top-inner :deep(.brand-mark small) { display: none; }
+  .main-nav { order: 3; flex: 1 0 100%; justify-content: stretch; padding: 3px; }
+  .main-nav .top-link { flex: 1 1 0; min-height: 36px; padding-inline: 6px; }
+  .top-tools { margin-left: auto; gap: 4px; flex: none; }
+  .viewer-chip { min-height: 40px; padding: 2px; }
+  .viewer { display: none; }
+  .avatar { width: 34px; height: 34px; }
+  .logout-btn, .register-btn { padding-inline: 9px; }
+  .login-link { min-height: 40px; padding-inline: 9px; }
   .foot-inner { flex-direction: column; align-items: flex-start; }
-}
-@media (max-width: 420px) {
-  .viewer-chip { padding-right: 8px; }
-  .viewer { max-width: 7ch; }
-  .login-link { padding-inline: 9px; }
 }
 </style>

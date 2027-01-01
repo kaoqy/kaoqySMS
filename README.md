@@ -21,39 +21,39 @@
 
 ## 界面截图
 
-以下为 v0.3.1 离线演示的实际页面截图；账号、号码和短信均为合成数据（号码为 555-01xx 虚构号段），演示环境不会连接真实上游。全部截图见 [docs/screenshots/v0.3.1/](docs/screenshots/v0.3.1/)，上游插件与添加账号子弹窗见 [v0.3.0 截图](docs/screenshots/v0.3.0/)。
+以下为 v0.3.2 离线演示的实际页面截图；账号、号码和短信均为合成数据（号码为 555-01xx 虚构号段），演示环境不会连接真实上游。全部截图见 [docs/screenshots/v0.3.2/](docs/screenshots/v0.3.2/)，上游插件与添加账号子弹窗见 [v0.3.0 截图](docs/screenshots/v0.3.0/)。
 
 ### 前台顶部栏与号码卡片
 
-![前台顶部栏与号码卡片](docs/screenshots/v0.3.1/home-cards-desktop.png)
+![前台顶部栏与号码卡片](docs/screenshots/v0.3.2/home-cards-desktop.png)
 
-![手机端前台号码卡片](docs/screenshots/v0.3.1/home-cards-mobile.png)
+![手机端前台号码卡片](docs/screenshots/v0.3.2/home-cards-mobile.png)
 
 ### 我的工作台与兑换
 
-![我的工作台](docs/screenshots/v0.3.1/me-workbench-desktop.png)
+![我的工作台](docs/screenshots/v0.3.2/me-workbench-desktop.png)
 
-![手机端我的工作台](docs/screenshots/v0.3.1/me-workbench-mobile.png)
+![手机端我的工作台](docs/screenshots/v0.3.2/me-workbench-mobile.png)
 
-![兑换三步流程](docs/screenshots/v0.3.1/shop-steps-desktop.png)
+![兑换三步流程](docs/screenshots/v0.3.2/shop-steps-desktop.png)
 
-![工作台 API 面板](docs/screenshots/v0.3.1/me-api-panel-desktop.png)
+![工作台 API 面板](docs/screenshots/v0.3.2/me-api-panel-desktop.png)
 
 ### 后台移动端卡片化
 
-![手机端后台我的号码](docs/screenshots/v0.3.1/admin-numbers-cards-mobile-2.png)
+![手机端后台我的号码](docs/screenshots/v0.3.2/admin-numbers-cards-mobile-2.png)
 
-![手机端后台订单](docs/screenshots/v0.3.1/admin-orders-cards-mobile.png)
+![手机端后台订单](docs/screenshots/v0.3.2/admin-orders-cards-mobile.png)
 
 ### 设置标签、侧边栏与运维备份
 
-![设置页标签横滚与侧边栏](docs/screenshots/v0.3.1/admin-settings-tabs-desktop.png)
+![设置页标签横滚与侧边栏](docs/screenshots/v0.3.2/admin-settings-tabs-desktop.png)
 
-![手机端设置页标签](docs/screenshots/v0.3.1/admin-settings-tabs-mobile.png)
+![手机端设置页标签](docs/screenshots/v0.3.2/admin-settings-tabs-mobile.png)
 
-![运维自检与在线备份](docs/screenshots/v0.3.1/admin-ops-desktop.png)
+![运维自检与在线备份](docs/screenshots/v0.3.2/admin-ops-desktop.png)
 
-![手机端运维自检](docs/screenshots/v0.3.1/admin-ops-mobile.png)
+![手机端运维自检](docs/screenshots/v0.3.2/admin-ops-mobile.png)
 
 ## 一键安装
 
