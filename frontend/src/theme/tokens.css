@@ -53,7 +53,7 @@
   --dur-1: 90ms; --dur-2: 140ms; --dur-3: 200ms;
   --ease-out: ease-out; --ease-in-out: ease-in-out;
   --t: var(--dur-2) var(--ease-out); --t-slow: var(--dur-3) var(--ease-out);
-  --maxw: 1200px; --sidebar-w: 230px; --header-h: 68px;
+  --maxw: 1200px; --sidebar-w: 248px; --header-h: 68px;
   /* 触摸与密度：所有可点控件至少 --touch 高；卡片/页面间距统一走 token。 */
   --touch: 44px; --control-h: 44px;
   --card-pad: clamp(14px, 2.4vw, 24px);

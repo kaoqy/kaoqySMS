@@ -117,7 +117,7 @@ def test_callback_creates_user_and_blocks_features_until_password(oauth_admin, m
     assert replay.headers["location"] == "/login?oauth_error=state"
 
 
-def test_verified_email_links_existing_account_without_changing_password(oauth_admin):
+def test_verified_email_does_not_link_unverified_local_password_account(oauth_admin):
     email = f"linked-{uuid4().hex}@example.test"
     with session_scope() as db:
         db.add(User(username=f"link-{uuid4().hex[:10]}", email=email, password_hash="hash",
@@ -128,9 +128,9 @@ def test_verified_email_links_existing_account_without_changing_password(oauth_a
                "email": email, "email_verified": True, "avatar_url": None}
     with session_scope() as db:
         user, linked = oauth.upsert_user(db, config, profile)
-        assert linked is True
-        assert user.email == email and user.password_set is True
-        assert user.password_hash == "hash"
+        # 本地注册邮箱未验证：不能凭 OAuth 已验证邮箱接管本地密码账号。
+        assert linked is False
+        assert user.email != email and user.password_set is False
         assert user.oauth_subject == profile["sub"]
 
 

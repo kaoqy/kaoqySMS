@@ -76,7 +76,7 @@ class FakePurchaseKite:
 
 
 def _install(monkeypatch, kite: FakePurchaseKite) -> None:
-    monkeypatch.setattr(order_service, "_kite", lambda db, acc: kite)
+    monkeypatch.setattr(order_service, "_kite", lambda db, acc, **kw: kite)
 
 
 def _db_number_order(number_id: int, order_no: str):
@@ -312,7 +312,7 @@ def test_check_paid_syncs_actual_phone_from_detail(monkeypatch):
         country="AU", placeholder="61412000000", display="+61 412 000 000")
     fake = FakeCheckKite({"orderStatus": 2, "id": 9001,
                           "phoneNumber": "61412345678", "countryCode": "AU"})
-    monkeypatch.setattr(order_service, "_kite", lambda db, acc: fake)
+    monkeypatch.setattr(order_service, "_kite", lambda db, acc, **kw: fake)
     monkeypatch.setattr(order_service.sms_service, "restart_schedule",
                         lambda number_id: None)
 
@@ -333,7 +333,7 @@ def test_check_paid_syncs_country_change_from_detail(monkeypatch):
         country="US", placeholder="12125550000", display="+1 2125550000")
     fake = FakeCheckKite({"orderStatus": 2, "id": 9002,
                           "phoneNumber": "61412345678", "countryCode": "AU"})
-    monkeypatch.setattr(order_service, "_kite", lambda db, acc: fake)
+    monkeypatch.setattr(order_service, "_kite", lambda db, acc, **kw: fake)
     monkeypatch.setattr(order_service.sms_service, "restart_schedule",
                         lambda number_id: None)
 
@@ -466,7 +466,7 @@ def test_random_notice_empty_placeholder_stored_then_synced_on_paid(
     # 支付确认时详情给出实际号码 → 同步落库
     fake = FakeCheckKite({"orderStatus": 2, "id": 784,
                           "phoneNumber": "12125550199", "countryCode": "US"})
-    monkeypatch.setattr(order_service, "_kite", lambda db, acc: fake)
+    monkeypatch.setattr(order_service, "_kite", lambda db, acc, **kw: fake)
     monkeypatch.setattr(order_service.sms_service, "restart_schedule",
                         lambda number_id: None)
     with session_scope() as db:

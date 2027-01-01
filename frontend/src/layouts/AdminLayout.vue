@@ -12,7 +12,7 @@
           <RouterLink v-for="item in g.items" :key="item.to" :to="item.to" class="side-link"
             :class="{ active: item === activeItem }" :aria-current="item === activeItem ? 'page' : undefined"
             @mouseenter="preload(item.to)" @focus="preload(item.to)">
-            <Icon :name="item.icon" :size="18" />{{ item.label }}
+            <span class="side-icon" aria-hidden="true"><Icon :name="item.icon" :size="18" /></span><span class="side-text">{{ item.label }}</span>
           </RouterLink>
         </section>
       </nav>
@@ -22,7 +22,7 @@
           <span><strong>{{ auth.username || '管理员' }}</strong><small>管理后台</small></span>
         </div>
         <button type="button" class="side-link logout" :disabled="loggingOut" @click="logout">
-          <Icon name="logout" :size="17" />退出登录
+          <span class="side-icon" aria-hidden="true"><Icon name="logout" :size="17" /></span><span class="side-text">退出登录</span>
         </button>
       </div>
     </aside>
@@ -206,26 +206,39 @@ onBeforeUnmount(() => {
 .workspace { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); min-height: 100vh; }
 .sidebar {
   position: sticky; top: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column;
-  min-width: 0; padding: 22px 16px 14px; color: var(--desk-ink); background: var(--desk);
+  min-width: 0; overflow: hidden; padding: 22px 18px 14px; color: var(--desk-ink); background: var(--desk);
   --logo-ink: var(--desk-ink); --logo-dim: var(--desk-dim); --logo-bg: var(--desk-soft); --focus-color: var(--desk-signal);
 }
-.side-top { display: grid; gap: 20px; padding: 0 6px 18px; border-bottom: 1px solid var(--desk-line); }
-.side-index { color: var(--desk-dim); font-size: var(--fs-10); letter-spacing: .06em; }
-.side-nav { display: grid; align-content: start; gap: 16px; flex: 1; overflow: auto; padding: 16px 4px; }
-.side-nav section { display: grid; gap: 3px; }
-.side-label { padding: 0 9px 4px; color: var(--desk-dim); }
-.side-link {
-  width: 100%; min-height: 44px; display: flex; align-items: center; gap: 11px; position: relative;
-  padding: 7px 10px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--desk-ink);
-  text-align: left; font-size: var(--fs-13); cursor: pointer;
+.side-top { display: grid; gap: 20px; padding: 0 8px 18px; border-bottom: 1px solid var(--desk-line); }
+.side-index { color: var(--desk-dim); font-size: var(--fs-10); letter-spacing: .06em; white-space: nowrap; }
+.side-nav {
+  display: grid; align-content: start; gap: 18px; flex: 1; min-height: 0;
+  overflow-y: auto; overflow-x: hidden; padding: 16px 2px;
+  scrollbar-width: thin; scrollbar-color: var(--desk-line) transparent;
 }
-.side-link:hover, .side-link.active { background: var(--desk-soft); }
-.side-link.active { color: var(--desk-signal); font-weight: 700; }
-.side-link.active::after { content: ''; position: absolute; right: 9px; width: 5px; height: 5px; background: currentColor; }
+.side-nav section { display: grid; gap: 3px; min-width: 0; }
+.side-label { padding: 0 12px 5px; color: var(--desk-dim); white-space: nowrap; }
+.side-link {
+  width: 100%; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 12px; position: relative;
+  padding: 8px 12px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--desk-ink);
+  text-align: left; font-size: var(--fs-14, 14px); line-height: 1.4; cursor: pointer;
+}
+.side-icon { flex: none; width: 20px; display: grid; place-items: center; }
+.side-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side-link:hover { background: var(--desk-soft); }
+.side-link.active {
+  background: var(--desk-soft); border-color: var(--desk-line);
+  color: var(--desk-signal); font-weight: 700;
+}
+.side-link.active::before {
+  content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px;
+  border-radius: 0 3px 3px 0; background: currentColor;
+}
+.side-link.active::after { content: ''; flex: none; width: 5px; height: 5px; background: currentColor; }
 .side-footer { padding-top: 12px; border-top: 1px solid var(--desk-line); }
-.operator { display: flex; gap: 9px; align-items: center; min-width: 0; padding: 0 6px 6px; }
+.operator { display: flex; gap: 10px; align-items: center; min-width: 0; padding: 0 8px 6px; }
 .operator span + span { display: grid; min-width: 0; }
-.operator strong { font-size: var(--fs-13); overflow: hidden; text-overflow: ellipsis; }
+.operator strong { font-size: var(--fs-13); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .operator small, .logout { color: var(--desk-dim); }
 .initial { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border: 1px solid var(--desk-line); border-radius: var(--r-sm); color: var(--desk-signal); }
 .workspace-body { min-width: 0; }

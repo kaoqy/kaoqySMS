@@ -113,7 +113,8 @@ def test_sync_old_and_pending_orders_cannot_shorten_a_number(monkeypatch, accoun
         assert sync_service.sync_account_numbers(db, acc, FakeOrderKite([current]))["imported"] == 1
         latest = FakeOrderKite([extended, older, pending])
         result = sync_service.sync_account_numbers(db, acc, latest)
-        assert result == {"imported": 0, "updated": 1, "total": 3}
+        assert result["imported"] == 0 and result["updated"] == 1 and result["total"] == 3
+        assert result["partial"] is False
         number = db.query(Number).filter(Number.account_id == acc.id).one()
         assert number.expire_at == datetime(2040, 4, 2)
         assert number.status == "active"
@@ -206,7 +207,7 @@ def test_create_renewal_order(monkeypatch, admin_client):
         number_id = n.id
 
     fake = FakeRenewKite()
-    monkeypatch.setattr(order_service, "_kite", lambda db, acc: fake)
+    monkeypatch.setattr(order_service, "_kite", lambda db, acc, **kw: fake)
 
     resp = admin_client.post(f"/api/admin/numbers/{number_id}/renew",
                              json={"package_id": "1958014808238002177"})

@@ -50,6 +50,7 @@ export interface Provider {
   accounts_count: number
   numbers_count: number
   orders_count: number
+  cooldown_remaining?: number
 }
 
 export interface ProviderList {

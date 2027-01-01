@@ -28,6 +28,11 @@
       </div>
       <p v-if="!status.bot_ready" class="notice warn" role="status"><Icon name="info" :size="17" />站点机器人当前不可用，暂不能绑定、测试或推送。请联系管理员或稍后重试。</p>
       <template v-else>
+        <ol class="tg-steps" aria-label="绑定步骤">
+          <li :class="{ done: verified }"><span class="mono">1</span>打开机器人发 /start</li>
+          <li :class="{ done: !!pending || verified }"><span class="mono">2</span>填 Chat ID 收绑定码</li>
+          <li :class="{ done: verified }"><span class="mono">3</span>输入 8 位码完成验证</li>
+        </ol>
         <div class="tg-instructions">
           <h3>{{ verified ? '更换接收私聊' : hasBinding ? '重新验证私聊' : '绑定你的私聊' }}</h3>
           <p>先打开站点机器人，点击「开始」或发送 <code class="mono">/start</code>，再输入你自己的数字 Chat ID。</p>
@@ -255,7 +260,23 @@ onBeforeUnmount(() => { live = false; clearChallenge() })
 .telegram-panel { max-width: 780px; overflow-wrap: anywhere; }
 .telegram-panel header { padding-bottom: 11px; border-bottom: 1px solid var(--line); }
 .telegram-panel h2 { margin: 3px 0 5px; }
-.tg-current { padding-bottom: var(--sp-3); border-bottom: 1px solid var(--line); }
+.tg-current {
+  padding: 14px; border: 1px solid var(--line); border-radius: var(--r-lg);
+  background: radial-gradient(300px 140px at 100% -40%, var(--acc-soft), transparent 65%), var(--muted-surface);
+}
+.tg-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tg-steps li {
+  display: flex; align-items: center; gap: 8px; min-width: 0; padding: 9px 11px;
+  border: 1px dashed var(--line-strong); border-radius: var(--r-md); color: var(--ink-3);
+  font-size: var(--fs-12); line-height: 1.35; overflow-wrap: anywhere;
+}
+.tg-steps li span {
+  display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 50%;
+  border: 1px solid var(--line-strong); font-size: var(--fs-11); font-weight: 750;
+}
+.tg-steps li.done { border-style: solid; border-color: var(--acc-line); color: var(--acc); background: var(--acc-soft-2); }
+.tg-steps li.done span { color: var(--on-acc); background: var(--acc); border-color: var(--acc); }
+@media (max-width: 560px) { .tg-steps { grid-template-columns: minmax(0, 1fr); } }
 .tg-destination { margin-top: 5px; }
 .tg-instructions { display: grid; justify-items: start; gap: 6px; min-width: 0; }
 .tg-instructions h3 { font-size: var(--fs-16); }

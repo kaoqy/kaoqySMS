@@ -1,6 +1,6 @@
 <template>
   <div class="settings-sheet">
-    <DeskSettingsSection section-id="settings-password" index="10 / SECURITY" title="管理员密码" description="单独提交密码修改，不会保存上方未提交的设置。">
+    <DeskSettingsSection section-id="settings-password" index="11 / SECURITY" title="管理员密码" description="单独提交密码修改，不会保存上方未提交的设置。">
       <form class="password-form" @submit.prevent="changePassword">
         <div class="form-grid">
           <div class="settings-field"><span>原密码</span><AppInput v-model="pwd.old" type="password" autocomplete="current-password" ariaLabel="原密码" :disabled="changingPwd" /></div>

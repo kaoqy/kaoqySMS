@@ -99,6 +99,7 @@ summary { cursor: pointer; }
 .pill.mute { color: var(--ink-3); }
 
 .btn {
+  -webkit-tap-highlight-color: transparent;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -115,7 +116,7 @@ summary { cursor: pointer; }
   line-height: 1.3;
   cursor: pointer;
   text-align: center;
-  transition: background var(--t), border-color var(--t), color var(--t);
+  transition: background var(--t), border-color var(--t), color var(--t), transform var(--t), box-shadow var(--t);
 }
 .btn:not(:disabled):active { transform: translateY(1px); }
 .btn-primary { background: var(--acc); color: var(--on-acc); }
@@ -165,7 +166,8 @@ summary { cursor: pointer; }
 .form-select:disabled { opacity: .6; }
 @media (max-width: 520px) {
   .field-grid { grid-template-columns: minmax(0, 1fr); }
-  .form-actions > .btn { flex: 1 1 auto; }
+  .form-actions > .btn {
+  -webkit-tap-highlight-color: transparent; flex: 1 1 auto; }
 }
 .field-label { color: var(--ink-1); font-size: var(--fs-13); font-weight: var(--fw-semibold); }
 .field-hint { color: var(--ink-3); font-size: var(--fs-12); line-height: var(--lh-snug); }
@@ -232,3 +234,64 @@ summary { cursor: pointer; }
 /* 长列表渲染优化：屏外行跳过布局/绘制（等效轻量虚拟化），
    contain-intrinsic-size 给出占位高度避免滚动条跳动。 */
 .cv-row { content-visibility: auto; contain-intrinsic-size: auto 72px; }
+
+/* 后台移动端卡片化一致性（对齐号码清单标准）：大表拆为独立卡片，
+   头部/筛选/计数各自成卡，操作区等分网格。仅移动端视口生效，
+   各页原有容器查询负责列布局，这里只统一卡片外观与间距。 */
+@media (max-width: 760px) {
+  .orders-sheet, .proxy-sheet, .account-sheet, .audit-sheet,
+  .code-ledger, .redemption-lines {
+    border: 0; background: transparent; box-shadow: none;
+  }
+  .orders-head, .proxy-head, .account-head, .audit-head,
+  .orders-filters, .proxy-filters, .account-filters, .audit-filters,
+  .order-count, .result-count, .key-filters, .user-filters {
+    border: 1px solid var(--line); border-radius: 16px; background: var(--surface);
+    box-shadow: var(--sh-1); margin-bottom: 10px;
+  }
+  .orders-head, .proxy-head, .account-head, .audit-head { padding: 14px; }
+  .orders-filters, .proxy-filters, .account-filters, .audit-filters,
+  .key-filters, .user-filters { padding: 8px 12px; }
+  .order-count, .result-count { padding: 9px 12px; }
+  .orders-list, .proxy-list, .account-list, .key-list, .user-list, .events {
+    display: grid; gap: 12px; border: 0; overflow: visible;
+  }
+  .order-row, .proxy-row, .account-row, .key-row, .user-row, .event,
+  .code-ledger .sd-ledger-row, .redemption-lines .sd-ledger-row {
+    padding: 15px; border: 1px solid var(--line); border-radius: 18px;
+    background:
+      radial-gradient(340px 150px at 100% -25%, var(--acc-soft), transparent 62%),
+      var(--surface);
+    box-shadow: var(--sh-1);
+  }
+  .order-row + .order-row, .proxy-row + .proxy-row, .account-row + .account-row,
+  .key-row + .key-row, .user-row + .user-row, .event + .event { border-top: 1px solid var(--line); }
+  .day-heading {
+    border: 1px solid var(--line); border-radius: 14px; background: var(--muted-surface);
+    padding: 10px 13px; margin-bottom: 9px;
+  }
+  .orders-more, .proxy-pager, .key-pager, .user-pager, .audit-more {
+    border: 1px solid var(--line); border-radius: 16px; background: var(--surface);
+    padding: 10px 12px; margin-top: 12px;
+  }
+  .row-actions, .account-actions.list-actions, .key-actions, .user-actions {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+    width: 100%; padding-top: 11px; border-top: 1px solid var(--line);
+  }
+  .row-actions > *, .account-actions.list-actions > *,
+  .key-actions > *, .user-actions > * {
+    width: 100%; min-height: 44px; justify-content: center;
+  }
+  .row-actions > :last-child:nth-child(odd),
+  .account-actions.list-actions > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .bulk-bar { border-radius: 16px; box-shadow: var(--sh-1); }
+  .code-ledger > ul, .redemption-lines > ul { display: grid; gap: 12px; }
+  .code-ledger .sd-ledger-head, .redemption-lines .sd-ledger-head { display: none; }
+  .sort-bar-wrap {
+    border: 1px solid var(--line); border-radius: 16px; background: var(--surface);
+    box-shadow: var(--sh-1); padding: 9px 12px; margin-bottom: 12px;
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .card { transition: border-color var(--t), box-shadow var(--t); }
+}

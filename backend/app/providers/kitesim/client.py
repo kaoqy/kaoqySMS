@@ -21,7 +21,7 @@ import httpx
 
 from ...config import settings
 from ...services import settings_store
-from ...upstream_throttle import UpstreamCooldown, UpstreamThrottle, retry_after_delay
+from ...upstream_throttle import UpstreamBusy, UpstreamCooldown, UpstreamThrottle, retry_after_delay
 from ..base import ApiError, ProviderClient
 
 __all__ = ["ApiError", "KitesimHTTP", "KitesimService", "alipay_form",
@@ -41,6 +41,10 @@ logging.getLogger("httpcore.socks").addFilter(lambda _record: False)
 
 def upstream_cooldown_remaining() -> int:
     return _throttle.retry_after()
+
+
+def clear_upstream_cooldown() -> None:
+    _throttle.clear_cooldown()
 
 
 def _make_client(*, proxy: httpx.Proxy | str | None, timeout: float) -> httpx.Client:
@@ -86,6 +90,8 @@ def probe_proxy(proxy: httpx.Proxy) -> None:
                 raise ApiError("PROXY_TEST_FAILED", "已连接但 KiteSim 未返回成功响应")
     except UpstreamCooldown as exc:
         raise ApiError(429, str(exc), retry_after=exc.retry_after) from None
+    except UpstreamBusy as exc:
+        raise ApiError("UPSTREAM_BUSY", str(exc)) from None
 
 
 class KitesimHTTP:
@@ -120,7 +126,7 @@ class KitesimHTTP:
                              body=body, headers=self._headers(token))
                 if resp.status_code == 429:
                     self._rate_limited(resp)
-                self.last_raw = resp.text
+                self.last_raw = resp.text[:4096]
                 try:
                     data = resp.json()
                 except ValueError:
@@ -130,24 +136,28 @@ class KitesimHTTP:
                 return resp.status_code, data
         except UpstreamCooldown as exc:
             raise ApiError(429, str(exc), retry_after=exc.retry_after) from None
+        except UpstreamBusy as exc:
+            raise ApiError("UPSTREAM_BUSY", str(exc)) from None
 
     def _rate_limited(self, resp: httpx.Response) -> NoReturn:
         # 先设置冷却，再释放在途槽位，避免排队请求抢先发出。
         retry_after = _throttle.cool_down(retry_after_delay(resp.headers.get("Retry-After")))
-        self.last_raw = resp.text
+        self.last_raw = resp.text[:4096]
         raise ApiError(429, "上游请求过于频繁", retry_after=retry_after)
 
     def call(self, path: str, method: str = "GET", body: Any = None,
              token: str | None = None) -> Any:
         status, js = self.request(method, path, body, token)
         if status != 200:
-            if isinstance(js, dict):
+            if isinstance(js, dict) and "code" in js:
                 raise ApiError(js.get("code", status), js.get("message", "http error"),
                                js.get("data"))
-            raise ApiError(status, str(js)[:300])
+            # 非信封的 5xx（如网关 HTML）按瞬时错误分类，不把 HTML 当业务消息。
+            raise ApiError(status, "上游服务暂不可用" if status >= 500 else "http error")
         if not isinstance(js, dict) or "code" not in js:
-            return js
-        if js["code"] != 200:
+            # 200 但非信封（WAF/网关 HTML 等）不能当成功数据。
+            raise ApiError("BAD_UPSTREAM", "上游响应格式异常")
+        if str(js["code"]) != "200":
             raise ApiError(js.get("code"), js.get("message"), js.get("data"))
         return js.get("data")
 
@@ -189,8 +199,8 @@ class KitesimService(ProviderClient):
         return self.http.call(f"/countryCode/getPhoneNumber/{country}") or []
 
     def number_packages(self, country: str, phone_number: str) -> list[dict]:
-        return self.http.call("/package/getNumberPackageList"
-                              f"?countryCode={country}&phoneNumber={phone_number}") or []
+        q = urllib.parse.urlencode({"countryCode": country, "phoneNumber": phone_number})
+        return self.http.call(f"/package/getNumberPackageList?{q}") or []
 
     def buy_number(self, country: str, phone_number: str, package_id: str) -> dict:
         return self.http.call("/userPhonePurchase/buyPhoneNumberOrder", "POST", {
@@ -210,14 +220,15 @@ class KitesimService(ProviderClient):
         })
 
     def order_detail(self, order_no: str) -> dict:
-        return self.http.call(f"/userPhonePurchase/getOrderDetail?orderNo={order_no}")
+        q = urllib.parse.urlencode({"orderNo": order_no})
+        return self.http.call(f"/userPhonePurchase/getOrderDetail?{q}")
 
     def order_page(self, page: int = 1, size: int = 50, status: int | None = None,
                    phone: str = "") -> dict:
-        q = f"/userPhonePurchase/getOrderPage?page={page}&size={size}&phone={phone}"
+        params = {"page": page, "size": size, "phone": phone}
         if status is not None:
-            q += f"&status={status}"
-        return self.http.call(q)
+            params["status"] = status
+        return self.http.call(f"/userPhonePurchase/getOrderPage?{urllib.parse.urlencode(params)}")
 
     def delete_order(self, order_id: int | str):
         return self.http.call(f"/userPhonePurchase/deleteOrder?id={order_id}")
@@ -238,8 +249,8 @@ class KitesimService(ProviderClient):
 
     # ---------------- 短信 ----------------
     def sms(self, order_id: int | str, phone_number: str) -> dict:
-        return self.http.call("/userPhonePurchase/seePhoneNubmerSms"
-                              f"?orderId={order_id}&phoneNumber={phone_number}")
+        q = urllib.parse.urlencode({"orderId": order_id, "phoneNumber": phone_number})
+        return self.http.call(f"/userPhonePurchase/seePhoneNubmerSms?{q}")
 
     # ---------------- ProviderClient canonical 接口 ----------------
     # 平台层只调用这些名字；上面的 legacy 名（number_packages/buy_number/
@@ -334,19 +345,33 @@ def create_payment_with(client, *, order_no: str, amount: float,
     Provider 门面在 client 未实现 canonical create_payment（如测试 fake）
     时走这里，保证支付组装逻辑只存在于插件内。
     """
-    methods = client.pay_methods("H5")
+    methods = client.pay_methods("H5") or []
+    if not isinstance(methods, list):
+        raise ApiError("BAD_UPSTREAM", "上游支付方式格式异常")
+    def _mid(m):
+        try:
+            return int(m.get("id")) if isinstance(m, dict) else None
+        except (TypeError, ValueError):
+            return None
     method = next((m for m in methods
-                   if pay_method_id is not None and int(m["id"]) == int(pay_method_id)),
+                   if pay_method_id is not None and _mid(m) == int(pay_method_id)),
                   None)
     if method is None:
         raise ApiError("NO_PAY_METHOD", f"支付方式 {pay_method_id} 不可用")
     body = KitesimService.build_payment_body(order_no=order_no, amount=amount,
                                              pay_method=method, goods_detail="number")
     pay = client.payment_create(body)
+    if not isinstance(pay, dict):
+        raise ApiError("BAD_UPSTREAM", "上游支付单格式异常")
     if str(pay.get("returnCode")) != "0000":
         raise ApiError(str(pay.get("returnCode")),
                        f"支付单创建失败：{pay.get('returnMsg')}")
-    pay_info = json.loads(pay["payInfo"])
+    try:
+        pay_info = json.loads(pay["payInfo"])
+        if not isinstance(pay_info, dict) or not pay_info.get("action"):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise ApiError("BAD_UPSTREAM", "上游支付信息格式异常") from None
     return {
         "pay_url": alipay_url(pay_info),
         "pay_form_html": alipay_form(pay_info),

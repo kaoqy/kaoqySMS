@@ -120,7 +120,8 @@ def _fetch_and_store(db: Session, number: Number, kite, notify_new: bool) -> int
         return 0
     owner_id = number.owner_user_id
     claimed_at = (db.query(UserRedemption.created_at)
-                  .filter_by(number_id=number_id, user_id=owner_id).scalar()) if owner_id is not None else None
+                  .filter_by(number_id=number_id, user_id=owner_id)
+                  .order_by(UserRedemption.created_at.asc()).limit(1).scalar()) if owner_id is not None else None
     if claimed_at is not None and claimed_at.utcoffset() is None:
         claimed_at = claimed_at.replace(tzinfo=timezone.utc)
     cutoff = storage_time(claimed_at) if claimed_at is not None else None
@@ -217,7 +218,7 @@ def poll_private(db: Session) -> int:
     try:
         started = time.monotonic()
         now = shanghai_now()
-        eligible = (db.query(Number.id, Number.provider)
+        eligible = (db.query(Number.id, Number.provider, Number.idle_polls)
                     .filter(Number.status == NumberStatus.active.value,
                             Number.is_public.is_(False),
                             Number.order_id.is_not(None),
@@ -229,7 +230,7 @@ def poll_private(db: Session) -> int:
         windows = windows_from_settings()
         provider_of = {row[0]: (row[1] if len(row) > 1 else "kitesim")
                        for row in eligible}
-        numbers = {number_id: 0 for number_id in provider_of}
+        numbers = {row[0]: ((row[2] or 0) if len(row) > 2 else 0) for row in eligible}
         due = _plan.due(clock, numbers, windows, at=now)
         # 号码越多，单轮处理越多，但仍受上限与上游节流保护。
         budget = min(_SWEEP_MAX_BUDGET, max(_SWEEP_MIN_BUDGET, len(numbers) // 2))
@@ -249,13 +250,14 @@ def poll_private(db: Session) -> int:
                 except Exception as exc:
                     failed += 1
                     log.warning("轮询异常 number=%s (%s)", number_id, type(exc).__name__)
-                    _plan.finished(number_id, time.monotonic(), windows)
+                    _plan.finished(number_id, time.monotonic(), windows, idle_polls=numbers.get(number_id, 0) + 1)
                     continue
                 if added is None:
                     continue  # 冷却跳过：保持到期，下一轮重试。
                 processed += 1
                 total += added
-                _plan.finished(number_id, time.monotonic(), windows)
+                _plan.finished(number_id, time.monotonic(), windows,
+                               idle_polls=0 if added else numbers.get(number_id, 0) + 1)
         log.debug("短信轮询完成 处理=%s 失败=%s 新增=%s 耗时=%.2fs",
                   processed, failed, total, time.monotonic() - started)
         return total

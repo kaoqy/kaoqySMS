@@ -21,7 +21,7 @@ defineProps<{ sectionId: string; index: string; title: string; description?: str
   padding: clamp(14px, 3vw, 26px);
   gap: 14px clamp(18px, 3vw, 32px);
   min-width: 0;
-  scroll-margin-top: 130px;
+  scroll-margin-top: 156px;
 }
 .section-intro h2 { margin: 3px 0 5px; }
 .section-intro .faint { font-size: var(--fs-13, 13px); }

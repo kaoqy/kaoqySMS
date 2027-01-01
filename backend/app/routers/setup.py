@@ -6,11 +6,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..db import get_db
+from ..db import begin_serial_write, get_db
 from ..deps import SESSION_COOKIE, audit
 from ..errors import fail
 from ..models import Admin
-from ..security import create_session_token, hash_password
+from ..security import create_session_token, hash_password, rate_limiter
 from ..services import settings_store
 
 router = APIRouter()
@@ -43,7 +43,15 @@ def setup_status(db: Session = Depends(get_db)):
 @router.post("/setup")
 def setup(body: SetupIn, request: Request, response: Response,
           db: Session = Depends(get_db)):
+    ip = request.client.host if request.client else "unknown"
+    if not rate_limiter.consume(f"setup:{ip}", 5, 3600).allowed:
+        fail(429, "RATE_LIMITED", "初始化尝试过于频繁")
+    if settings.setup_token and request.headers.get("x-setup-token") != settings.setup_token:
+        fail(403, "SETUP_TOKEN_REQUIRED", "需要正确的初始化令牌（X-Setup-Token）")
+    db.rollback()
+    begin_serial_write(db)
     if not needs_setup(db):
+        db.rollback()
         fail(409, "CONFLICT", "已经初始化过了，请直接登录")
 
     admin = Admin(username=body.username, password_hash=hash_password(body.password))

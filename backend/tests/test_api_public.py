@@ -73,7 +73,7 @@ def public_number():
         db.add(number)
         db.flush()
         for i in range(5):
-            db.add(Sms(number_id=number.id, remote_id=str(i), content=f"mock sms {i}"))
+            db.add(Sms(number_id=number.id, remote_id=str(i), content=f"mock sms {i}", was_public=True))
         return number.id, number.public_slug
 
 
@@ -131,7 +131,7 @@ def test_public_sms_total_not_truncated_to_requested_limit(client, public_number
     number_id, slug = public_number
     with session_scope() as db:
         for i in range(205):
-            db.add(Sms(number_id=number_id, remote_id=f"extra-{i}", content=f"extra {i}"))
+            db.add(Sms(number_id=number_id, remote_id=f"extra-{i}", content=f"extra {i}", was_public=True))
     body = client.get(f"/api/public/numbers/{slug}/sms", params={"limit": 3}).json()["data"]
     assert len(body["items"]) == 3
     assert body["total"] == 210
@@ -189,7 +189,7 @@ def test_public_sms_returns_snapshot_and_refreshes_in_background(client, monkeyp
 
     def fake_fetch(db, number, kite=None, notify_new=True):
         calls.append(number.id)
-        db.add(Sms(number_id=number.id, remote_id=f"new-{len(calls)}", content="new sms"))
+        db.add(Sms(number_id=number.id, remote_id=f"new-{len(calls)}", content="new sms", was_public=True))
         db.commit()
         return 1
 

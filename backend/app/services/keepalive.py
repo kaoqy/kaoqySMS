@@ -69,11 +69,26 @@ def _keepalive_one(account_id: int, force: bool = False) -> dict:
                     return {"ok": True, "relogin": False, "message": "token 仍有效"}
             except ApiError as exc:
                 log.info("探活异常 account=%s: %s", account_id, exc)
+                if exc.retryable and not force:
+                    # 上游抖动/限流/代理故障不是凭据失效：推迟排期，不踢出保活。
+                    from datetime import timedelta
+                    account.next_keepalive_at = account_ops.utcnow() + timedelta(minutes=30)
+                    account.last_error = str(exc)
+                    db.commit()
+                    return {"ok": False, "relogin": False, "retry": True,
+                            "message": f"上游暂时不可用，30 分钟后重试：{exc.message}"}
 
         # 2) 完整重新登录（OCR）
         try:
             account_ops.login_account(db, account)
         except (ApiError, RuntimeError) as exc:
+            if isinstance(exc, ApiError) and exc.retryable and not force:
+                from datetime import timedelta
+                account.next_keepalive_at = account_ops.utcnow() + timedelta(minutes=30)
+                account.last_error = str(exc)
+                db.commit()
+                return {"ok": False, "relogin": False, "retry": True,
+                        "message": f"上游暂时不可用，30 分钟后重试：{exc.message}"}
             account.status = AccountStatus.need_relogin.value
             account.last_error = str(exc)
             db.commit()

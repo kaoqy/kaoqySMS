@@ -1,8 +1,10 @@
 services:
   kaoqysms:
-    image: ghcr.io/kaoqy/kaoqysms:0.3.0
+    image: ghcr.io/kaoqy/kaoqysms:0.3.1
     container_name: kaoqysms
     restart: unless-stopped
+    # 优雅停机：给 uvicorn/后台任务留足收尾时间（配合 SQLite WAL checkpoint）
+    stop_grace_period: 30s
     ports:
       - "8000:8000"
     environment:
@@ -11,8 +13,18 @@ services:
       FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-}"
     volumes:
       - ./data:/data
+    # 容器内进程以非 root（uid 10001）运行：entrypoint 先以 root 修正 /data
+    # 属主再降权，所以现有 bind mount（宿主用户属主）无需手动 chown。
+    # 如需整容器非 root，可加 user: "10001:10001"，但此时须先在宿主执行
+    # chown -R 10001:10001 ./data，否则 /data 不可写。
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/public/health"]
+      # 镜像内已无 curl，用 python urllib 探活
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/public/health', timeout=3)"]
       interval: 30s
       timeout: 5s
       retries: 3

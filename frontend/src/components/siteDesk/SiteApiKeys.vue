@@ -52,7 +52,10 @@
             <p class="eyebrow">NEW KEY</p>
             <h3 id="key-create-title" class="key-form-title">创建 API Key</h3>
           </div>
-          <span class="sd-note">{{ data.items.length }} / {{ data.key_limit }} 个</span>
+          <span class="quota"><span class="sd-note">{{ data.items.length }} / {{ data.key_limit }} 个</span>
+            <span class="quota-bar" role="progressbar" aria-label="API Key 配额使用" :aria-valuenow="data.items.length" aria-valuemin="0" :aria-valuemax="data.key_limit">
+              <i :style="{ width: `${Math.min(100, data.key_limit ? data.items.length / data.key_limit * 100 : 0)}%` }" />
+            </span></span>
         </header>
         <form class="key-form-grid" @submit.prevent="submit">
           <div class="field">
@@ -113,9 +116,11 @@
               <div><dt>最近使用</dt><dd>{{ key.last_used_at ? dateTime(key.last_used_at) : '尚未使用' }}</dd></div>
               <div><dt>调用次数</dt><dd class="mono">{{ formatInt(key.request_count) }}</dd></div>
               <div><dt>创建</dt><dd>{{ key.created_at ? dateTime(key.created_at) : '—' }}</dd></div>
+              <div><dt>有效期</dt><dd>{{ key.expires_at ? `至 ${dateTime(key.expires_at)}` : '长期有效' }}</dd></div>
             </dl>
             <div class="key-actions">
               <span v-if="key.state === 'expired'" class="pill warn">已过期</span>
+              <span v-else-if="key.state === 'active'" class="pill ok"><span class="dot" aria-hidden="true" />使用中</span>
               <AppButton variant="ghost" size="sm" :loading="revoking === key.id" :disabled="revoking !== null"
                 :aria-label="`撤销 API Key ${key.name}`" @click="confirmRevoke(key)">撤销</AppButton>
             </div>
@@ -127,7 +132,8 @@
         <summary><Icon name="link" :size="15" />在 Agent 中接入</summary>
         <p class="sd-note">把下面的配置放进支持 MCP Streamable HTTP 的客户端（例如 Claude Desktop 的
           <code class="mono">mcpServers</code>），再把示例 Key 换成你自己的。</p>
-        <pre class="mono help-code">{{ sampleConfig }}</pre>
+        <div class="help-code-wrap"><pre class="mono help-code">{{ sampleConfig }}</pre>
+          <CopyButton :text="sampleConfig" label="复制配置" variant="outline" /></div>
         <p class="sd-note">可用工具：<code class="mono">list_numbers</code>、
           <code class="mono">list_messages</code>、<code class="mono">get_latest_code</code>、
           <code class="mono">wait_for_code</code>、<code class="mono">refresh_number</code>。
@@ -273,12 +279,31 @@ onMounted(load)
 .card { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); min-width: 0; }
 .endpoint-card {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-  gap: 12px 18px; padding: clamp(14px, 2.4vw, 22px);
-  border-color: var(--acc-line); background: var(--acc-soft-2);
+  gap: 12px 18px; padding: clamp(16px, 2.6vw, 24px);
+  border-color: var(--desk); color: var(--desk-ink); --focus-color: var(--desk-signal);
+  background:
+    radial-gradient(380px 180px at 100% -50%, var(--desk-soft), transparent 65%),
+    radial-gradient(var(--desk-line) 1px, transparent 1px) 0 0 / 20px 20px,
+    var(--desk);
+  box-shadow: var(--sh-1);
 }
+.endpoint-card .eyebrow { color: var(--desk-signal); }
+.endpoint-card .sd-note { color: var(--desk-dim); }
+.endpoint-card .sd-note code { color: var(--desk-signal); }
+.endpoint-card :deep(.btn) { color: var(--desk-signal); border-color: var(--desk-line); background: color-mix(in srgb, var(--desk-soft) 55%, transparent); }
+.endpoint-card :deep(.btn:hover) { background: var(--desk-soft); }
 .endpoint-main { min-width: 0; display: grid; gap: 5px; }
 .endpoint-title { font-size: var(--fs-16); }
-.endpoint-url { display: block; font-size: var(--fs-13); overflow-wrap: anywhere; color: var(--ink-1); }
+.endpoint-url {
+  display: block; width: fit-content; max-width: 100%; padding: 7px 11px; border: 1px solid var(--desk-line);
+  border-radius: var(--r-sm); background: color-mix(in srgb, var(--desk-soft) 45%, transparent);
+  font-size: var(--fs-13); overflow-wrap: anywhere; color: var(--desk-signal);
+}
+.quota { display: inline-flex; align-items: center; gap: 9px; }
+.quota-bar { width: 84px; height: 6px; border-radius: var(--r-full); background: var(--muted-surface-2); overflow: hidden; }
+.quota-bar i { display: block; height: 100%; border-radius: inherit; background: var(--acc); transition: width var(--t-slow); }
+.help-code-wrap { display: grid; justify-items: end; gap: 8px; }
+.help-code-wrap .help-code { width: 100%; }
 .endpoint-card .sd-note { max-width: 62ch; }
 .notice.compact { padding: 6px 9px; }
 .created-key { align-items: flex-start; }
@@ -304,7 +329,9 @@ onMounted(load)
 .key-row {
   display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.5fr) auto;
   align-items: center; gap: 8px 16px; padding: 12px; overflow-wrap: anywhere;
+  content-visibility: auto; contain-intrinsic-size: auto 76px;
 }
+@media (hover: hover) { .key-row { transition: background var(--t); } .key-row:hover { background: var(--acc-soft-2); } }
 .key-row + .key-row { border-top: 1px solid var(--line); }
 .key-row.expired { opacity: .62; }
 .key-identity { display: grid; gap: 2px; min-width: 0; }

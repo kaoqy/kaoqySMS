@@ -28,7 +28,12 @@ class PollWindows:
     max_interval: int = 45
 
     def seconds(self, at: datetime | None = None, idle_polls: int = 0) -> int:
-        return _between(max(1, self.min_interval), max(1, self.max_interval))
+        base = _between(max(1, self.min_interval), max(1, self.max_interval))
+        if idle_polls < 3:
+            return base
+        # 连续空轮询逐步退避（上限 4 倍/180s），新短信或手动刷新重置 idle。
+        factor = min(4, 1 + (idle_polls - 2) // 3)
+        return min(180, base * factor)
 
     def sweep_seconds(self, at: datetime | None = None) -> int:
         """扫描 tick 间隔：足够覆盖最小间隔，又不过度空转。"""
@@ -83,9 +88,9 @@ class PollPlan:
         with self._lock:
             for number_id in self.next_poll_at.keys() - numbers.keys():
                 del self.next_poll_at[number_id]
-            for number_id in numbers:
+            for number_id, idle in numbers.items():
                 if number_id not in self.next_poll_at:
-                    delay = windows.seconds()
+                    delay = windows.seconds(idle_polls=idle)
                     self.next_poll_at[number_id] = now + (1 + secrets.randbelow(delay * 1000)) / 1000
             return sorted((n for n, when in self.next_poll_at.items() if when <= now),
                           key=self.next_poll_at.__getitem__)
@@ -93,7 +98,7 @@ class PollPlan:
     def finished(self, number_id: int, now: float, windows: PollWindows,
                  at: datetime | None = None, idle_polls: int = 0) -> None:
         with self._lock:
-            self.next_poll_at[number_id] = now + windows.seconds()
+            self.next_poll_at[number_id] = now + windows.seconds(idle_polls=idle_polls)
 
     def restart(self, number_id: int, now: float, windows: PollWindows,
                 at: datetime | None = None) -> None:

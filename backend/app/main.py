@@ -19,6 +19,7 @@ from .routers import (
     auth,
     mcp,
     numbers,
+    ops,
     orders,
     providers,
     proxies,
@@ -107,6 +108,17 @@ app.add_middleware(
     expose_headers=["Retry-After"],
 )
 
+@app.middleware("http")
+async def _security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    if request.url.path.startswith(("/api/admin/", "/api/site/", "/api/mcp")):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 errors.install(app)
 
 API = "/api"
@@ -125,6 +137,7 @@ app.include_router(proxies.router, prefix=API + "/admin", tags=["proxies"])
 app.include_router(orders.router, prefix=API + "/admin", tags=["orders"])
 app.include_router(numbers.router, prefix=API + "/admin", tags=["numbers"])
 app.include_router(settings_router.router, prefix=API + "/admin", tags=["settings"])
+app.include_router(ops.router, prefix=API + "/admin", tags=["ops"])
 
 
 @app.exception_handler(ApiError)

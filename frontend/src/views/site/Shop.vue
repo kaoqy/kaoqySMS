@@ -11,6 +11,11 @@
       </RouterLink>
     </header>
 
+    <ol class="exchange-steps" aria-label="兑换流程">
+      <li><span class="step-no mono">01</span><div><strong>选号码</strong><small>按国家或地区筛选目录</small></div></li>
+      <li><span class="step-no mono">02</span><div><strong>输兑换码</strong><small>使用期从兑换时开始计算</small></div></li>
+      <li><span class="step-no mono">03</span><div><strong>进工作台</strong><small>完整号码与私有短信立即可见</small></div></li>
+    </ol>
     <SiteSessionNotice v-if="sessionInvalid" next="/shop" @recovered="sessionInvalid = false" />
     <!-- @vue-generic {import('@/api/siteTypes').AvailableSiteNumber} -->
     <DeskList v-else label="可兑换号码" path="/site/available-numbers" :params="filters" :revision="revision"
@@ -37,7 +42,7 @@
         <div class="shop-grid">
           <article v-for="(line, index) in items" :key="line.id" class="shop-card">
             <header class="shop-card-head">
-              <span class="country-badge"><Icon name="signal" :size="13" />{{ line.country_code ? countryLabel(line.country_code) : '—' }}</span>
+              <span class="country-badge"><span class="signal-bars" aria-hidden="true"><i /><i /><i /><i /></span>{{ line.country_code ? countryLabel(line.country_code) : '—' }}</span>
               <span class="shop-index mono">{{ String(index + 1).padStart(2, '0') }}</span>
             </header>
             <h3 class="shop-phone mono">{{ formatPhone(line.phone_masked) || '—' }}</h3>
@@ -46,11 +51,11 @@
               <span class="shop-chip accent">按月计费</span>
             </div>
             <dl class="shop-facts">
-              <div><dt>号码状态</dt><dd>可用 · 已脱敏</dd></div>
+              <div><dt>号码状态</dt><dd><span class="avail-dot" aria-hidden="true" />可用 · 已脱敏</dd></div>
               <div><dt>使用期</dt><dd>兑换后开始</dd></div>
             </dl>
             <footer class="shop-card-foot">
-              <AppButton variant="outline" size="sm" aria-haspopup="dialog" :aria-label="`兑换号码 ${formatPhone(line.phone_masked)}`" @click="choose(line)">
+              <AppButton variant="primary" size="sm" aria-haspopup="dialog" :aria-label="`兑换号码 ${formatPhone(line.phone_masked)}`" @click="choose(line)">
                 <template #icon><Icon name="ticket" :size="15" /></template>{{ auth.username ? '兑换号码' : '登录后兑换' }}
               </AppButton>
             </footer>
@@ -235,13 +240,37 @@ onBeforeUnmount(() => { live = false; resetDialog() })
 }
 .country-chip:hover { border-color: var(--acc); color: var(--acc); }
 .country-chip.active { border-color: var(--acc); color: var(--acc); background: var(--acc-soft); }
+.exchange-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.exchange-steps li {
+  display: flex; align-items: center; gap: 11px; min-width: 0; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--sh-1);
+}
+.exchange-steps li > div { display: grid; gap: 1px; min-width: 0; }
+.exchange-steps strong { font-size: var(--fs-13); }
+.exchange-steps small { color: var(--ink-3); font-size: var(--fs-11); line-height: 1.35; overflow-wrap: anywhere; }
+.step-no {
+  display: grid; place-items: center; width: 38px; height: 38px; flex: none; border-radius: 12px;
+  color: var(--acc); background: var(--acc-soft); border: 1px solid var(--acc-line); font-size: var(--fs-12); font-weight: 750;
+}
+.signal-bars { display: inline-flex; align-items: end; gap: 1.5px; height: 11px; }
+.signal-bars i { width: 3px; border-radius: 1px; background: currentColor; }
+.signal-bars i:nth-child(1) { height: 4px; opacity: .45; }
+.signal-bars i:nth-child(2) { height: 6px; opacity: .65; }
+.signal-bars i:nth-child(3) { height: 8px; opacity: .85; }
+.signal-bars i:nth-child(4) { height: 11px; }
+.avail-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
 .shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 268px), 1fr)); gap: 13px; }
 .shop-card {
-  position: relative; display: grid; gap: 8px; min-width: 0; padding: 16px;
+  position: relative; display: grid; gap: 8px; min-width: 0; padding: 16px; content-visibility: auto; contain-intrinsic-size: auto 190px;
   border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface);
   box-shadow: 0 1px 0 var(--line); transition: border-color var(--t), box-shadow var(--t), transform var(--t);
 }
-.shop-card:hover { border-color: var(--acc); box-shadow: var(--sh-2); transform: translateY(-1px); }
+.shop-card::before {
+  content: ''; position: absolute; inset: 0 0 auto; height: 3px; border-radius: var(--r-lg) var(--r-lg) 0 0;
+  background: linear-gradient(90deg, var(--acc), var(--desk-signal)); opacity: .85;
+}
+@media (hover: hover) { .shop-card:hover { border-color: var(--acc); box-shadow: var(--sh-2); transform: translateY(-2px); } }
+@media (max-width: 640px) { .exchange-steps { grid-template-columns: minmax(0, 1fr); } .exchange-steps li { padding-block: 10px; } }
 .shop-index { color: var(--ink-3); font-size: var(--fs-11); letter-spacing: .08em; }
 .shop-meta { display: flex; flex-wrap: wrap; gap: 5px; }
 .shop-chip {

@@ -66,5 +66,7 @@ test('searchSettings finds sections by label and synonyms', () => {
   assert.deepEqual(searchSettings('不存在的东西xyz'), [])
   assert.deepEqual(searchSettings('  '), [])
   assert.equal(searchSettings('插件')[0].id, 'settings-providers')
-  assert.equal(SETTINGS_SECTIONS.length, 10)
+  assert.equal(searchSettings('备份')[0].id, 'settings-ops')
+  assert.equal(searchSettings('自检')[0].id, 'settings-ops')
+  assert.equal(SETTINGS_SECTIONS.length, 11)
 })

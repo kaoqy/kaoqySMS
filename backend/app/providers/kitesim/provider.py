@@ -112,6 +112,9 @@ class KitesimProvider(Provider):
     def cooldown_remaining(self) -> int:
         return kite_client.upstream_cooldown_remaining()
 
+    def clear_cooldown(self) -> None:
+        kite_client.clear_upstream_cooldown()
+
     def probe_proxy(self, proxy) -> None:
         kite_client.probe_proxy(proxy)
 
@@ -197,6 +200,8 @@ class KitesimProvider(Provider):
 
         records: dict[str, dict] = {}
         seen_orders: set[str] = set()
+        failed_statuses: list[int] = []
+        last_sync_error: ApiError | None = None
         for st in range(0, 7):
             try:
                 page = self.list_orders(kite, page=1, size=50, status=st) or {}
@@ -208,7 +213,9 @@ class KitesimProvider(Provider):
                     kite = hooks.get_client(account)
                     page = self.list_orders(kite, page=1, size=50, status=st) or {}
                 else:
-                    log.info("同步跳过 status=%s: %s", st, exc)
+                    log.warning("同步跳过 status=%s: %s", st, exc)
+                    failed_statuses.append(st)
+                    last_sync_error = exc
                     continue
             for rec in page.get("records") or []:
                 order_no = rec.get("orderNo")
@@ -286,10 +293,14 @@ class KitesimProvider(Provider):
                 if changed:
                     updated += 1
 
+        if len(failed_statuses) == 7 and last_sync_error is not None:
+            # 全部状态都拉不到：这是失败不是"同步到 0 条"。
+            raise last_sync_error
         db.commit()
-        log.info("同步完成 account=%s imported=%s updated=%s total=%s",
-                 account.id, imported, updated, len(seen_orders))
-        return {"imported": imported, "updated": updated, "total": len(seen_orders)}
+        log.info("同步完成 account=%s imported=%s updated=%s total=%s partial=%s",
+                 account.id, imported, updated, len(seen_orders), failed_statuses)
+        return {"imported": imported, "updated": updated, "total": len(seen_orders),
+                "partial": bool(failed_statuses), "failed_statuses": failed_statuses}
 
     # ---- 号码级归一化（保留原始键，新增平台归一化键）----
     def available_numbers(self, client, country: str) -> list[dict]:

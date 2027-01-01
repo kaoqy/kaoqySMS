@@ -50,10 +50,12 @@ def _hint(provider: Provider, exc: ApiError) -> str:
     return provider.error_hint(exc) or exc.message
 
 
-def _kite(db: Session, account: Account):
-    """取账号插件 client 并探活；401 时重登一次。"""
+def _kite(db: Session, account: Account, *, probe: bool = True):
+    """取账号插件 client；probe 时探活，401 时重登一次。"""
     provider = _provider(account)
     kite = account_ops.get_client(account)
+    if not probe:
+        return kite
     try:
         provider.status(kite)
     except ApiError as exc:
@@ -356,11 +358,19 @@ def check_paid(db: Session, order_no: str) -> dict:
 
     provider = _provider(account, order)
     try:
-        kite = _kite(db, account)
-        result = provider.check_payment(kite, order)
+        # 不预探活（省一半上游量）：乐观查支付，401 才重登重试一次。
+        kite = _kite(db, account, probe=False)
+        try:
+            result = provider.check_payment(kite, order)
+        except ApiError as exc:
+            if str(exc.code) != "401":
+                raise
+            account_ops.login_account(db, account)
+            kite = _kite(db, account, probe=False)
+            result = provider.check_payment(kite, order)
     except ApiError as exc:
-        if str(exc.code) == "429" or str(exc.code).startswith("PROXY_") or exc.code == "NETWORK":
-            # 未取得渠道结果；修复连接后仍需继续确认，不能误标支付失败。
+        if exc.retryable:
+            # 未取得渠道结果（限流/代理/网络/上游5xx/坏信封）；不能误标支付失败。
             return {"status": "pending", "order_no": order.order_no, "message": exc.message}
         order.status = OrderStatus.failed.value
         order.error_msg = str(exc)

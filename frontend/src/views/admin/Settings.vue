@@ -9,18 +9,25 @@
 
     <template v-else>
       <nav class="settings-index" aria-label="设置分组">
-        <div class="settings-search">
-          <AppInput v-model="settingsQuery" icon="search" type="search" placeholder="搜索设置，如 推送 / 密码 / MCP"
-            aria-label="搜索设置分组" @keydown.enter.prevent="jumpToFirst" @keydown.esc="settingsQuery = ''" />
-          <ul v-if="settingsQuery.trim()" class="settings-results" role="listbox" aria-label="匹配的设置分组">
-            <li v-for="section in settingsResults" :key="section.id">
-              <button type="button" role="option" aria-selected="false" @click="jumpTo(section.id)">{{ section.label }}</button>
-            </li>
-            <li v-if="!settingsResults.length" class="settings-none faint">没有匹配的设置分组</li>
-          </ul>
+        <div class="settings-search-row">
+          <div class="settings-search">
+            <AppInput v-model="settingsQuery" icon="search" type="search" placeholder="搜索设置，如 推送 / 密码 / MCP"
+              aria-label="搜索设置分组" @keydown.enter.prevent="jumpToFirst" @keydown.esc="settingsQuery = ''" />
+            <ul v-if="settingsQuery.trim()" class="settings-results" role="listbox" aria-label="匹配的设置分组">
+              <li v-for="section in settingsResults" :key="section.id">
+                <button type="button" role="option" aria-selected="false" @click="jumpTo(section.id)">{{ section.label }}</button>
+              </li>
+              <li v-if="!settingsResults.length" class="settings-none faint">没有匹配的设置分组</li>
+            </ul>
+          </div>
+          <span class="settings-index-hint faint">{{ SETTINGS_SECTIONS.length }} 个分组 · 标签可横向滑动</span>
         </div>
-        <a v-for="section in SETTINGS_SECTIONS" :key="section.id" :href="`#${section.id}`"
-          @click.prevent="jumpTo(section.id)">{{ section.label }}</a>
+        <div ref="settingsTabs" class="settings-tabs">
+          <a v-for="section in SETTINGS_SECTIONS" :key="section.id" :href="`#${section.id}`"
+            class="settings-tab" :class="{ active: section.id === activeSection }"
+            :aria-current="section.id === activeSection ? 'true' : undefined"
+            @click.prevent="jumpTo(section.id)">{{ section.label }}</a>
+        </div>
       </nav>
 
       <!-- novalidate：校验以 validateSettingsForm 为准。既有值可能超出输入框的
@@ -52,12 +59,13 @@
     </template>
 
     <ProviderSettings />
+    <OpsSettings />
     <PasswordSettings />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { confirmDialog, useMessage } from '@/feedback'
 import AppButton from '@/components/AppButton.vue'
@@ -72,6 +80,9 @@ import UpstreamSettings from '@/components/admin/settings/UpstreamSettings.vue'
 import McpSettings from '@/components/admin/settings/McpSettings.vue'
 import PasswordSettings from '@/components/admin/settings/PasswordSettings.vue'
 import ProviderSettings from '@/components/admin/settings/ProviderSettings.vue'
+// 运维面板懒加载：自检/备份列表代码不进 Settings 主 chunk（体积预算）。
+const OpsSettings = defineAsyncComponent(
+  () => import('@/components/admin/settings/OpsSettings.vue'))
 import '@/components/admin/settings/settings.css'
 import { apiGet, apiPost, apiPut, ApiError } from '@/api/client'
 import {
@@ -85,11 +96,36 @@ import { SETTINGS_SECTIONS, searchSettings } from '@/utils/settingsSearch'
 const message = useMessage()
 const settingsQuery = ref('')
 const settingsResults = computed(() => searchSettings(settingsQuery.value))
+const activeSection = ref(SETTINGS_SECTIONS[0].id)
+const settingsTabs = ref<HTMLElement | null>(null)
+let sectionObserver: IntersectionObserver | undefined
+
+function markActive(id: string) {
+  if (activeSection.value === id) return
+  activeSection.value = id
+  settingsTabs.value?.querySelector<HTMLElement>(`a[href="#${id}"]`)
+    ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
+/** 滚动高亮当前分组；运维面板异步加载，观察时逐个查 DOM，缺失则跳过。 */
+function observeSections() {
+  sectionObserver?.disconnect()
+  sectionObserver = new IntersectionObserver((entries) => {
+    const visible = entries.filter(e => e.isIntersecting)
+      .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0]
+    if (visible) markActive(visible.target.id)
+  }, { rootMargin: '-18% 0px -72% 0px' })
+  for (const section of SETTINGS_SECTIONS) {
+    const el = document.getElementById(section.id)
+    if (el) sectionObserver.observe(el)
+  }
+}
 
 /** 跳转到设置分组并短暂高亮；尊重减少动态偏好。 */
 function jumpTo(id: string) {
   const el = document.getElementById(id)
   if (!el) return
+  markActive(id)
   settingsQuery.value = ''
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
@@ -148,6 +184,7 @@ async function load() {
     loadError.value = err instanceof ApiError ? err.message : '加载设置失败'
   } finally {
     loading.value = false
+    void nextTick(observeSections)
   }
 }
 
@@ -220,22 +257,42 @@ onMounted(() => {
   window.addEventListener('beforeunload', warnUnload)
   void load()
 })
-onBeforeUnmount(() => window.removeEventListener('beforeunload', warnUnload))
+onBeforeUnmount(() => { window.removeEventListener('beforeunload', warnUnload); sectionObserver?.disconnect() })
 </script>
 
 <style scoped>
 .settings-desk { display: grid; gap: 18px; min-width: 0; container-type: inline-size; }
 .settings-index {
-  position: sticky; top: 0; z-index: 6; display: flex; flex-wrap: wrap; align-items: center;
-  gap: 2px 6px; padding: 4px 6px; border: 1px solid var(--line); border-radius: var(--r-lg);
-  background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px);
+  position: sticky; top: 8px; z-index: 6; display: grid; gap: 8px;
+  padding: 10px; border: 1px solid var(--line); border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(10px); box-shadow: var(--sh-1, 0 1px 3px rgb(0 0 0 / .06));
 }
-.settings-index a {
-  display: inline-flex; align-items: center; min-height: 40px; padding: 0 9px;
-  color: var(--acc); border-radius: var(--r-sm); font-size: var(--fs-13, 13px); font-weight: 600;
+.settings-search-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.settings-index-hint { margin-inline-start: auto; font-size: var(--fs-12, 12px); white-space: nowrap; }
+.settings-tabs {
+  display: flex; flex-wrap: nowrap; gap: 6px; min-width: 0;
+  overflow-x: auto; overflow-y: hidden; padding: 2px 2px 4px;
+  scroll-snap-type: x proximity; scrollbar-width: none;
+  -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
 }
-.settings-index a:hover { background: var(--acc-soft); text-decoration: none; }
-.settings-search { position: relative; flex: 0 1 280px; min-width: 0; margin-inline-end: 6px; }
+.settings-tabs::-webkit-scrollbar { display: none; }
+.settings-tab {
+  flex: none; scroll-snap-align: start; display: inline-flex; align-items: center;
+  min-height: 38px; padding: 0 14px; white-space: nowrap;
+  color: var(--ink-2); border: 1px solid var(--line); border-radius: 999px;
+  background: var(--surface); font-size: var(--fs-13, 13px); font-weight: 600;
+}
+.settings-tab:hover { color: var(--acc); border-color: var(--acc); background: var(--acc-soft); text-decoration: none; }
+.settings-tab.active { color: var(--on-acc); border-color: var(--acc-solid); background: var(--acc-solid); }
+.settings-search { position: relative; flex: 1 1 320px; max-width: 460px; min-width: 0; }
+@media (max-width: 640px) {
+  .settings-index { top: 4px; padding: 8px; }
+  .settings-search { max-width: none; }
+  .settings-index-hint { display: none; }
+  .settings-tab { min-height: 42px; padding: 0 13px; }
+}
 .settings-results {
   position: absolute; top: calc(100% + 6px); left: 0; z-index: 7;
   min-width: min(280px, 90vw); margin: 0; padding: 6px; list-style: none;
@@ -270,6 +327,6 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnUnload))
   .save-bar .inline-actions { flex: 1 0 100%; }
 }
 @media (pointer: coarse) {
-  .settings-desk .btn, .settings-index a { min-height: 44px; }
+  .settings-desk .btn, .settings-tab { min-height: 44px; }
 }
 </style>

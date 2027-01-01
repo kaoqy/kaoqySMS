@@ -55,7 +55,7 @@ def order_row():
 
 
 def _patch_kite(monkeypatch, fake):
-    monkeypatch.setattr(order_service, "_kite", lambda db, acc: fake)
+    monkeypatch.setattr(order_service, "_kite", lambda db, acc, **kw: fake)
     monkeypatch.setattr(order_service.account_ops, "get_client", lambda acc: fake)
     monkeypatch.setattr(order_service.sms_service, "fetch_and_store",
                         lambda *a, **kw: 0)
@@ -125,7 +125,7 @@ def test_initial_service_expiry_does_not_reuse_payment_deadline(monkeypatch, ord
 
 
 def test_rate_limited_payment_query_keeps_pending(monkeypatch, order_row):
-    def throttle(*args):
+    def throttle(*args, **kw):
         raise ApiError(429, "mock cooldown", retry_after=60)
 
     monkeypatch.setattr(order_service, "_kite", throttle)

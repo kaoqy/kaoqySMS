@@ -12,22 +12,32 @@ from ..deps import SESSION_COOKIE, audit, current_admin
 from ..errors import fail
 from ..models import Admin
 from ..schemas import LoginIn, PasswordIn
-from ..security import create_session_token, hash_password, verify_password
+from ..security import create_session_token, hash_password, rate_limiter, verify_password
 
 router = APIRouter()
 
 
+_DUMMY_HASH = hash_password("kaoqysms-dummy-password-for-timing")
+
+
 @router.post("/login")
 def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    ip = request.client.host if request.client else "unknown"
+    fail_key = f"admin-login-fail:{ip}"
+    if not rate_limiter.peek(fail_key, 20, 300).allowed:
+        fail(429, "RATE_LIMITED", "登录尝试过于频繁，请稍后再试")
     admin = db.query(Admin).filter(Admin.username == body.username).first()
     now = datetime.utcnow()
     if not admin:
+        verify_password(body.password, _DUMMY_HASH)  # 抹平时序，防用户名枚举
+        rate_limiter.consume(fail_key, 20, 300)
         fail(401, "AUTH_FAILED", "用户名或密码错误")
     if admin.locked_until and admin.locked_until > now:
         left = int((admin.locked_until - now).total_seconds() // 60) + 1
         fail(401, "AUTH_FAILED", f"尝试次数过多，请 {left} 分钟后再试")
 
     if not verify_password(body.password, admin.password_hash):
+        rate_limiter.consume(fail_key, 20, 300)
         admin.failed_count = (admin.failed_count or 0) + 1
         if admin.failed_count >= 5:
             admin.locked_until = now + timedelta(minutes=15)

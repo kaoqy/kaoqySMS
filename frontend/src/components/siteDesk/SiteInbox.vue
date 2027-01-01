@@ -1,11 +1,11 @@
 <template>
   <AppModal :model-value="!!number" title="私有短信收件箱" :subtitle="displayNumber" wide @update:model-value="close">
     <template v-if="number">
-      <div v-if="snapshot" class="sd-toolbar">
-        <div>
-          <p class="eyebrow accent">ASSIGNED INBOX</p>
-          <p><strong class="mono">{{ formatInt(snapshot.total) }}</strong> 条短信<span v-if="snapshot.items.length < snapshot.total"> · 显示最近 {{ snapshot.items.length }} 条</span></p>
-          <p class="sd-note">最近读取：<time class="mono" :datetime="snapshot.fetched_at">{{ dateTime(snapshot.fetched_at) }}</time></p>
+      <div v-if="snapshot" class="inbox-hero">
+        <div class="inbox-hero-main">
+          <p class="eyebrow">ASSIGNED INBOX</p>
+          <p class="inbox-hero-count"><strong class="mono">{{ formatInt(snapshot.total) }}</strong> 条短信<span v-if="snapshot.items.length < snapshot.total"> · 显示最近 {{ snapshot.items.length }} 条</span></p>
+          <p class="inbox-hero-note">最近读取：<time class="mono" :datetime="snapshot.fetched_at">{{ dateTime(snapshot.fetched_at) }}</time></p>
         </div>
         <CopyButton :text="snapshot.number.phone_number" label="复制号码" variant="outline" />
       </div>
@@ -116,3 +116,21 @@ watch(() => props.number, (number) => {
 }, { immediate: true })
 onBeforeUnmount(() => { request++; snapshot.value = null })
 </script>
+
+<style scoped>
+.inbox-hero {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px;
+  padding: 14px 16px; border: 1px solid var(--desk); border-radius: var(--r-lg);
+  color: var(--desk-ink); --focus-color: var(--desk-signal);
+  background:
+    radial-gradient(320px 150px at 100% -50%, var(--desk-soft), transparent 65%),
+    radial-gradient(var(--desk-line) 1px, transparent 1px) 0 0 / 20px 20px,
+    var(--desk);
+}
+.inbox-hero .eyebrow { color: var(--desk-signal); }
+.inbox-hero-count { margin-top: 3px; font-size: var(--fs-15); }
+.inbox-hero-count strong { font-size: var(--fs-21); color: var(--desk-signal); }
+.inbox-hero-note { margin-top: 2px; color: var(--desk-dim); font-size: var(--fs-12); }
+.inbox-hero :deep(.btn) { color: var(--desk-signal); border-color: var(--desk-line); background: color-mix(in srgb, var(--desk-soft) 55%, transparent); }
+.inbox-hero :deep(.btn:hover) { background: var(--desk-soft); }
+</style>

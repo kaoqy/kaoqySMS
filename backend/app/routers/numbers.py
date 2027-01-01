@@ -146,8 +146,8 @@ def _patch_number(number_id: int, body: NumberPatch, db: Session, actor: str):
         if body.is_public and n.effective_status(shanghai_now()) != NumberStatus.active.value:
             fail(409, "CONFLICT", "只有生效中的号码才能公开")
         if body.is_public and not n.is_public:
-            db.query(Sms).filter(Sms.number_id == n.id, Sms.was_public.is_(False)).update(
-                {Sms.was_public: True}, synchronize_session=False)
+            # 不回溯公开历史短信：只有公开之后新收到的才 was_public，
+            # 避免前任用户/私有期间的验证码被访客读到。
             # 公开号码不参与后台轮询，移除排期并让下一次前台请求重新刷新缓存。
             sms_service.forget_schedule(n.id)
             public_feed.reset_throttle(n.id)

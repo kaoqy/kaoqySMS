@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     session_days: int = 7
     admin_username: str = "admin"
+    setup_token: str = ""  # 设置后 /setup 必须带 X-Setup-Token，防未初始化实例被抢占
     admin_password: str = "admin12345"
     public_rate_limit: int = 6
     site_register_daily_limit: int = 0

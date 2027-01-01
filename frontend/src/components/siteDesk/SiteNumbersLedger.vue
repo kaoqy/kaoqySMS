@@ -23,6 +23,7 @@
                 <span class="sd-signal mono"><Icon name="phone" :size="15" />{{ line.country_code || '—' }}</span>
                 <div>
                   <strong class="sd-name mono">{{ formatPhone(line.phone_number, line.phone_display) }}</strong>
+                  <span class="line-state" :class="{ warn: line.expiring_soon || !line.entitlement_active }">{{ !line.entitlement_active ? '使用期已结束' : line.expiring_soon ? '即将到期' : '正常使用中' }}</span>
                   <p v-if="line.label" class="sd-note">{{ line.label }}</p>
                   <StatusTag v-if="line.status !== 'active' && line.status !== 'expired'" :status="line.status" />
                 </div>
@@ -35,7 +36,7 @@
               <time v-if="line.expire_at" class="sd-note mono" :datetime="line.expire_at">{{ dateTime(line.expire_at, 'upstream') }}</time>
               <span v-else class="sd-note">长期有效</span>
             </div>
-            <div class="sd-cell"><span class="sd-cell-label">短信数</span><span><strong class="mono">{{ formatInt(line.sms_count) }}</strong> 条</span></div>
+            <div class="sd-cell sms-cell"><span class="sd-cell-label">短信数</span><span class="sms-count"><strong class="mono">{{ formatInt(line.sms_count) }}</strong> 条</span></div>
             <div class="sd-cell sd-actions">
               <CopyButton v-if="!inbox" :text="line.phone_number" label="复制号码" />
               <AppButton variant="outline" size="sm" aria-haspopup="dialog"
@@ -94,11 +95,38 @@ function onRenewed() {
 </script>
 
 <style scoped>
-.private-lines { --sd-columns: minmax(0, 1.2fr) minmax(0, .91fr) minmax(0, .5fr) minmax(230px, 1fr); }
+.private-lines { --sd-columns: minmax(0, 1.25fr) minmax(0, .9fr) minmax(0, .45fr) minmax(240px, 1fr); overflow: hidden; }
 .private-lines .sd-ledger-head span:last-child { text-align: end; }
-.line-alert {
-  grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 7px;
-  color: var(--warn); font-size: var(--fs-12); line-height: var(--lh-snug);
-}
+.private-lines .sd-name { font-size: clamp(1.08rem, 2vw, 1.35rem); letter-spacing: -.03em; overflow-wrap: anywhere; }
+.private-lines .sd-signal { width: 52px; min-height: 52px; border-radius: 14px; font-weight: 720; }
+.line-state { display: inline-flex; width: max-content; max-width: 100%; margin-top: 5px; padding: 2px 8px; border-radius: var(--r-full); color: var(--ok); background: var(--ok-soft); font-size: var(--fs-11); font-weight: 700; }
+.line-state.warn { color: var(--warn); background: var(--warn-soft); }
+.sms-count { display: inline-flex; align-items: baseline; gap: 4px; color: var(--ink-2); }
+.sms-count strong { color: var(--ink-1); font-size: var(--fs-20); }
+.line-alert { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 7px; color: var(--warn); font-size: var(--fs-12); line-height: var(--lh-snug); }
 .line-alert > svg { flex: none; margin-top: 2px; }
+@container (max-width: 690px) {
+  .private-lines { border: 0; background: transparent; box-shadow: none; overflow: visible; }
+  .private-lines ul { display: grid; gap: 12px; }
+  .private-lines .sd-ledger-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 12px; padding: 16px;
+    border: 1px solid var(--line); border-radius: 18px; background:
+      radial-gradient(340px 150px at 100% -25%, var(--acc-soft), transparent 62%), var(--surface);
+    box-shadow: var(--sh-1);
+  }
+  .private-lines .sd-primary-cell { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .private-lines .sd-identity { align-items: flex-start; }
+  .private-lines .sd-actions {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+    border-top: 1px solid var(--line); padding-top: 12px !important;
+  }
+  .private-lines .sd-actions > * { width: 100%; min-height: 44px; justify-content: center; }
+  .private-lines .sd-cell-label { font-weight: 650; }
+}
+@container (max-width: 430px) {
+  .private-lines .sd-ledger-row { padding: 14px; border-radius: 16px; }
+  .private-lines .sd-signal { width: 46px; min-height: 46px; }
+  .private-lines .sd-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .private-lines .sd-actions > :last-child:nth-child(3) { grid-column: 1 / -1; }
+}
 </style>

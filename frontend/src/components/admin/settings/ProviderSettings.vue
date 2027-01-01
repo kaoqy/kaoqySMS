@@ -21,6 +21,9 @@
                 <span class="dot" />{{ provider.enabled ? '已启用' : '已停用' }}
               </span>
               <span class="faint mono">{{ provider.id }} · v{{ provider.version }}</span>
+              <span v-if="(provider.cooldown_remaining ?? 0) > 0" class="pill warn">
+                限流冷却 {{ provider.cooldown_remaining }}s
+              </span>
             </p>
             <p v-if="provider.description" class="faint provider-desc">{{ provider.description }}</p>
             <p class="provider-meta">
@@ -42,6 +45,8 @@
               :ariaLabel="`${provider.enabled ? '停用' : '启用'}上游插件 ${provider.name}`"
               @update:model-value="(value) => toggle(provider, value)" />
             <span class="faint">{{ toggling === provider.id ? '处理中…' : provider.enabled ? '启用中' : '已停用' }}</span>
+            <AppButton v-if="(provider.cooldown_remaining ?? 0) > 0" size="sm" variant="outline"
+              :disabled="clearing === provider.id" @click="clearCooldown(provider)">清除冷却</AppButton>
           </div>
         </li>
       </ul>
@@ -57,7 +62,7 @@ import AppButton from '@/components/AppButton.vue'
 import AppSwitch from '@/components/AppSwitch.vue'
 import DeskSettingsSection from '@/components/admin/DeskSettingsSection.vue'
 import DeskState from '@/components/admin/DeskState.vue'
-import { apiPatch, ApiError } from '@/api/client'
+import { apiPatch, apiPost, ApiError } from '@/api/client'
 import type { Provider } from '@/api/types'
 import { useProviders } from '@/composables/useProviders'
 import {
@@ -68,8 +73,23 @@ const message = useMessage()
 const providerState = useProviders()
 const toggling = ref<string | null>(null)
 const toggleError = ref('')
+const clearing = ref<string | null>(null)
 
 onMounted(() => { void providerState.load() })
+
+async function clearCooldown(provider: Provider) {
+  clearing.value = provider.id
+  try {
+    const updated = await apiPost<Provider>(
+      `/admin/providers/${encodeURIComponent(provider.id)}/clear-cooldown`)
+    providerState.upsert(updated)
+    message.success(`已清除 ${provider.name} 的限流冷却`)
+  } catch (err) {
+    toggleError.value = err instanceof ApiError ? err.message : '清除冷却失败'
+  } finally {
+    clearing.value = null
+  }
+}
 
 async function toggle(provider: Provider, enabled: boolean) {
   if (toggling.value) return

@@ -33,6 +33,9 @@ def _sqlite_pragmas(dbapi_conn, _record):
         cur.execute("PRAGMA journal_mode=WAL")
         cur.execute("PRAGMA busy_timeout=5000")
         cur.execute("PRAGMA foreign_keys=ON")
+        cur.execute("PRAGMA synchronous=NORMAL")
+        cur.execute("PRAGMA cache_size=-16000")
+        cur.execute("PRAGMA temp_store=MEMORY")
         cur.close()
 
 
@@ -148,6 +151,40 @@ def init_db(bind: Engine | None = None) -> None:
             "CREATE INDEX IF NOT EXISTS ix_user_redemptions_code_id ON user_redemptions (code_id)")
         conn.exec_driver_sql(
             "CREATE INDEX IF NOT EXISTS ix_user_redemptions_number_id ON user_redemptions (number_id)")
+        # 热路径复合索引：公开列表/短信倒序/订单轮询/保活到期/审计筛选。
+        _cols = {t: {c["name"] for c in inspect(conn).get_columns(t)}
+                 for t in ("sms", "numbers", "orders", "accounts", "audit_logs",
+                           "api_keys", "site_users", "user_redemptions")}
+        for ddl in (
+            "CREATE INDEX IF NOT EXISTS ix_sms_number_id_id ON sms (number_id, id DESC)",
+            "CREATE INDEX IF NOT EXISTS ix_sms_owner_id ON sms (owner_user_id, id DESC)",
+            "CREATE INDEX IF NOT EXISTS ix_numbers_public ON numbers "
+            "(is_public, owner_user_id, status, last_sms_at DESC)",
+            "CREATE INDEX IF NOT EXISTS ix_numbers_owner_status ON numbers (owner_user_id, status)",
+            "CREATE INDEX IF NOT EXISTS ix_orders_status_created ON orders (status, created_at)",
+            "CREATE INDEX IF NOT EXISTS ix_accounts_status_keepalive ON accounts "
+            "(status, next_keepalive_at)",
+            "CREATE INDEX IF NOT EXISTS ix_audit_action_id ON audit_logs (action, id DESC)",
+            "CREATE INDEX IF NOT EXISTS ix_api_keys_user_revoked ON api_keys (user_id, revoked_at)",
+            "CREATE INDEX IF NOT EXISTS ix_sms_fetched_at ON sms (fetched_at)",
+            "CREATE INDEX IF NOT EXISTS ix_sms_owner_number_id ON sms (owner_user_id, number_id, id DESC)",
+            "CREATE INDEX IF NOT EXISTS ix_site_users_created ON site_users (created_at)",
+            "CREATE INDEX IF NOT EXISTS ix_orders_status_paid ON orders (status, paid_at)",
+            "CREATE INDEX IF NOT EXISTS ix_redemptions_created ON user_redemptions (created_at)",
+            "CREATE INDEX IF NOT EXISTS ix_redemptions_number_user ON user_redemptions "
+            "(number_id, user_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS ix_numbers_pool ON numbers "
+            "(owner_user_id, is_public, status, expire_at, country_code)",
+            "CREATE INDEX IF NOT EXISTS ix_numbers_account_phone ON numbers (account_id, phone_number)",
+        ):
+            # 极旧库可能缺列（迁移测试的最小 schema）：缺列的索引跳过，不阻断启动。
+            import re as _re
+            _m = _re.search(r"ON (\w+) \(([^)]+)\)", ddl)
+            if _m:
+                _need = {c.strip().split()[0] for c in _m.group(2).split(",")}
+                if not _need <= _cols.get(_m.group(1), set()):
+                    continue
+            conn.exec_driver_sql(ddl)
         if ("numbers", "user_expire_at") in added:
             # 旧版本用户的使用期就是当时的号码到期时间；一次性继承，之后两条时间轴分开计算。
             conn.exec_driver_sql(

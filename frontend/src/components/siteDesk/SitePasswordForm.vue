@@ -16,6 +16,10 @@
         <AppInput v-model="newPassword" input-id="site-pass-new" name="new-password" type="password" icon="key"
           autocomplete="new-password" described-by="site-pass-hint" :maxlength="128" :disabled="busy" required />
         <p id="site-pass-hint" class="field-hint">使用 8–128 个字符，不要复用其他账号的密码。</p>
+        <div v-if="newPassword" class="strength" role="status">
+          <span class="strength-bars" aria-hidden="true"><i :class="{ on: strength >= 1 }" /><i :class="{ on: strength >= 2 }" /><i :class="{ on: strength >= 3 }" /></span>
+          <span>强度：{{ ['—', '弱', '中', '强'][strength] }}</span>
+        </div>
       </div>
       <div class="field">
         <label class="field-label" for="site-pass-confirm">确认新密码</label>
@@ -30,11 +34,12 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import AppButton from '@/components/AppButton.vue'
 import AppInput from '@/components/AppInput.vue'
 import Icon from '@/components/Icon.vue'
 import { apiPost, ApiError } from '@/api/client'
+import { passwordStrength } from '@/utils/validation'
 
 const emit = defineEmits<{ fail: [error: unknown] }>()
 const oldPassword = ref('')
@@ -43,6 +48,7 @@ const confirmPassword = ref('')
 const busy = ref(false)
 const error = ref('')
 const saved = ref(false)
+const strength = computed(() => passwordStrength(newPassword.value))
 let live = true
 function clear() { oldPassword.value = newPassword.value = confirmPassword.value = '' }
 
@@ -74,4 +80,10 @@ onBeforeUnmount(() => { live = false; clear() })
 .security-panel header { padding-bottom: 11px; border-bottom: 1px solid var(--line); }
 .security-panel h2 { margin: 3px 0 5px; }
 .security-form { max-width: 470px; }
+.strength { display: flex; align-items: center; gap: 9px; color: var(--ink-3); font-size: var(--fs-12); }
+.strength-bars { display: inline-flex; gap: 4px; }
+.strength-bars i { width: 34px; height: 5px; border-radius: var(--r-full); background: var(--muted-surface-2); transition: background var(--t); }
+.strength-bars i.on:nth-child(1) { background: var(--warn); }
+.strength-bars i.on:nth-child(2) { background: var(--edition); }
+.strength-bars i.on:nth-child(3) { background: var(--ok); }
 </style>

@@ -373,8 +373,16 @@ def mcp_endpoint(request: Request, payload: Any = Body(default=None),
     if not settings_store.get_bool("mcp_enabled", True):
         return JSONResponse(status_code=403, content={
             "ok": False, "error": {"code": "MCP_DISABLED", "message": "管理员未启用 MCP 接入"}})
+    if isinstance(payload, list) and len(payload) > 20:
+        return JSONResponse(status_code=400, content={
+            "ok": False, "error": {"code": "BATCH_TOO_LARGE",
+                                   "message": "JSON-RPC batch 最多 20 条"}})
     resolved = _api_key_from(request, db)
     if resolved is None:
+        ip = request.client.host if request.client else "unknown"
+        if not _limiter.consume(f"mcp-invalid:{ip}", 30, 60).allowed:
+            return JSONResponse(status_code=429, content={
+                "ok": False, "error": {"code": "RATE_LIMITED", "message": "请求过于频繁"}})
         return JSONResponse(status_code=401, headers={
             "WWW-Authenticate": 'Bearer realm="kaoqySMS MCP"'}, content={
             "ok": False, "error": {"code": "API_KEY_INVALID",
@@ -386,7 +394,11 @@ def mcp_endpoint(request: Request, payload: Any = Body(default=None),
                                    "message": "请先在用户中心设置站点密码"}})
 
     limit = 240
+    cost = len(payload) if isinstance(payload, list) else 1
     decision = _limiter.consume(f"mcp-request:{key.id}", limit, 60)
+    for _ in range(cost - 1):
+        if decision.allowed:
+            decision = _limiter.consume(f"mcp-request:{key.id}", limit, 60)
     if not decision.allowed:
         return JSONResponse(status_code=429, headers={"Retry-After": str(decision.retry_after)}, content={
             "ok": False, "error": {"code": "RATE_LIMITED", "message": "MCP 请求过于频繁"}})

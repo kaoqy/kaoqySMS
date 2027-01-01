@@ -17,35 +17,43 @@
 
 > 只管理你有权使用、合法购买的号码；仅向获授权的站点用户分配号码。不要公开包含个人信息或敏感验证码的号码，也不要用于规避第三方平台的风控或条款。
 
-文档：[部署指南](docs/DEPLOY.md) · [API 文档](docs/API.md) · [上游插件开发](docs/PROVIDERS.md) · 更新日志见 [GitHub Releases](https://github.com/kaoqy/kaoqySMS/releases)
+文档：[部署指南](docs/DEPLOY.md) · [故障排查](docs/TROUBLESHOOTING.md) · [API 文档](docs/API.md) · [上游插件开发](docs/PROVIDERS.md) · 更新日志见 [GitHub Releases](https://github.com/kaoqy/kaoqySMS/releases)
 
 ## 界面截图
 
-以下为 v0.3.0 离线演示的实际页面截图；账号、号码和短信均为合成数据（号码为 555-01xx 虚构号段），演示环境不会连接真实上游。全部截图（含平板与深色主题）见 [docs/screenshots/v0.3.0/](docs/screenshots/v0.3.0/)。
+以下为 v0.3.1 离线演示的实际页面截图；账号、号码和短信均为合成数据（号码为 555-01xx 虚构号段），演示环境不会连接真实上游。全部截图见 [docs/screenshots/v0.3.1/](docs/screenshots/v0.3.1/)，上游插件与添加账号子弹窗见 [v0.3.0 截图](docs/screenshots/v0.3.0/)。
 
-### 添加账号子弹窗：选上游 → 选方式 → 填表单与代理
+### 前台顶部栏与号码卡片
 
-![添加账号第一步：选上游插件](docs/screenshots/v0.3.0/add-account-provider-desktop.png)
+![前台顶部栏与号码卡片](docs/screenshots/v0.3.1/home-cards-desktop.png)
 
-![添加账号第三步：手动添加表单与代理方式](docs/screenshots/v0.3.0/add-account-form-desktop.png)
+![手机端前台号码卡片](docs/screenshots/v0.3.1/home-cards-mobile.png)
 
-### 账号池与号码按上游分组
+### 我的工作台与兑换
 
-![桌面端管理账号池（上游徽标与筛选）](docs/screenshots/v0.3.0/admin-accounts-desktop.png)
+![我的工作台](docs/screenshots/v0.3.1/me-workbench-desktop.png)
 
-![号码页按上游插件分组](docs/screenshots/v0.3.0/admin-numbers-desktop.png)
+![手机端我的工作台](docs/screenshots/v0.3.1/me-workbench-mobile.png)
 
-### 选号下单：先选上游，CA / US / AU 三国同屏
+![兑换三步流程](docs/screenshots/v0.3.1/shop-steps-desktop.png)
 
-![选上游后三国分组选号：CA 挑号、US/AU 随机分配](docs/screenshots/v0.3.0/admin-order-new-desktop.png)
+![工作台 API 面板](docs/screenshots/v0.3.1/me-api-panel-desktop.png)
 
-![手机端选号下单](docs/screenshots/v0.3.0/admin-order-new-mobile.png)
+### 后台移动端卡片化
 
-![深色主题选号下单](docs/screenshots/v0.3.0/admin-order-new-dark.png)
+![手机端后台我的号码](docs/screenshots/v0.3.1/admin-numbers-cards-mobile-2.png)
 
-### 设置页上游插件启停
+![手机端后台订单](docs/screenshots/v0.3.1/admin-orders-cards-mobile.png)
 
-![设置页上游插件区](docs/screenshots/v0.3.0/admin-settings-providers-desktop.png)
+### 设置标签、侧边栏与运维备份
+
+![设置页标签横滚与侧边栏](docs/screenshots/v0.3.1/admin-settings-tabs-desktop.png)
+
+![手机端设置页标签](docs/screenshots/v0.3.1/admin-settings-tabs-mobile.png)
+
+![运维自检与在线备份](docs/screenshots/v0.3.1/admin-ops-desktop.png)
+
+![手机端运维自检](docs/screenshots/v0.3.1/admin-ops-mobile.png)
 
 ## 一键安装
 
@@ -60,18 +68,18 @@ curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/install.sh | ba
 自定义目录 / 端口 / 版本：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/install.sh | KAOQYSMS_DIR=/opt/kaoqysms KAOQYSMS_PORT=8080 KAOQYSMS_TAG=0.3.0 bash
+curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/install.sh | KAOQYSMS_DIR=/opt/kaoqysms KAOQYSMS_PORT=8080 KAOQYSMS_TAG=0.3.1 bash
 ```
 
 ## 一键更新
 
-自动备份数据库（保留最近 5 份）→ 拉最新镜像 → 重启容器，数据不丢：
+在线一致备份数据库（不停机，保留最近 5 份）→ 拉最新镜像 → 重启容器，数据不丢：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/update.sh | bash
 ```
 
-脚本会自动检测安装位置（当前目录、运行中的容器、常见目录），装在非默认目录也可直接跑；检测不到时用 `KAOQYSMS_DIR=/你的/安装目录` 指定。钉版本更新：`... | KAOQYSMS_TAG=0.3.0 bash`。升级前仍建议手动备份整个 `data/` 目录（尤其是 `data/instance.json` 密钥文件，损坏或丢失会导致历史加密字段无法解密）。
+脚本会自动检测安装位置（当前目录、运行中的容器、常见目录），装在非默认目录也可直接跑；检测不到时用 `KAOQYSMS_DIR=/你的/安装目录` 指定。钉版本更新：`... | KAOQYSMS_TAG=0.3.1 bash`。升级前仍建议手动备份整个 `data/` 目录（尤其是 `data/instance.json` 密钥文件，损坏或丢失会导致历史加密字段无法解密）。
 
 ## 一键卸载
 
@@ -100,20 +108,60 @@ docker compose ps             # 状态
 | --- | --- | --- |
 | `KAOQYSMS_DIR` | 安装默认 `~/kaoqysms`；更新/卸载自动检测 | 安装目录（数据在 `$KAOQYSMS_DIR/data`，备份这个目录即可） |
 | `KAOQYSMS_PORT` | `8000` | 宿主端口（仅安装时） |
-| `KAOQYSMS_TAG` | `latest` | 镜像 tag，可钉版本如 `0.3.0` |
+| `KAOQYSMS_TAG` | `latest` | 镜像 tag，可钉版本如 `0.3.1` |
 | `KAOQYSMS_IMAGE` | `ghcr.io/kaoqy/kaoqysms:<tag>` | 完全自定义镜像地址 |
 | `KAOQYSMS_PURGE` | `0` | 卸载时设为 `1` 连数据一起删 |
 | `KAOQYSMS_REMOVE_IMAGE` | `0` | 卸载时设为 `1` 同时删除本地镜像 |
 
 其余配置（Telegram、轮询间隔、套餐、保活、Turnstile、NodeLoc 登录等）都在管理后台「设置」页修改，不需要改 env、不需要重启。站点用户入口 `/register`、`/login`，兑换在 `/shop`，私有收件箱在 `/me`，管理端 `/admin`（站点账号没有管理权限）。
 
+## 运维
+
+管理后台「设置 → 运维与备份」有自检面板（版本 / 数据库 / 磁盘 / 调度器 / 最近备份），也可在线创建、下载、删除备份。备份含密钥，下载后请妥善保管，不要公开分享。
+
+一键备份：在线一致备份（不停机），每份含数据库快照与 `instance.json` 副本，存入 `data/backups/` 并保留最近 10 份：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/backup.sh | bash
+```
+
+一键恢复：按提示选择要恢复的备份；恢复前会自动备份当前数据，恢复完成后自动做健康检查。恢复会覆盖当前数据库与 `instance.json`，两者必须成对恢复，不要混用不同备份的库与密钥：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kaoqy/kaoqySMS/main/restore.sh | bash
+# 或直接指定备份文件：... | bash -s -- ~/kaoqysms/data/backups/kaoqysms-<时间戳>.db
+```
+
+与更新脚本一样会自动检测安装位置；检测不到时用 `KAOQYSMS_DIR=/你的/安装目录` 指定。重要备份请再复制一份到异地或异盘——`data/backups/` 与数据库在同一块盘上，防不了磁盘损坏。
+
+日志与健康检查：
+
+```bash
+cd ~/kaoqysms
+docker compose logs -f --tail=200          # 看日志
+docker compose ps                          # 状态（含健康检查结果）
+curl -i http://127.0.0.1:8000/api/public/health   # 200 正常；503 表示数据库不可用
+```
+
+Docker 日志已配置 json-file 轮转（单文件 10 MB、保留 3 份），不会无限增长；旧安装更新并重建容器后生效。
+
+数据目录 `data/` 构成：
+
+| 路径 | 说明 |
+| --- | --- |
+| `data/kaoqysms.db` | SQLite 数据库（旁边的 `-wal` / `-shm` 是其日志文件，不要单独删除） |
+| `data/instance.json` | JWT 与字段加密密钥；损坏或丢失会导致历史加密字段无法解密，必须与数据库成对备份 |
+| `data/backups/` | 在线 / 一键备份（保留最近 10 份） |
+
+出问题先看[故障排查](docs/TROUBLESHOOTING.md)：容器起不来、端口占用、密钥或数据库损坏、磁盘满、短信不更新、登录与反代问题、升级回滚都有排查命令。
+
 ## 从源码启动
 
 ```bash
 git clone https://github.com/kaoqy/kaoqySMS.git && cd kaoqySMS
-docker build -t kaoqysms:0.3.0 .
+docker build -t kaoqysms:0.3.1 .
 docker run -d --name kaoqysms --restart unless-stopped \
-  -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" kaoqysms:0.3.0
+  -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" kaoqysms:0.3.1
 ```
 
 打开 http://127.0.0.1:8000 按 `/setup` 创建管理员。
@@ -124,7 +172,7 @@ docker run -d --name kaoqysms --restart unless-stopped \
 python -m pip install -r requirements-dev.txt
 python -m pytest backend/tests
 (cd frontend && npm ci && npm run typecheck && npm test && npm run build)
-python scripts/check_release.py 0.3.0   # 校验各处版本号一致
+python scripts/check_release.py 0.3.1   # 校验各处版本号一致
 ```
 
 发布：在 `main` 对应提交打 `vX.Y.Z` 标签，CI 与镜像冒烟测试通过后自动发布 GHCR 双架构镜像（`linux/amd64` / `linux/arm64`）并创建 GitHub Release，更新日志写在 Release 页面，仓库里不再维护发行说明文件。

@@ -39,16 +39,50 @@ from typing import Any
 DEFAULT_PROVIDER_ID = "kitesim"
 
 
+# 错误分类：平台据此决策（重试/重登/终态/透传），不再到处硬编码 code 字符串。
+# auth=凭据失效 rate_limited=限流 transient=瞬时(网络/5xx/坏信封) proxy=代理
+# business=上游业务拒绝 validation=参数 unsupported=能力不支持
+CATEGORIES = ("auth", "rate_limited", "transient", "proxy", "business",
+              "validation", "unsupported")
+
+
+def classify_code(code: int | str) -> str:
+    text = str(code)
+    if text in ("401", "403"):
+        return "auth"
+    if text == "429":
+        return "rate_limited"
+    if text.startswith("PROXY_"):
+        return "proxy"
+    if text in ("NETWORK", "BAD_UPSTREAM", "UPSTREAM_BUSY", "TIMEOUT") or \
+            (text.isdigit() and 500 <= int(text) <= 599):
+        return "transient"
+    if text in ("UNKNOWN_PROVIDER", "VALIDATION", "NO_PACKAGE",
+                "NO_AVAILABLE_NUMBER", "NO_PAY_METHOD"):
+        return "validation"
+    if text in ("PROVIDER_UNSUPPORTED",):
+        return "unsupported"
+    if text == "PROVIDER_DISABLED":
+        return "business"
+    return "business"
+
+
 class ApiError(Exception):
     """上游业务错误或传输错误（所有 provider 共用同一异常类型）。"""
 
     def __init__(self, code: int | str, message: str, data: Any = None, *,
-                 retry_after: int | None = None):
+                 retry_after: int | None = None, category: str | None = None):
         super().__init__(f"[{code}] {message}")
         self.code = code
         self.message = message
         self.data = data
         self.retry_after = retry_after
+        self.category = category if category in CATEGORIES else classify_code(code)
+
+    @property
+    def retryable(self) -> bool:
+        """瞬时/限流/代理错误可稍后重试；业务/鉴权/参数错误重试无意义。"""
+        return self.category in ("transient", "rate_limited", "proxy")
 
 
 class UnknownProviderError(ApiError):
@@ -334,8 +368,13 @@ class Provider:
 
     def balance(self, client) -> float | None:
         info = self.status(client) or {}
+        if not isinstance(info, dict):
+            raise ApiError("BAD_UPSTREAM", "上游状态格式异常")
         value = info.get("balance")
-        return float(value) if value is not None else None
+        try:
+            return float(value) if value is not None else None
+        except (TypeError, ValueError):
+            return None
 
     def keepalive(self, client) -> dict:
         """探活：token 有效返回 status dict，失效抛 ApiError(401)。"""
@@ -396,6 +435,8 @@ class Provider:
 
 
 def normalize_check_payment(result: dict | None) -> dict:
+    if result is not None and not isinstance(result, dict):
+        raise ApiError("BAD_UPSTREAM", "上游支付查询格式异常")
     result = result or {}
     if "return_code" in result or "result_code" in result:
         return {"return_code": str(result.get("return_code") or ""),
@@ -409,6 +450,8 @@ def normalize_check_payment(result: dict | None) -> dict:
 
 
 def normalize_poll_sms(result: dict | None) -> dict:
+    if result is not None and not isinstance(result, dict):
+        raise ApiError("BAD_UPSTREAM", "上游短信格式异常")
     result = result or {}
     if "messages" in result:
         return {"messages": list(result.get("messages") or []),

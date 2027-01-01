@@ -56,7 +56,8 @@ _number_generation: dict[int, int] = {}
 
 
 def read_rows(db: Session, number_id: int) -> tuple[list[dict], int]:
-    query = db.query(Sms).filter(Sms.number_id == number_id)
+    query = db.query(Sms).filter(Sms.number_id == number_id,
+                                 Sms.was_public.is_(True), Sms.owner_user_id.is_(None))
     rows = query.order_by(Sms.id.desc()).limit(MAX_ITEMS).all()
     items = [{"id": s.id, "sender": s.sender, "content": s.content,
               "code": s.code, "send_time": s.send_time} for s in rows]

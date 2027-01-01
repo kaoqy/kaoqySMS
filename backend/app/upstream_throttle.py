@@ -10,7 +10,7 @@ from math import ceil
 from threading import Condition
 
 _DEFAULT_COOLDOWN = 60
-_MAX_RETRY_SECONDS = 2**53 - 1  # JSON 客户端可精确表达的上限（约 2.85 亿年）
+_MAX_RETRY_SECONDS = 3600  # 冷却封顶 1 小时：异常 Retry-After 不能永久封死上游
 
 
 def retry_after_delay(header: str | None, now: datetime | None = None) -> int:
@@ -32,6 +32,10 @@ def retry_after_delay(header: str | None, now: datetime | None = None) -> int:
             except (TypeError, ValueError, OverflowError):
                 pass
     return _DEFAULT_COOLDOWN
+
+
+class UpstreamBusy(Exception):
+    """排队超过等待上限：可重试，避免同步线程被无限期占用。"""
 
 
 class UpstreamCooldown(Exception):
@@ -56,6 +60,11 @@ class UpstreamThrottle:
         # 减去极小量避免浮点误差把 12 秒算成 13 秒（ceil 向上取整）。
         return max(0, min(_MAX_RETRY_SECONDS, ceil(self._blocked_until - now - 1e-6)))
 
+    def clear_cooldown(self) -> None:
+        with self._changed:
+            self._blocked_until = None
+            self._changed.notify_all()
+
     def retry_after(self) -> int:
         with self._changed:
             return self._remaining(self._clock())
@@ -70,9 +79,12 @@ class UpstreamThrottle:
             return self._remaining(now)
 
     @contextmanager
-    def slot(self) -> Iterator[None]:
+    def slot(self, max_wait: float = 90.0) -> Iterator[None]:
+        deadline = self._clock() + max_wait
         with self._changed:
             while True:
+                if self._clock() > deadline:
+                    raise UpstreamBusy("上游排队超时，请稍后重试")
                 now = self._clock()
                 retry_after = self._remaining(now)
                 if retry_after:
@@ -87,7 +99,11 @@ class UpstreamThrottle:
                     self._last_started = now
                     break
                 # 即使在途请求未返回，也会重新读取管理员调整后的配置。
-                self._changed.wait(min(wait, 1.0) if wait > 0 else 1.0)
+                remaining = deadline - self._clock()
+                if remaining <= 0:
+                    raise UpstreamBusy("上游排队超时，请稍后重试")
+                self._changed.wait(min(wait, 1.0, remaining) if wait > 0
+                                   else min(1.0, remaining))
         try:
             yield
         finally:

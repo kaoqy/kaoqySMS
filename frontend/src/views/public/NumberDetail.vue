@@ -148,7 +148,20 @@ onUnmounted(() => { live = false })
 <style scoped>
 .inbox-page { display: grid; justify-items: stretch; gap: clamp(15px, 2.5vw, 30px); }
 .back { justify-self: start; padding-inline: 0 12px; color: var(--ink-2); }
-.inbox-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; padding-bottom: clamp(16px, 2.6vw, 26px); border-bottom: 1px solid var(--line-strong); }
+.inbox-header {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 18px;
+  padding: clamp(18px, 3vw, 30px); border: 1px solid var(--desk); border-radius: var(--r-xl);
+  color: var(--desk-ink); --focus-color: var(--desk-signal);
+  background:
+    radial-gradient(420px 200px at 100% -40%, var(--desk-soft), transparent 65%),
+    radial-gradient(var(--desk-line) 1px, transparent 1px) 0 0 / 20px 20px,
+    var(--desk);
+  box-shadow: var(--sh-2);
+}
+.inbox-header .eyebrow { color: var(--desk-signal); }
+.inbox-header .inbox-label { color: var(--desk-dim); }
+.inbox-header :deep(.btn) { color: var(--desk-signal); border-color: var(--desk-line); background: color-mix(in srgb, var(--desk-soft) 55%, transparent); }
+.inbox-header :deep(.btn:hover) { background: var(--desk-soft); }
 .inbox-identity { min-width: 0; }
 .inbox-header h1 { font-weight: 720; font-size: clamp(1.56rem, 5vw, 3.15rem); line-height: 1.16; margin-top: 6px; letter-spacing: -.04em; overflow-wrap: anywhere; }
 .inbox-label { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 14px; color: var(--ink-3); margin-top: 9px; overflow-wrap: anywhere; }
@@ -160,7 +173,8 @@ onUnmounted(() => { live = false })
 .auto-note span { display: block; }
 .range-note { margin-top: 2px; }
 .item-count { margin-left: 4px; color: var(--edition); font-size: var(--fs-13); }
-.inbox-facts { padding: clamp(14px, 2vw, 22px); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); min-width: 0; }
+.inbox-facts { position: sticky; top: 92px; padding: clamp(14px, 2vw, 22px); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--sh-1); min-width: 0; }
+@media (max-width: 740px) { .inbox-facts { position: static; } }
 .facts { margin-block: 14px 7px; }
 .facts > div { display: grid; gap: 5px; padding-block: 9px; border-top: 1px solid var(--line); }
 .facts dt, .auto-note { color: var(--ink-3); font-size: var(--fs-12); }

@@ -448,33 +448,58 @@ onMounted(() => { void providerState.load(); void load() })
 .number-actions { padding-top: 3px; }
 
 @container (max-width: 700px) {
-  .registry-sheet { --ledger-cols: repeat(3, minmax(0, 1fr)); }
-  .number-columns { display: none; }
-  .sort-bar-wrap { display: block; }
-  .number-identity { grid-column: 1 / -1; }
-  .poll-count { font-size: var(--fs-11, 11px); }
-.cell-label {
-    position: static;
-    width: auto;
-    height: auto;
-    overflow: visible;
-    clip-path: none;
-    margin-bottom: 3px;
-    font-size: var(--fs-12, 12px);
-    color: var(--ink-3);
+  .registry-sheet { --ledger-cols: repeat(2, minmax(0, 1fr)); border: 0; background: transparent; }
+  .registry-head, .registry-filters, .registry-count, .sort-bar-wrap {
+    border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: var(--sh-1);
   }
-  .number-list { border-top: 1px solid var(--line); }
-  .number-row { row-gap: 13px; }
+  .registry-head { padding: 14px; margin-bottom: 10px; }
+  .registry-actions { width: 100%; }
+  .registry-actions > * { flex: 1 1 0; min-height: 44px; justify-content: center; }
+  .registry-filters { padding: 10px 12px; margin-bottom: 10px; gap: 8px 14px; }
+  .registry-count { padding: 9px 12px; margin-bottom: 10px; }
+  .registry-tools { width: 100%; }
+  .registry-tools > * { flex: 1 1 auto; min-height: 40px; justify-content: center; }
+  .sort-bar-wrap { display: block; padding: 9px 12px; margin-bottom: 12px; }
+  .number-columns { display: none; }
+  .number-group { margin-bottom: 14px; }
+  .number-group-head {
+    padding: 10px 13px; margin-bottom: 9px; border: 1px solid var(--line); border-radius: 14px;
+    background: var(--muted-surface);
+  }
+  .number-list { display: grid; gap: 12px; border: 0; }
+  .number-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px 10px; padding: 16px;
+    border: 1px solid var(--line); border-radius: 18px; background:
+      radial-gradient(340px 150px at 100% -25%, var(--acc-soft), transparent 62%), var(--surface);
+    box-shadow: var(--sh-1);
+  }
+  .number-row + .number-row { border-top: 1px solid var(--line); }
+  .number-row.expiring { border-inline-start: 3px solid var(--warn); padding-inline-start: 14px; }
+  .number-identity { grid-column: 1 / -1; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .number-value { font-size: clamp(1.18rem, 5.6vw, 1.45rem); letter-spacing: -.03em; }
+  .identity-line { gap: 7px; }
+  .number-expiry, .number-user-expiry, .number-sms, .number-public {
+    display: grid; align-content: start; gap: 4px; min-width: 0; padding: 10px;
+    border: 1px solid var(--line); border-radius: var(--r-md); background: color-mix(in srgb, var(--muted-surface) 68%, transparent);
+  }
+  .cell-label {
+    position: static; width: auto; height: auto; overflow: visible; clip-path: none;
+    margin: 0; font-size: var(--fs-11, 11px); font-weight: 700; color: var(--ink-3);
+  }
+  .number-actions {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+    padding-top: 12px; border-top: 1px solid var(--line);
+  }
+  .number-actions > * { width: 100%; min-height: 44px; justify-content: center; }
+  .row-error { padding: 10px 12px; border-radius: var(--r-md); background: var(--bad-soft); }
+  .row-warning { background: var(--warn-soft); }
+  .registry-more { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
 }
-
 @container (max-width: 460px) {
-  .registry-sheet { --ledger-cols: minmax(0, 1.4fr) minmax(0, 1fr); }
-  .number-public { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .number-public .poll-count { font-size: var(--fs-11, 11px); }
-.cell-label { margin: 0; }
-  .number-actions { padding-top: 8px; border-top: 1px solid var(--line); }
+  .number-row { padding: 14px; border-radius: 16px; }
+  .number-public { grid-column: auto; }
+  .number-actions > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
-
 @media (pointer: coarse) {
   .number-actions :is(.btn, a) { min-height: 44px; }
 }

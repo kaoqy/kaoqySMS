@@ -389,7 +389,7 @@ def _profile(claims: dict, userinfo: dict) -> dict:
     if not isinstance(username, str) or not username.strip():
         username = str(userinfo.get("name") or claims.get("name") or "")
     email = userinfo.get("email") or claims.get("email")
-    email_verified = bool(userinfo.get("email_verified", claims.get("email_verified", False)))
+    email_verified = userinfo.get("email_verified", claims.get("email_verified", False)) is True
     avatar = userinfo.get("picture") or userinfo.get("avatar_url") or claims.get("picture")
     return {
         "sub": sub,
@@ -441,7 +441,7 @@ def upsert_user(db: Session, config: OAuthConfig, profile: dict) -> tuple[User, 
     linked = False
     if user is None and email:
         by_email = db.query(User).filter(func.lower(User.email) == email.lower()).first()
-        if by_email is not None and (not by_email.oauth_subject
+        if by_email is not None and not by_email.password_set and (not by_email.oauth_subject
                                      or (by_email.oauth_issuer == issuer
                                          and by_email.oauth_subject == subject)):
             user = by_email
@@ -469,8 +469,10 @@ def upsert_user(db: Session, config: OAuthConfig, profile: dict) -> tuple[User, 
     user.avatar_url = profile.get("avatar_url") or user.avatar_url
     if email and (not user.email or user.email.lower() == email.lower()):
         user.email = email
+    if user.status != "active":
+        db.rollback()
+        raise OAuthError("account_disabled")
     user.last_login_at = utcnow()
-    user.status = "active"
     try:
         db.commit()
     except IntegrityError:

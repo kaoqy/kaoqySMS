@@ -6,9 +6,12 @@
 """
 from __future__ import annotations
 
+import logging
 import threading
 
 from .base import Provider, ProviderDisabledError, UnknownProviderError
+
+log = logging.getLogger("kaoqysms.providers")
 
 _lock = threading.Lock()
 _providers: dict[str, Provider] = {}
@@ -47,22 +50,29 @@ def _enabled_map() -> dict:
 
         value = settings_store.get("providers_enabled", {})
     except Exception:
+        log.warning("读取 providers_enabled 失败，暂按全部启用处理")
         return {}
     return value if isinstance(value, dict) else {}
 
 
 def is_enabled(provider_id: str) -> bool:
-    return _enabled_map().get(provider_id, True) is not False
+    return _enabled_map().get(str(provider_id or "").strip(), True) is not False
+
+
+_set_lock = threading.Lock()
 
 
 def set_enabled(provider_id: str, enabled: bool) -> bool:
-    get_provider(provider_id)  # 未知插件先报错，不写脏配置
+    provider = get_provider(provider_id)  # 未知插件先报错，不写脏配置
     from ..services import settings_store
 
-    values = dict(_enabled_map())
-    values[provider_id] = bool(enabled)
-    settings_store.set_many({"providers_enabled": values})
+    with _set_lock:
+        values = dict(_enabled_map())
+        values[provider.id] = bool(enabled)
+        settings_store.set_many({"providers_enabled": values})
+    log.info("provider %s 已%s", provider.id, "启用" if enabled else "停用")
     return bool(enabled)
+
 
 
 def get_provider(provider_id: str | None, *, require_enabled: bool = False) -> Provider:

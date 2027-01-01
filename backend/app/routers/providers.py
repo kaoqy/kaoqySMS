@@ -26,6 +26,10 @@ def _serialize(provider, accounts: dict, numbers: dict, orders: dict) -> dict:
     data["accounts_count"] = accounts.get(provider.id, 0)
     data["numbers_count"] = numbers.get(provider.id, 0)
     data["orders_count"] = orders.get(provider.id, 0)
+    try:
+        data["cooldown_remaining"] = provider.cooldown_remaining()
+    except Exception:
+        data["cooldown_remaining"] = 0
     return data
 
 
@@ -58,8 +62,26 @@ def patch_provider_plugin(provider_id: str, body: ProviderPatchIn, request: Requ
     except ApiError as exc:
         fail(404, exc.code, exc.message)
     audit(db, actor=f"admin:{admin.username}", action="provider_toggle",
-          target_type="provider", target_id=provider_id,
+          target_type="provider", target_id=provider.id,
           payload={"enabled": body.enabled},
+          ip=request.client.host if request.client else None)
+    return {"ok": True, "data": _serialize(
+        provider, _counts(db, Account), _counts(db, Number), _counts(db, Order))}
+
+
+@router.post("/providers/{provider_id}/clear-cooldown")
+def clear_provider_cooldown(provider_id: str, request: Request,
+                            db: Session = Depends(get_db),
+                            admin: Admin = Depends(current_admin)):
+    try:
+        provider = get_provider(provider_id)
+    except ApiError as exc:
+        fail(404, exc.code, exc.message)
+    clear = getattr(provider, "clear_cooldown", None)
+    if callable(clear):
+        clear()
+    audit(db, actor=f"admin:{admin.username}", action="provider_clear_cooldown",
+          target_type="provider", target_id=provider.id, payload={},
           ip=request.client.host if request.client else None)
     return {"ok": True, "data": _serialize(
         provider, _counts(db, Account), _counts(db, Number), _counts(db, Order))}

@@ -7,7 +7,7 @@ from typing import NoReturn
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from ..db import get_db
+from ..db import get_db, ping
 from ..errors import fail
 from ..expiry import shanghai_now
 from ..models import Number, NumberStatus, Sms
@@ -52,7 +52,7 @@ def _serialize(number: Number, now: datetime) -> dict:
     return {
         "slug": number.public_slug, "country_code": number.country_code,
         "phone_number": number.phone_number, "phone_display": number.phone_display,
-        "label": number.label, "sms_count": number.sms_count,
+        "label": None, "sms_count": number.sms_count,
         "last_sms_at": last_sms.isoformat() if last_sms is not None else None,
         "poll_count": number.poll_count or 0,
         **number.validity(now),
@@ -69,8 +69,15 @@ def turnstile_config():
 
 
 @router.get("/health")
-def health():
-    return {"ok": True, "data": {"status": "up", "ts": datetime.now(timezone.utc).isoformat()}}
+def health(response: Response):
+    # readiness：DB 不可用时返回 503，Docker HEALTHCHECK 才能真正摘流/重启。
+    db_ok = ping()
+    response.headers["Cache-Control"] = "no-store"
+    if not db_ok:
+        response.status_code = 503
+    return {"ok": db_ok, "data": {"status": "up" if db_ok else "degraded",
+                                  "db": db_ok,
+                                  "ts": datetime.now(timezone.utc).isoformat()}}
 
 
 @router.get("/numbers")
@@ -96,7 +103,8 @@ def number_detail(slug: str, response: Response, db: Session = Depends(get_db)):
 
 
 def read_sms(db: Session, number_id: int, limit: int) -> tuple[list[dict], int]:
-    query = db.query(Sms).filter(Sms.number_id == number_id)
+    query = db.query(Sms).filter(Sms.number_id == number_id,
+                                 Sms.was_public.is_(True), Sms.owner_user_id.is_(None))
     rows = query.order_by(Sms.id.desc()).limit(limit).all()
     # 未取满 limit 时行数就是总数；满页时对未限行的基础查询计数。
     total = len(rows) if len(rows) < limit else query.count()

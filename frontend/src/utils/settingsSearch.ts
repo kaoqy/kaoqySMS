@@ -19,6 +19,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: 'settings-upstream', label: '上游参数', keywords: ['上游', 'kitesim', '套餐', '支付', '支付宝', '并发', '请求限制'] },
   { id: 'settings-mcp', label: 'MCP 与接口', keywords: ['mcp', 'api key', '接口', 'agent', '密钥'] },
   { id: 'settings-providers', label: '上游插件', keywords: ['上游', '插件', 'provider', 'kitesim', '启用', '停用', '启停'] },
+  { id: 'settings-ops', label: '运维与备份', keywords: ['运维', '备份', '恢复', '自检', '健康', '磁盘', 'backup', 'restore', 'ops'] },
   { id: 'settings-password', label: '管理员密码', keywords: ['密码', 'password', '管理员', '修改密码', '安全'] },
 ]
 

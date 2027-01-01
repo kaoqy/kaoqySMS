@@ -4,3 +4,10 @@
 .site-auth-links { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 10px; }
 .site-auth-links .btn:first-child { padding-inline-start: 0; }
 .site-auth-links .btn:last-child { color: var(--acc); }
+@media (max-width: 800px) {
+  .site-auth-form {
+    padding: 20px 18px; border: 1px solid var(--line); border-radius: var(--r-xl);
+    background: var(--surface); box-shadow: var(--sh-1);
+  }
+  .site-auth-form h1 { font-size: clamp(1.8rem, 8vw, 2.3rem); }
+}

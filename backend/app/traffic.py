@@ -50,6 +50,21 @@ class RateLimiter:
             wait = window - (now - hits[len(hits) - limit])
             return RateDecision(allowed, max(1, ceil(wait)))
 
+    def peek(self, key: str, limit: int, window: float = 60.0) -> RateDecision:
+        """只查额度不占用（登录失败计数等场景）。"""
+        with self._lock:
+            now = self._clock()
+            entry = self._hits.get(key)
+            if entry is None:
+                return RateDecision(True, 0)
+            _, hits = entry
+            while hits and now - hits[0] >= window:
+                hits.popleft()
+            if len(hits) < limit:
+                return RateDecision(True, 0)
+            wait = window - (now - hits[len(hits) - limit])
+            return RateDecision(False, max(1, ceil(wait)))
+
     def clear(self, key: str) -> None:
         with self._lock:
             self._hits.pop(key, None)

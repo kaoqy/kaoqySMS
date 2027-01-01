@@ -25,7 +25,13 @@ import ThemeSwitch from './ThemeSwitch.vue'
 
 <style scoped>
 .auth-frame { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-columns: minmax(280px, .82fr) minmax(0, 1fr); }
-.auth-art { background: var(--desk); color: var(--desk-ink); padding: clamp(24px, 4.5vw, 65px); display: grid; align-content: space-between; gap: 30px; }
+.auth-art {
+  color: var(--desk-ink); padding: clamp(24px, 4.5vw, 65px); display: grid; align-content: space-between; gap: 30px;
+  background:
+    radial-gradient(520px 320px at 110% -10%, var(--desk-soft), transparent 62%),
+    radial-gradient(var(--desk-line) 1px, transparent 1px) 0 0 / 22px 22px,
+    var(--desk);
+}
 .auth-art .eyebrow { color: var(--desk-signal); }
 .auth-art .eyebrow span, .art-index span { color: var(--desk-orange); }
 .auth-art > div > svg { max-width: 415px; height: auto; margin-inline: -7px 0; }
@@ -37,5 +43,13 @@ import ThemeSwitch from './ThemeSwitch.vue'
 .auth-bar { border-bottom: 1px solid var(--line); }
 .auth-main { flex: 1; display: grid; align-content: center; justify-items: center; padding-block: clamp(24px, 4vw, 54px); }
 .auth-footer { border-top: 1px solid var(--line); color: var(--ink-3); font: var(--fs-11)/1.4 var(--font-mono); letter-spacing: .06em; flex-wrap: wrap; min-height: 58px; padding-block: 13px; }
-@media (max-width: 800px) { .auth-frame { grid-template-columns: minmax(0, 1fr); } .auth-art { display: none; } .auth-bar { min-height: 63px; } }
+@media (max-width: 800px) {
+  .auth-frame { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .auth-art { padding: 16px clamp(16px, 5vw, 68px) 6px; gap: 4px; }
+  .auth-art .eyebrow, .auth-art .art-index, .auth-art .caption { display: none; }
+  .auth-art > div { display: flex; align-items: center; gap: 14px; }
+  .auth-art > div > svg { width: 92px; flex: none; margin: 0; }
+  .auth-art .display-type { font-size: 1.7rem; margin: 0; }
+  .auth-bar { min-height: 63px; }
+}
 </style>
