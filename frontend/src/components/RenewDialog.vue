@@ -2,7 +2,9 @@
   <AppModal
     :model-value="modelValue"
     :title="step === 'pay' ? '完成续费付款' : step === 'done' ? '续费成功' : '续费号码'"
-    :subtitle="step === 'pay' ? '付款后回到此处确认订单状态。' : step === 'done' ? '支付已确认，号码的有效期已延长。' : '选好套餐后生成续费订单。'"
+    :subtitle="isDial
+      ? (step === 'done' ? '认领时长已延长，不超过真实到期。' : 'Dial 续费只延长平台认领时长，不超过号码真实到期，无需付款。')
+      : step === 'pay' ? '付款后回到此处确认订单状态。' : step === 'done' ? '支付已确认，号码的有效期已延长。' : '选好套餐后生成续费订单。'"
     :close-on-backdrop="!submitting && !checking"
     @update:model-value="setOpen"
   >
@@ -24,11 +26,16 @@
       <DeskState v-else-if="!packages.length" icon="ticket" title="没有可续费套餐" hint="暂未返回可用套餐，可稍后重试。">
         <template #action><AppButton size="sm" variant="outline" @click="load">重新读取</AppButton></template>
       </DeskState>
-      <fieldset v-else class="renew-options" :disabled="submitting">
+      <p v-if="isDial && !loading && packages.length" class="notice info" role="note">
+        <Icon name="info" :size="15" />
+        <span>Dial 号码按 $1.50/月从账号余额扣费<template v-if="expireAt">，真实到期约 <strong class="mono">{{ shortTime(expireAt, 'upstream') }}</strong>（{{ dialExpiry.text }}）</template>；
+        套餐时长不得超过真实到期，超期会被拒绝。续费为认领确认，不产生真实付款。</span>
+      </p>
+      <fieldset v-if="!loading && packages.length" class="renew-options" :disabled="submitting">
         <legend>选择续费套餐</legend>
         <label v-for="p in packages" :key="p.id" class="renew-plan">
           <input v-model="selected" type="radio" name="renewal-package" :value="p.id" @change="error = ''" />
-          <span class="renew-label">{{ p.label }}</span>
+          <span class="renew-label">{{ p.label }}<span v-if="dialPackageInfo(p.id)" class="faint renew-plan-hint"> · {{ dialPackageInfo(p.id)?.hint }}</span></span>
           <span v-if="p.recommended" class="recommendation">推荐</span>
           <strong class="mono">{{ formatAmount(p.buy_price, 'USD') }}</strong>
         </label>
@@ -46,7 +53,7 @@
       <Icon name="checkCircle" :size="23" />
       <div>
         <p>号码 <strong class="mono">{{ formatPhone(phoneDisplay || order?.phone_display || '') || '—' }}</strong> 已续费</p>
-        <p class="faint renew-hint">返回号码页面即可查看更新后的有效期。</p>
+        <p class="faint renew-hint">{{ isDial ? '认领时长已延长（不超过真实到期），返回号码页面查看。' : '返回号码页面即可查看更新后的有效期。' }}</p>
       </div>
     </div>
 
@@ -54,7 +61,7 @@
       <div class="renew-footer">
         <template v-if="step === 'pick'">
           <AppButton variant="ghost" :disabled="submitting" @click="setOpen(false)">取消</AppButton>
-          <AppButton variant="primary" :loading="submitting" :disabled="!selected || loading" @click="createOrder">生成续费支付链接</AppButton>
+          <AppButton variant="primary" :loading="submitting || checking" :disabled="!selected || loading" @click="createOrder">{{ isDial ? '确认续费认领' : '生成续费支付链接' }}</AppButton>
         </template>
         <template v-else-if="step === 'pay'">
           <AppButton variant="ghost" :disabled="checking" @click="setOpen(false)">关闭</AppButton>
@@ -78,13 +85,19 @@ import Icon from './Icon.vue'
 import { apiGet, apiPost } from '@/api/client'
 import type { OrderCheckResult, OrderCreated, RenewOptions } from '@/api/types'
 import { formatAmount, formatPhone } from '@/utils/format'
+import { shortTime } from '@/utils/time'
+import {
+  dialExpiryInfo, dialPackageInfo, friendlyDialOrderError, isDialOrder, isDialProvider,
+} from '@/utils/dial'
 
 const props = withDefaults(defineProps<{
   modelValue: boolean
   numberId: number | null
   phoneDisplay?: string
   countryCode?: string
-}>(), { phoneDisplay: '', countryCode: '' })
+  /** Dial 真实到期（估算），用于套餐时长提示。 */
+  expireAt?: string | null
+}>(), { phoneDisplay: '', countryCode: '', expireAt: null })
 
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; paid: [] }>()
 const message = useMessage()
@@ -106,6 +119,9 @@ const options = ref<RenewOptions | null>(null)
 const selected = ref('')
 const order = ref<OrderCreated | null>(null)
 const packages = computed(() => options.value?.packages ?? [])
+const isDial = computed(() => isDialProvider(options.value?.provider)
+  || packages.value.some((p) => dialPackageInfo(p.id)))
+const dialExpiry = computed(() => dialExpiryInfo(props.expireAt, Date.now()))
 let sessionVersion = 0
 
 function setOpen(value: boolean) {
@@ -164,10 +180,19 @@ async function createOrder() {
     const created = await apiPost<OrderCreated>(`/admin/numbers/${id}/renew`, { package_id: selected.value })
     if (version !== sessionVersion) return
     order.value = created
-    step.value = 'pay'
     payHint.value = ''
+    if (isDialOrder(created)) {
+      // Dial 伪支付：不跳支付页，直接确认激活认领。
+      submitting.value = false
+      await checkPaid()
+      return
+    }
+    step.value = 'pay'
   } catch (err) {
-    if (version === sessionVersion) error.value = err instanceof Error ? err.message : '生成支付链接失败'
+    if (version === sessionVersion) {
+      error.value = friendlyDialOrderError(
+        err instanceof Error ? err.message : '生成支付链接失败')
+    }
   } finally {
     if (version === sessionVersion) submitting.value = false
   }
@@ -184,19 +209,22 @@ async function checkPaid() {
     order.value = { ...order.value, status: res.status }
     if (res.status === 'paid') {
       step.value = 'done'
-      message.success('续费成功，号码到期时间已延长')
+      message.success(isDial.value ? '续费认领已确认' : '续费成功，号码到期时间已延长')
       emit('paid')
     } else if (res.status === 'pending') {
       payTone.value = 'warn'
       payHint.value = res.message || '渠道尚未确认付款，请稍后重试。'
+      if (step.value !== 'pay') error.value = `认领确认中：${payHint.value} 可在订单清单查看。`
     } else {
       payTone.value = 'bad'
       payHint.value = res.message || (res.status === 'expired' ? '支付链接已过期' : '支付失败')
+      if (step.value !== 'pay') error.value = payHint.value
     }
   } catch (err) {
     if (version === sessionVersion) {
       payTone.value = 'bad'
       payHint.value = err instanceof Error ? err.message : '查询支付状态失败'
+      if (step.value !== 'pay') error.value = `认领确认失败：${payHint.value} 可在订单清单重试确认。`
     }
   } finally {
     if (version === sessionVersion) checking.value = false
@@ -233,6 +261,7 @@ async function checkPaid() {
 .renew-label { flex: 1 1 8ch; min-width: 0; }
 .recommendation { color: var(--acc); font-size: var(--fs-12, 12px); }
 .renew-hint { font-size: var(--fs-13, 13px); }
+.renew-plan-hint { font-size: var(--fs-12, 12px); }
 .renew-link { color: var(--acc); text-decoration: underline; text-underline-offset: 3px; }
 .renew-done { display: flex; align-items: flex-start; gap: 10px; overflow-wrap: anywhere; }
 .renew-done > svg { color: var(--ok); flex: none; }

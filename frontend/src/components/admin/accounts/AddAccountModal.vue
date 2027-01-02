@@ -1,7 +1,7 @@
 <template>
   <AppModal :model-value="showAdd" title="添加账号" :subtitle="stepSubtitle" wide
-    :close-on-backdrop="!submitting"
-    @update:model-value="(value) => { if (!submitting) showAdd = value }">
+    :close-on-backdrop="!busy"
+    @update:model-value="(value) => { if (!busy) showAdd = value }">
     <ol class="add-steps" aria-label="添加账号步骤">
       <li v-for="(label, index) in STEP_LABELS" :key="label"
         :class="{ current: stepIndex === index, done: stepIndex > index }"
@@ -73,11 +73,17 @@
       <div v-else class="mode-cards">
         <button v-for="mode in availableModes" :key="mode" type="button" class="mode-card"
           :class="{ selected: addMode === mode }" @click="chooseMode(mode)">
-          <strong>{{ MODE_LABELS[mode] }}</strong>
-          <span class="faint">{{ MODE_HINTS[mode] }}</span>
+          <strong>{{ isDial && mode === 'manual' ? '手动填写 API Key' : MODE_LABELS[mode] }}</strong>
+          <span class="faint">{{ isDial && mode === 'manual'
+            ? '已有 Dial 账号时填邮箱 + sk_live_ API Key，校验后自动同步号码与余额。'
+            : MODE_HINTS[mode] }}</span>
+        </button>
+        <button v-if="isDial" type="button" class="mode-card" @click="chooseGuided">
+          <strong>引导注册新账号</strong>
+          <span class="faint">邮箱验证码 → 绑定手机号 → 短信验证码，逐步开通；可中断，pending 账号稍后继续。注册暂停时需 coupon。</span>
         </button>
       </div>
-      <p v-if="availableModes.length === 1" class="faint form-hint">
+      <p v-if="availableModes.length === 1 && !isDial" class="faint form-hint">
         该插件仅支持{{ MODE_LABELS[availableModes[0]] }}。
       </p>
       <div class="form-actions">
@@ -86,6 +92,12 @@
         </AppButton>
         <AppButton variant="ghost" @click="showAdd = false">取消</AppButton>
       </div>
+    </div>
+
+    <!-- 第三步（Dial）：引导注册向导 -->
+    <div v-else-if="addStep === 'guided'" class="add-pane">
+      <p class="selection-summary"><strong>Dial</strong> · 引导注册</p>
+      <DialGuidedWizard :state="guided" @back="backStep" @close="showAdd = false" />
     </div>
 
     <!-- 第三步：按声明动态渲染表单 + 代理三选一 -->
@@ -148,6 +160,11 @@
           <p class="faint form-hint">登录成功后，后台会同步该账号的已购号码。</p>
         </div>
       </div>
+      <p v-if="isDial" class="faint form-hint">
+        还没有 Dial 账号？
+        <button type="button" class="guided-link" :disabled="submitting" @click="chooseGuided">改用引导注册</button>
+        （邮箱验证码 + 绑定手机号逐步开通）
+      </p>
       <p v-if="addError" class="notice bad" role="alert">{{ addError }}</p>
       <div class="form-actions">
         <AppButton variant="ghost" :disabled="submitting" @click="backStep">
@@ -163,7 +180,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 import AppButton from '@/components/AppButton.vue'
 import AppInput from '@/components/AppInput.vue'
 import AppModal from '@/components/AppModal.vue'
@@ -171,6 +188,8 @@ import AppNumber from '@/components/AppNumber.vue'
 import AppSelect from '@/components/AppSelect.vue'
 import AppSwitch from '@/components/AppSwitch.vue'
 import DeskState from '@/components/admin/DeskState.vue'
+// 懒加载：向导只在选 Dial 引导注册时需要，避免撑大账号页 chunk。
+const DialGuidedWizard = defineAsyncComponent(() => import('./DialGuidedWizard.vue'))
 import Icon from '@/components/Icon.vue'
 import { proxyEndpoint } from '@/api/proxyTypes'
 import type { useAccountForms } from '@/composables/useAccountForms'
@@ -185,11 +204,14 @@ const {
   addMode, descriptors, fieldValues, setFieldValue,
   addCount, addTryLogin, proxyMode, proxyId,
   submitting, addError, chooseProvider, chooseMode, backStep, submitAdd,
+  guided, chooseGuided,
   providerState, formProxyLoading, formProxyHint, formProxyChoices,
 } = props.state
 
 const STEP_LABELS = ['选上游插件', '选添加方式', '填写信息'] as const
 const stepIndex = computed(() => addStep.value === 'provider' ? 0 : addStep.value === 'mode' ? 1 : 2)
+const isDial = computed(() => selectedProviderId.value === 'dial')
+const busy = computed(() => submitting.value || guided.submitting.value)
 const stepSubtitle = computed(() => [
   '先选择账号所属的上游插件。',
   '再选择自动注册或手动添加（按插件声明）。',
@@ -233,6 +255,12 @@ function selectOptions(field: FieldDescriptor) {
 .capability { padding: 1px 7px; border-radius: var(--r-full); background: var(--muted-surface); }
 .provider-disabled-note { color: var(--warn); font-size: var(--fs-12, 12px); }
 .mode-card strong { font-size: var(--fs-15, 15px); }
+.guided-link {
+  border: 0; padding: 4px 2px; background: none; color: var(--acc);
+  font: inherit; font-weight: 700; cursor: pointer; text-decoration: underline;
+  text-underline-offset: 3px; min-height: 32px;
+}
+.guided-link:disabled { opacity: .55; cursor: not-allowed; }
 .mode-card .faint { font-size: var(--fs-13, 13px); }
 .selection-summary { margin: 0; }
 .form-hint { font-size: var(--fs-12, 12px); }

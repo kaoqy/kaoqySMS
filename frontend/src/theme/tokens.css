@@ -34,8 +34,10 @@
   --desk-soft: #29473a;
   --desk-signal: #dded9d;
   --desk-orange: #fac080;
-  --sh-1: 0 1px 2px rgb(28 40 29 / 6%), 0 4px 14px rgb(28 40 29 / 4%);
-  --sh-2: 0 16px 48px rgb(28 40 29 / 15%);
+  /* 立体层级：近距接触影 + 远距环境影，卡片有浮起感但不糊。 */
+  --sh-1: 0 1px 2px rgb(28 40 29 / 7%), 0 3px 8px rgb(28 40 29 / 5%), 0 10px 24px rgb(28 40 29 / 5%);
+  --sh-2: 0 2px 6px rgb(28 40 29 / 8%), 0 18px 44px rgb(28 40 29 / 16%);
+  --surface-hi: rgb(255 255 255 / 65%);
 
   --font-sans: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --font-display: 'Songti SC', 'Noto Serif CJK SC', 'Noto Serif SC', STSong, SimSun, Georgia, serif;
@@ -97,8 +99,9 @@ html[data-theme='dark'] {
   --desk-soft: #223f32;
   --desk-signal: #dded9d;
   --desk-orange: #fac080;
-  --sh-1: 0 1px 2px rgb(0 0 0 / 22%), 0 4px 14px rgb(0 0 0 / 16%);
-  --sh-2: 0 16px 48px rgb(0 0 0 / 35%);
+  --sh-1: 0 1px 2px rgb(0 0 0 / 28%), 0 3px 8px rgb(0 0 0 / 20%), 0 10px 24px rgb(0 0 0 / 18%);
+  --sh-2: 0 2px 6px rgb(0 0 0 / 30%), 0 18px 44px rgb(0 0 0 / 42%);
+  --surface-hi: rgb(255 255 255 / 7%);
 }
 
 :root { --acc-1: var(--accent-forest); }
@@ -121,4 +124,18 @@ html[data-accent='mint'] { --acc-1: var(--accent-water); }
 
   /* AppNumber 输入框底色（不透明表面，非玻璃拟态）。 */
   --glass-bg: var(--surface);
+}
+
+/* 移动端密度：一屏可读性优先，字号/间距/行高整体收紧一档，
+   触摸目标仍 ≥40px，桌面端 token 不受影响。 */
+@media (max-width: 640px) {
+  :root {
+    --fs-12: .75rem; --fs-13: .8125rem; --fs-14: .875rem; --fs-15: .90625rem;
+    --fs-16: .9375rem; --fs-18: 1.03125rem; --fs-20: 1.125rem;
+    --lh-base: 1.45; --lh-snug: 1.35;
+    --sp-3: 10px; --sp-4: 13px; --sp-5: 16px;
+    --touch: 42px; --control-h: 42px;
+    --card-pad: 11px; --page-gap: 10px; --row-pad-y: 8px;
+    --header-h: 56px;
+  }
 }

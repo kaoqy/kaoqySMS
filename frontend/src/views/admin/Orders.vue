@@ -90,11 +90,11 @@
               <div><span>截止</span> <Countdown v-if="isPending(o) && o.expire_at" :to="o.expire_at" /><time v-else-if="o.expire_at" :datetime="o.expire_at" :title="fullTime(o.expire_at, 'upstream')" class="mono">{{ shortTime(o.expire_at, 'upstream') }}</time><span v-else>—</span></div>
             </div>
             <div class="order-actions row-actions">
-              <AppButton v-if="isPending(o)" size="sm" variant="outline" :loading="busy === `check:${o.id}`" :disabled="!!busy" @click="check(o)">已完成支付</AppButton>
+              <AppButton v-if="isPending(o)" size="sm" variant="outline" :loading="busy === `check:${o.id}`" :disabled="!!busy" @click="check(o)">{{ isDialOrder(o) ? '确认认领' : '已完成支付' }}</AppButton>
               <a v-if="rowPaymentHref(o)" class="btn btn-ghost btn-sm" :href="rowPaymentHref(o)" target="_blank" rel="noopener noreferrer">
                 打开付款 <Icon name="external" :size="13" />
               </a>
-              <AppButton v-if="o.pay_url && o.status !== 'paid'" size="sm" variant="ghost" :loading="busy === `url:${o.id}`" :disabled="!!busy" @click="confirmRefresh(o)">换链接</AppButton>
+              <AppButton v-if="o.pay_url && o.status !== 'paid' && !isPseudoPayUrl(o.pay_url)" size="sm" variant="ghost" :loading="busy === `url:${o.id}`" :disabled="!!busy" @click="confirmRefresh(o)">换链接</AppButton>
               <AppButton v-if="o.status !== 'paid' && o.status !== 'cancelled'" size="sm" variant="ghost" class="danger-action" :loading="busy === `cancel:${o.id}`" :disabled="!!busy" @click="confirmCancel(o)">取消订单</AppButton>
             </div>
           </li>
@@ -139,8 +139,8 @@
         </ol>
         <div class="order-actions detail-actions">
           <CopyButton :text="detail.order_no" label="复制订单号" />
-          <AppButton v-if="isPending(detail)" size="sm" variant="outline" :loading="busy === `check:${detail.id}`" :disabled="!!busy" @click="check(detail)">已完成支付</AppButton>
-          <AppButton v-if="detail.pay_url && detail.status !== 'paid'" size="sm" variant="ghost" :loading="busy === `url:${detail.id}`" :disabled="!!busy" @click="confirmRefresh(detail)">换链接</AppButton>
+          <AppButton v-if="isPending(detail)" size="sm" variant="outline" :loading="busy === `check:${detail.id}`" :disabled="!!busy" @click="check(detail)">{{ isDialOrder(detail) ? '确认认领' : '已完成支付' }}</AppButton>
+          <AppButton v-if="detail.pay_url && detail.status !== 'paid' && !isPseudoPayUrl(detail.pay_url)" size="sm" variant="ghost" :loading="busy === `url:${detail.id}`" :disabled="!!busy" @click="confirmRefresh(detail)">换链接</AppButton>
           <AppButton v-if="detail.status !== 'paid' && detail.status !== 'cancelled'" size="sm" variant="ghost" class="danger-action" :loading="busy === `cancel:${detail.id}`" :disabled="!!busy" @click="confirmCancel(detail)">取消订单</AppButton>
         </div>
         <section class="detail-section" aria-label="金额与时间">
@@ -196,6 +196,7 @@ import DeskState from '@/components/admin/DeskState.vue'
 import ListSortBar from '@/components/admin/ListSortBar.vue'
 import SortHeader from '@/components/admin/SortHeader.vue'
 import { paymentHref } from '@/components/admin/paymentHref'
+import { isDialOrder, isPseudoPayUrl } from '@/utils/dial'
 import Icon from '@/components/Icon.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { apiGet, apiPost, ApiError } from '@/api/client'

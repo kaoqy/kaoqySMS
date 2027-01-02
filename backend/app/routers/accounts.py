@@ -15,9 +15,27 @@ from ..db import get_db
 from ..deps import audit, current_admin, no_store, site_write_guard
 from ..errors import fail
 from ..expiry import shanghai_now
-from ..models import Account, AccountStatus, Admin, Number, Order, OrderStatus, Proxy
+from ..models import (
+    Account,
+    AccountStatus,
+    Admin,
+    Number,
+    Order,
+    OrderStatus,
+    Proxy,
+    RegisterState,
+)
 from ..providers import ApiError, get_provider
-from ..schemas import AccountAddIn, AccountCreate, AccountPatch, RegisterIn
+from ..schemas import (
+    AccountAddIn,
+    AccountCreate,
+    AccountPatch,
+    DialRegisterNumberIn,
+    DialRegisterStartIn,
+    DialVerifyEmailIn,
+    DialVerifyNumberIn,
+    RegisterIn,
+)
 from ..security import decrypt, encrypt
 from ..services import account_ops
 from ..services import register as register_service
@@ -41,6 +59,7 @@ def _serialize(a: Account, numbers_count: int = 0) -> dict:
         "token_updated_at": a.token_updated_at.isoformat() if a.token_updated_at else None,
         "has_token": bool(a.token_enc),
         "has_password": bool(a.password_enc),
+        "has_provider_fields": bool(getattr(a, "provider_fields_enc", "")),
         "created_at": a.created_at.isoformat() if a.created_at else None,
     }
 
@@ -202,6 +221,11 @@ def create_account(body: AccountCreate, request: Request, db: Session = Depends(
     return {"ok": True, "data": {"account": _serialize(account), "login": login_result}}
 
 
+# 平台标准字段有各自的列/语义，不重复存进 provider_fields_enc；
+# 其余声明字段（secret 或 extra，如 Dial api_key）加密保存。
+_STANDARD_ACCOUNT_FIELDS = {"email", "password", "note"}
+
+
 def _create_manual(db: Session, plugin, cleaned: dict, *, try_login: bool,
                    proxy_id: int | None):
     email = (cleaned.get("email") or "").strip()
@@ -213,6 +237,13 @@ def _create_manual(db: Session, plugin, cleaned: dict, *, try_login: bool,
                       register_state="none",
                       note=cleaned.get("note") or cleaned.get("country") or None,
                       proxy_id=proxy_id)
+    declared = {f.name: f for f in plugin.meta.account_fields}
+    extra_fields = {name: value for name, value in cleaned.items()
+                    if value and name in declared
+                    and (declared[name].secret
+                         or name not in _STANDARD_ACCOUNT_FIELDS)}
+    if extra_fields:
+        account_ops.set_provider_fields(account, extra_fields)
     db.add(account)
     db.commit()
 
@@ -274,6 +305,237 @@ def add_account(body: AccountAddIn, request: Request, db: Session = Depends(get_
                    "ids": data["account_ids"]},
           ip=request.client.host if request.client else None)
     return {"ok": True, "data": data}
+
+
+# ---------------------------------------------------------------- Dial guided 注册
+# 管理员逐步推进：start(邮箱) -> verify-email -> register-number(手机号)
+# -> verify-number。pending 状态存 register_state 的 dial_* 值，
+# registrationId/verificationId/api_key/coupon 加密存 provider_fields_enc。
+# 审计只记邮箱与状态，绝不记录 code/key/coupon。
+_DIAL_PENDING_STATES = {
+    RegisterState.dial_pending_coupon.value,
+    RegisterState.dial_awaiting_email_code.value,
+    RegisterState.dial_awaiting_phone.value,
+    RegisterState.dial_awaiting_sms_code.value,
+}
+
+
+def _dial_plugin_or_fail(*, require_enabled: bool = False):
+    try:
+        return get_provider("dial", require_enabled=require_enabled)
+    except ApiError as exc:
+        status = 409 if exc.code == "PROVIDER_DISABLED" else 422
+        fail(status, exc.code, exc.message)
+
+
+def _dial_pending_account(db: Session, account_id: int) -> Account:
+    account = db.get(Account, account_id)
+    if not account:
+        fail(404, "NOT_FOUND", "账号不存在")
+    if (account.provider or "kitesim") != "dial":
+        fail(422, "VALIDATION", "该账号不是 Dial 账号")
+    if account.register_state not in _DIAL_PENDING_STATES:
+        fail(409, "CONFLICT", "该 Dial 账号不在 guided 注册流程中（可能已完成注册）")
+    return account
+
+
+def _dial_guided_payload(account: Account, outcome: dict) -> dict:
+    return {
+        "account": _serialize(account),
+        "account_id": account.id,
+        "provider": "dial",
+        "register_state": account.register_state,
+        "next_step": outcome.get("next_step"),
+        "message": outcome.get("message"),
+        "sync": outcome.get("sync"),
+        "sync_error": outcome.get("sync_error"),
+    }
+
+
+def _dial_upstream_fail(exc: ApiError):
+    status = {401: 502, 402: 402, 403: 403, 409: 409, 429: 429}.get(
+        exc.code if isinstance(exc.code, int) else -1)
+    if status is None:
+        status = 422 if exc.category == "validation" else 502
+    headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after else None
+    fail(status, str(exc.code), exc.message, headers=headers)
+
+
+@router.post("/accounts/dial/register/start")
+def dial_register_start(body: DialRegisterStartIn, request: Request,
+                        db: Session = Depends(get_db),
+                        admin: Admin = Depends(current_admin)):
+    """guided 第一步：提交邮箱（可选 coupon）触发 Dial 发邮箱验证码。
+
+    上游注册暂停（403 需 coupon）时账号留在 dial_pending_coupon 并返回
+    明确提示，不绕过；同一 pending 邮箱可重复调用 start 续跑/补 coupon。
+    """
+    from ..providers.dial import provider as dial_provider
+
+    _dial_plugin_or_fail(require_enabled=True)
+    email = body.email.strip()
+    if "@" not in email:
+        fail(422, "VALIDATION", "邮箱格式不正确")
+    account = db.query(Account).filter(Account.email == email).first()
+    if account is not None and not (
+            (account.provider or "") == "dial"
+            and account.register_state in _DIAL_PENDING_STATES):
+        fail(409, "CONFLICT",
+             "该邮箱已经添加过了（邮箱全局唯一）；如为 Dial pending 注册可继续推进，"
+             "否则请换邮箱或先删除旧账号")
+    if account is None:
+        account = Account(email=email, provider="dial", password_enc="",
+                          status=AccountStatus.need_relogin.value,
+                          register_state=RegisterState.dial_pending_coupon.value)
+        db.add(account)
+        db.commit()
+    if body.coupon:
+        account_ops.update_provider_fields(account, coupon=body.coupon)
+        db.commit()
+    fields = account_ops.provider_fields(account)
+    client = dial_provider.guided_client(account)
+    try:
+        result = client.signup(email, coupon=body.coupon or fields.get("coupon"))
+    except ApiError as exc:
+        account.last_error = exc.message
+        if str(exc.code) == "403":
+            account.register_state = RegisterState.dial_pending_coupon.value
+            db.commit()
+            audit(db, actor=f"admin:{admin.username}",
+                  action="dial_register_start", target_type="account",
+                  target_id=account.id,
+                  payload={"email": email, "state": account.register_state,
+                           "paused": True},
+                  ip=request.client.host if request.client else None)
+            return {"ok": True, "data": _dial_guided_payload(account, {
+                "next_step": "coupon",
+                "message": ("Dial 当前暂停新注册（需 coupon）：账号已保留为 "
+                            "pending，拿到 coupon 后用同一邮箱再次调用 start；"
+                            f"上游提示：{exc.message}"),
+            })}
+        db.commit()
+        _dial_upstream_fail(exc)
+    if result.get("api_key") and result.get("phone_verified"):
+        outcome = dial_provider.apply_auth_result(db, account, result)
+    else:
+        updates = {}
+        if result.get("verification_id"):
+            updates["verification_id"] = result["verification_id"]
+        if result.get("registration_id"):
+            updates["registration_id"] = result["registration_id"]
+        if result.get("api_key"):
+            updates["api_key"] = result["api_key"]
+        if updates:
+            account_ops.update_provider_fields(account, **updates)
+        account.register_state = \
+            RegisterState.dial_awaiting_email_code.value
+        account.last_error = None
+        db.commit()
+        outcome = {"next_step": "verify_email",
+                   "message": "验证码已发送到邮箱，请输入邮箱验证码"}
+    audit(db, actor=f"admin:{admin.username}", action="dial_register_start",
+          target_type="account", target_id=account.id,
+          payload={"email": email, "state": account.register_state},
+          ip=request.client.host if request.client else None)
+    return {"ok": True, "data": _dial_guided_payload(account, outcome)}
+
+
+@router.post("/accounts/dial/register/verify-email")
+def dial_register_verify_email(body: DialVerifyEmailIn, request: Request,
+                               db: Session = Depends(get_db),
+                               admin: Admin = Depends(current_admin)):
+    """guided 第二步：邮箱验证码。拿到 key 且手机号已验证则直接激活+同步，
+    否则进入 dial_awaiting_phone 等待绑定手机号。"""
+    from ..providers.dial import provider as dial_provider
+
+    _dial_plugin_or_fail()
+    account = _dial_pending_account(db, body.account_id)
+    fields = account_ops.provider_fields(account)
+    client = dial_provider.guided_client(account)
+    try:
+        result = client.verify_email(account.email, body.code.strip(),
+                                     fields.get("verification_id"))
+    except ApiError as exc:
+        account.last_error = exc.message
+        db.commit()
+        _dial_upstream_fail(exc)
+    outcome = dial_provider.apply_auth_result(db, account, result)
+    audit(db, actor=f"admin:{admin.username}",
+          action="dial_register_verify_email", target_type="account",
+          target_id=account.id, payload={"state": account.register_state},
+          ip=request.client.host if request.client else None)
+    return {"ok": True, "data": _dial_guided_payload(account, outcome)}
+
+
+@router.post("/accounts/dial/register/register-number")
+def dial_register_number(body: DialRegisterNumberIn, request: Request,
+                         db: Session = Depends(get_db),
+                         admin: Admin = Depends(current_admin)):
+    """guided 第三步：绑定手机号，Dial 向该号发短信验证码。
+    每账号一手机号、同号不能绑多个账号（上游校验，错误透传）。"""
+    from ..providers.dial import provider as dial_provider
+
+    _dial_plugin_or_fail()
+    account = _dial_pending_account(db, body.account_id)
+    fields = account_ops.provider_fields(account)
+    client = dial_provider.guided_client(account)
+    try:
+        result = client.register_number(body.phone_number.strip(),
+                                        fields.get("registration_id"))
+    except ApiError as exc:
+        account.last_error = exc.message
+        db.commit()
+        _dial_upstream_fail(exc)
+    updates = {"pending_phone": body.phone_number.strip()}
+    if result.get("registration_id"):
+        updates["registration_id"] = result["registration_id"]
+    if result.get("api_key"):
+        updates["api_key"] = result["api_key"]
+    account_ops.update_provider_fields(account, **updates)
+    account.register_state = RegisterState.dial_awaiting_sms_code.value
+    account.last_error = None
+    db.commit()
+    audit(db, actor=f"admin:{admin.username}",
+          action="dial_register_number", target_type="account",
+          target_id=account.id, payload={"state": account.register_state},
+          ip=request.client.host if request.client else None)
+    return {"ok": True, "data": _dial_guided_payload(account, {
+        "next_step": "verify_number",
+        "message": "短信验证码已发送到绑定手机号，请输入短信验证码"})}
+
+
+@router.post("/accounts/dial/register/verify-number")
+def dial_register_verify_number(body: DialVerifyNumberIn, request: Request,
+                                db: Session = Depends(get_db),
+                                admin: Admin = Depends(current_admin)):
+    """guided 第四步：短信验证码。成功保存 API Key、激活并同步号码/余额。"""
+    from ..providers.dial import provider as dial_provider
+
+    _dial_plugin_or_fail()
+    account = _dial_pending_account(db, body.account_id)
+    fields = account_ops.provider_fields(account)
+    client = dial_provider.guided_client(account)
+    try:
+        result = client.verify_number(body.code.strip(),
+                                      fields.get("registration_id"),
+                                      fields.get("pending_phone"))
+    except ApiError as exc:
+        account.last_error = exc.message
+        db.commit()
+        _dial_upstream_fail(exc)
+    api_key = result.get("api_key") or fields.get("api_key")
+    if not api_key:
+        fail(502, "UPSTREAM_ERROR",
+             "Dial 未返回 API Key，账号保持 pending，请稍后重试或手动填写 key")
+    outcome = dial_provider.activate_account(
+        db, account, api_key, balance=result.get("balance"))
+    audit(db, actor=f"admin:{admin.username}",
+          action="dial_register_verify_number", target_type="account",
+          target_id=account.id, payload={"state": account.register_state},
+          ip=request.client.host if request.client else None)
+    return {"ok": True, "data": _dial_guided_payload(account, {
+        "next_step": "done",
+        "message": "Dial 注册完成，账号已激活并同步号码", **outcome})}
 
 
 @router.get("/accounts/{account_id}/password")
@@ -654,7 +916,8 @@ def available_numbers(account_id: int, country: str | None = None,
             "buy_price": _price(p.get("buy_price")),
             "duration_type": p.get("duration_type"),
             "duration_value": p.get("duration_value"),
-            "label": f"{kinds.get(p.get('duration_type'), '?')}×{p.get('duration_value')}",
+            "label": p.get("label") or
+                     f"{kinds.get(p.get('duration_type'), '?')}×{p.get('duration_value')}",
             "recommended": str(p.get("id")) == trial_package_id,
             "already_bought": str(p.get("id")) in bought,
         } for p in result["packages"] if isinstance(p, dict)]
@@ -693,6 +956,10 @@ def available_numbers(account_id: int, country: str | None = None,
                     "buy_price": _price(row.get("buy_price")),
                     "country_code": code,
                     "packages": pkgs,
+                    # Dial 等已同步认领型上游的附加信息（其余插件为 None）。
+                    "upstream_id": row.get("upstream_id"),
+                    "number_id": row.get("number_id"),
+                    "expire_at": row.get("expire_at"),
                 })
         items.extend(country_items)
         error = result["error"]
@@ -705,12 +972,19 @@ def available_numbers(account_id: int, country: str | None = None,
         })
 
     now = account_ops.utcnow()
+    hint = None
+    if not items:
+        for code in codes:
+            hint = plugin.empty_numbers_hint(code)
+            if hint:
+                break
     return {"ok": True, "data": {
         "provider": plugin.id,
         # 无号码时 batch_id 为 None（旧单国空结果行为保持不变）
         "batch_id": f"b_{now.strftime('%H%M%S')}" if items else None,
         "fetched_at": now.isoformat(),
         "countries": countries_meta,
+        "hint": hint,
         "items": items}}
 
 

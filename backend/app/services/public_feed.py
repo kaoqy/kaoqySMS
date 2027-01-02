@@ -56,7 +56,9 @@ _number_generation: dict[int, int] = {}
 
 
 def read_rows(db: Session, number_id: int) -> tuple[list[dict], int]:
+    # outbound（管理员发出的短信）绝不进公开快照。
     query = db.query(Sms).filter(Sms.number_id == number_id,
+                                 Sms.direction == "inbound",
                                  Sms.was_public.is_(True), Sms.owner_user_id.is_(None))
     rows = query.order_by(Sms.id.desc()).limit(MAX_ITEMS).all()
     items = [{"id": s.id, "sender": s.sender, "content": s.content,

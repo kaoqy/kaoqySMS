@@ -139,7 +139,7 @@ class ProviderMeta:
     # [{code, name, assignment: selected|random}]
     countries: tuple[dict, ...] = ()
     # 能力声明：auto_register/manual_account/available_numbers/packages/buy/
-    # renew/payment/sms_poll/keepalive/balance/sync_numbers/proxy
+    # renew/payment/sms_poll/sms_send/keepalive/balance/sync_numbers/proxy
     capabilities: tuple[str, ...] = ()
     account_fields: tuple[AccountField, ...] = ()
     modes: tuple[str, ...] = ("manual",)          # 支持的添加账号模式
@@ -162,6 +162,12 @@ class ClientContext:
     token: str | None = None
     proxy: Any = None                  # httpx.Proxy | str | None
     account_id: int | None = None
+    # 插件声明的 secret/extra 账号字段（已解密），如 Dial 的 api_key。
+    fields: dict = None
+
+    def __post_init__(self):
+        if self.fields is None:
+            self.fields = {}
 
 
 @dataclass
@@ -217,6 +223,14 @@ class ProviderClient:
     def poll_sms(self, order_id: int | str, phone_number: str) -> dict:
         self._unsupported("sms_poll")
 
+    def send_sms(self, number_ref: int | str, to: str, content: str) -> dict:
+        """经上游号码发送短信（非幂等，平台不自动重试）。
+
+        number_ref 为上游号码标识（Dial upstream_id 等）；返回
+        ``{remote_id, status, to, ...}``。
+        """
+        self._unsupported("sms_send")
+
     def status(self) -> dict:
         self._unsupported("status")
 
@@ -265,6 +279,9 @@ class Provider:
     """插件门面。子类至少声明 meta 并实现 create_client。"""
 
     meta: ProviderMeta
+    # 登录是否必须有账号密码；API Key 型上游（Dial）置 False，
+    # 平台 login_account 不再因无密码提前报错。
+    password_required_for_login: bool = True
 
     @property
     def id(self) -> str:
@@ -300,6 +317,10 @@ class Provider:
 
     def recommended_package_id(self) -> str:
         return ""
+
+    def empty_numbers_hint(self, country: str) -> str | None:
+        """选号无结果时给管理员的提示（如 Dial 需先同步）；None 表示无提示。"""
+        return None
 
     def cooldown_remaining(self) -> int:
         return 0
@@ -432,6 +453,16 @@ class Provider:
     def poll_sms(self, client, order_id: int | str, phone_number: str) -> dict:
         result = self._delegate(client, "poll_sms", order_id, phone_number)
         return normalize_poll_sms(result)
+
+    def send_sms(self, client, number_ref: int | str, to: str,
+                 content: str) -> dict:
+        fn = getattr(client, "send_sms", None)
+        if not callable(fn) or getattr(fn, "__func__", None) is ProviderClient.send_sms:
+            raise UnsupportedCapabilityError(self.id, "sms_send")
+        result = fn(number_ref, to, content)
+        if result is not None and not isinstance(result, dict):
+            raise ApiError("BAD_UPSTREAM", "上游发送短信响应格式异常")
+        return result or {}
 
 
 def normalize_check_payment(result: dict | None) -> dict:

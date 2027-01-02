@@ -43,6 +43,10 @@
                 :aria-label="`查看 ${formatPhone(line.phone_number, line.phone_display)} 的短信`" @click="emit('open', line)">
                 <template #icon><Icon name="inbox" :size="15" /></template>查看短信
               </AppButton>
+              <AppButton v-if="canShowSendEntry(line) && line.entitlement_active" variant="outline" size="sm" aria-haspopup="dialog"
+                :aria-label="`从 ${formatPhone(line.phone_number, line.phone_display)} 发送短信`" @click="sendTarget = line">
+                <template #icon><Icon name="send" :size="15" /></template>发短信
+              </AppButton>
               <AppButton v-if="!inbox && line.renewable" variant="ghost" size="sm" aria-haspopup="dialog"
                 :aria-label="`续期 ${formatPhone(line.phone_number, line.phone_display)}`" @click="renewTarget = line">
                 <template #icon><Icon name="sync" :size="15" /></template>续期
@@ -67,6 +71,11 @@
     </template>
   </DeskList>
   <RenewEntitlementDialog :number="renewTarget" @close="renewTarget = null" @renewed="onRenewed" />
+  <SendSmsDialog :model-value="sendTarget !== null"
+    :endpoint="sendTarget ? `/site/my/numbers/${sendTarget.id}/sms/send` : ''"
+    :phone-display="sendTarget ? formatPhone(sendTarget.phone_number, sendTarget.phone_display) : ''"
+    :quota="normalizeQuota(sendTarget?.sms_send_quota)"
+    @update:model-value="sendTarget = null" @sent="onSent" />
 </template>
 
 <script setup lang="ts">
@@ -80,6 +89,10 @@ import Icon from '@/components/Icon.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import DeskList from './DeskList.vue'
 import RenewEntitlementDialog from './RenewEntitlementDialog.vue'
+import SendSmsDialog from '@/components/SendSmsDialog.vue'
+import { canShowSendEntry } from '@/utils/outbox'
+import { normalizeQuota } from '@/utils/dial'
+import { useSiteAuthStore } from '@/stores/siteAuth'
 import type { SiteNumber } from '@/api/siteTypes'
 import { formatInt, formatPhone } from '@/utils/format'
 import { dateTime } from '@/utils/time'
@@ -87,10 +100,15 @@ import { dateTime } from '@/utils/time'
 defineProps<{ inbox: boolean }>()
 const emit = defineEmits<{ open: [number: SiteNumber]; fail: [error: unknown] }>()
 const renewTarget = ref<SiteNumber | null>(null)
+const sendTarget = ref<SiteNumber | null>(null)
 const revision = ref(0)
 
 function onRenewed() {
   revision.value++
+}
+function onSent() {
+  revision.value++
+  void useSiteAuthStore().me(true)
 }
 </script>
 
@@ -107,25 +125,26 @@ function onRenewed() {
 .line-alert > svg { flex: none; margin-top: 2px; }
 @container (max-width: 690px) {
   .private-lines { border: 0; background: transparent; box-shadow: none; overflow: visible; }
-  .private-lines ul { display: grid; gap: 12px; }
+  .private-lines ul { display: grid; gap: 8px; }
   .private-lines .sd-ledger-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 12px; padding: 16px;
+    grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 10px; padding: 11px 12px;
     border: 1px solid var(--line); border-radius: 18px; background:
       radial-gradient(340px 150px at 100% -25%, var(--acc-soft), transparent 62%), var(--surface);
     box-shadow: var(--sh-1);
   }
-  .private-lines .sd-primary-cell { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .private-lines .sd-primary-cell { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
   .private-lines .sd-identity { align-items: flex-start; }
   .private-lines .sd-actions {
     display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
-    border-top: 1px solid var(--line); padding-top: 12px !important;
+    border-top: 1px solid var(--line); padding-top: 8px !important;
   }
-  .private-lines .sd-actions > * { width: 100%; min-height: 44px; justify-content: center; }
+  .private-lines .sd-actions > * { width: 100%; min-height: 40px; justify-content: center; }
   .private-lines .sd-cell-label { font-weight: 650; }
 }
 @container (max-width: 430px) {
-  .private-lines .sd-ledger-row { padding: 14px; border-radius: 16px; }
-  .private-lines .sd-signal { width: 46px; min-height: 46px; }
+  .private-lines .sd-ledger-row { padding: 10px 11px; border-radius: 14px; }
+  .private-lines .sd-signal { width: 40px; min-height: 40px; border-radius: 11px; }
+  .private-lines .sd-name { font-size: 1.05rem; }
   .private-lines .sd-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .private-lines .sd-actions > :last-child:nth-child(3) { grid-column: 1 / -1; }
 }

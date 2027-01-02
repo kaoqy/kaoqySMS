@@ -142,6 +142,7 @@ def put_settings(body: SettingsIn, request: Request, db: Session = Depends(get_d
         ("sms_poll_min", 5, 600, "私有号码最小轮询间隔"),
         ("sms_poll_max", 5, 900, "私有号码最大轮询间隔"),
         ("public_refresh_interval", 30, 3600, "公开号码刷新间隔"),
+        ("dial_public_refresh_interval", 5, 3600, "Dial 公开号码刷新间隔"),
     ):
         if key in values:
             value = values[key]

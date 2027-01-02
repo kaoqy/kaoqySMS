@@ -34,13 +34,17 @@ def unregister_provider(provider_id: str) -> None:
 
 def ensure_builtins() -> None:
     global _builtins_ready
-    if _builtins_ready and "kitesim" in _providers:
+    if _builtins_ready and {"kitesim", "dial"} <= set(_providers):
         return
     with _lock:
         if "kitesim" not in _providers:
             from .kitesim.provider import KitesimProvider
 
             _providers["kitesim"] = KitesimProvider()
+        if "dial" not in _providers:
+            from .dial.provider import DialProvider
+
+            _providers["dial"] = DialProvider()
         _builtins_ready = True
 
 

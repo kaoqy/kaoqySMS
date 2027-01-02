@@ -166,6 +166,7 @@ def daily_report(db: Session, day: date | None = None) -> bool:
     start_utc = start.astimezone(timezone.utc).replace(tzinfo=None)
     end_utc = end.astimezone(timezone.utc).replace(tzinfo=None)
     messages = db.query(Sms).filter(Sms.fetched_at >= start_utc, Sms.fetched_at < end_utc,
+                                   Sms.direction == "inbound",
                                    Sms.was_public.is_(False)).join(Number).filter(Number.is_public.is_(False)).count()
     # paid_at 在历史数据中沿用上海裸时间。
     paid = db.query(Order).filter(Order.status == OrderStatus.paid.value, Order.paid_at >= storage_time(start),

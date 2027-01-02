@@ -48,18 +48,26 @@ _ADDITIONS = {
         "avatar_url": "TEXT DEFAULT NULL",
     },
     "accounts": {"proxy_id": "INTEGER DEFAULT NULL REFERENCES proxies(id)",
-                 "provider": "VARCHAR(32) NOT NULL DEFAULT 'kitesim'"},
+                 "provider": "VARCHAR(32) NOT NULL DEFAULT 'kitesim'",
+                 # v0.4.0 Dial：插件 secret/extra 字段加密 JSON。
+                 "provider_fields_enc": "TEXT NOT NULL DEFAULT ''"},
     "numbers": {
         "provider": "VARCHAR(32) NOT NULL DEFAULT 'kitesim'",
         "owner_user_id": "INTEGER DEFAULT NULL REFERENCES site_users(id)",
         "user_expire_at": "DATETIME DEFAULT NULL",
         "poll_count": "INTEGER NOT NULL DEFAULT 0",
         "idle_polls": "INTEGER NOT NULL DEFAULT 0",
+        # v0.4.0 Dial：上游号码 id（轮询/发送用，非订单号）。
+        "upstream_id": "VARCHAR(64) DEFAULT NULL",
     },
     "orders": {"provider": "VARCHAR(32) NOT NULL DEFAULT 'kitesim'"},
     "sms": {"owner_user_id": "INTEGER DEFAULT NULL REFERENCES site_users(id)",
             "owner_pushed_at": "TIMESTAMP DEFAULT NULL",
-            "was_public": "BOOLEAN NOT NULL DEFAULT FALSE"},
+            "was_public": "BOOLEAN NOT NULL DEFAULT FALSE",
+            # v0.4.0 Dial：inbound/outbound，旧行默认 inbound。
+            "direction": "VARCHAR(16) NOT NULL DEFAULT 'inbound'",
+            # outbound 发送状态（sending/sent/queued/failed）。
+            "send_status": "VARCHAR(16) DEFAULT NULL"},
 }
 
 # v0.1.6 起同一号码可以多次续期，因此 user_redemptions.number_id 不再唯一。
@@ -126,8 +134,12 @@ def init_db(bind: Engine | None = None) -> None:
                     conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
                     added.add((table, name))
                     if table == "sms" and name == "was_public":
-                        conn.exec_driver_sql("UPDATE sms SET was_public=TRUE WHERE number_id IN "
-                                             "(SELECT id FROM numbers WHERE is_public=TRUE)")
+                        number_cols = {c["name"] for c in
+                                       inspector.get_columns("numbers")}
+                        if "is_public" in number_cols:
+                            conn.exec_driver_sql(
+                                "UPDATE sms SET was_public=TRUE WHERE number_id IN "
+                                "(SELECT id FROM numbers WHERE is_public=TRUE)")
         # v0.3.0 provider 列：旧库加列时 DEFAULT 已回填 kitesim；再兜底
         # 清理 NULL/空串（手工改库等），保证平台路由永远有插件 id。
         for table in ("accounts", "numbers", "orders"):
@@ -137,6 +149,10 @@ def init_db(bind: Engine | None = None) -> None:
             conn.exec_driver_sql(
                 f"CREATE INDEX IF NOT EXISTS ix_{table}_provider ON {table} (provider)")
         conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_accounts_proxy_id ON accounts (proxy_id)")
+        conn.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_numbers_upstream_id ON numbers (upstream_id)")
+        conn.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_sms_direction ON sms (direction)")
         conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_numbers_owner_user_id ON numbers (owner_user_id)")
         conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_sms_owner_user_id ON sms (owner_user_id)")
         conn.exec_driver_sql(
@@ -176,6 +192,10 @@ def init_db(bind: Engine | None = None) -> None:
             "CREATE INDEX IF NOT EXISTS ix_numbers_pool ON numbers "
             "(owner_user_id, is_public, status, expire_at, country_code)",
             "CREATE INDEX IF NOT EXISTS ix_numbers_account_phone ON numbers (account_id, phone_number)",
+            # 发信箱：管理员全量倒序 / 用户只看自己发送的。
+            "CREATE INDEX IF NOT EXISTS ix_sms_direction_id ON sms (direction, id DESC)",
+            "CREATE INDEX IF NOT EXISTS ix_sms_owner_direction_id ON sms "
+            "(owner_user_id, direction, id DESC)",
         ):
             # 极旧库可能缺列（迁移测试的最小 schema）：缺列的索引跳过，不阻断启动。
             import re as _re

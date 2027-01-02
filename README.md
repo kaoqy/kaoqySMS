@@ -7,6 +7,7 @@
 每个上游是一个**内置插件**，平台层（路由、服务、后台任务）只经插件接口与注册表访问上游，不直接依赖某个上游的客户端。账号、号码、订单都记录所属插件，选号、下单、续费、短信轮询、保活与同步都按记录上的上游分发；插件可在管理后台「设置 → 上游插件」启停，停用后不能新增账号、选号或下单，已有账号的登录、保活与短信不受影响。
 
 - **内置插件 KiteSim**：CA / US / AU 三国同屏选号下单（加拿大挑具体号码，美国、澳大利亚随机分配），支持自动注册与手动添加账号、账号级 SOCKS5 / HTTP(S) 代理（支持订阅导入）、保活与到期提醒
+- **内置插件 Dial**（getdial.ai，美国 Virtual 号，每账号一号，$1.50/月余额扣费）：手动 API Key 或引导注册（邮箱验证码 → 绑定手机号 → 短信验证码，可中断续跑，注册暂停需 coupon）接入；已同步号码认领下单/续费（时长不超过真实到期估算，伪支付自动激活），号码详情显示真实到期倒计时与发短信（每账号配额 50 条，Virtual 号发美国号码可能需 10DLC 注册）
 - **添加账号子弹窗**：账号池「添加账号」分三步——选上游插件 → 选添加方式（自动注册 / 手动添加，按插件声明）→ 按插件声明生成的表单填写信息并选择代理方式（不使用 / 随机 / 指定）
 - **号码按上游分组**：号码页按上游插件分组展示并可按上游筛选；选号页先选上游插件（或全部上游），账号按插件分组，国家选项来自插件声明
 - **短信收件箱**：后台有界并行轮询、公开号码快照缓存、验证码快速查看；公开是**逐号开启**的，开启后访客无需登录即可看短信
@@ -21,7 +22,31 @@
 
 ## 界面截图
 
-以下为 v0.3.2 离线演示的实际页面截图；账号、号码和短信均为合成数据（号码为 555-01xx 虚构号段），演示环境不会连接真实上游。全部截图见 [docs/screenshots/v0.3.2/](docs/screenshots/v0.3.2/)，上游插件与添加账号子弹窗见 [v0.3.0 截图](docs/screenshots/v0.3.0/)。
+以下为离线演示的实际页面截图；账号、号码和短信均为合成数据（号码为 555-01xx 虚构号段），演示环境不会连接真实上游。Dial 插件（v0.4.0）全部截图见 [docs/screenshots/v0.4.0/](docs/screenshots/v0.4.0/)，前台与工作台见 [v0.3.2 截图](docs/screenshots/v0.3.2/)，上游插件与添加账号子弹窗见 [v0.3.0 截图](docs/screenshots/v0.3.0/)。
+
+### Dial 账号池与引导注册（v0.4.0）
+
+![Dial 账号池：pending 继续注册与余额](docs/screenshots/v0.4.0/admin-accounts-dial-desktop.png)
+
+![添加账号选 Dial：手动 API Key / 引导注册](docs/screenshots/v0.4.0/admin-add-account-dial-mode-desktop.png)
+
+![Dial 引导注册：邮箱与 coupon](docs/screenshots/v0.4.0/admin-dial-guided-email-desktop.png)
+
+![手机端 Dial 引导注册](docs/screenshots/v0.4.0/admin-dial-guided-email-mobile.png)
+
+### Dial 号码详情与发短信（v0.4.0）
+
+![Dial 号码详情：真实到期倒计时与发短信配额](docs/screenshots/v0.4.0/admin-number-detail-dial-desktop.png)
+
+![发送短信弹窗：配额与 10DLC 提示](docs/screenshots/v0.4.0/admin-send-sms-dialog-desktop.png)
+
+![手机端发送短信弹窗](docs/screenshots/v0.4.0/admin-send-sms-dialog-mobile.png)
+
+### Dial 认领下单与续费（v0.4.0）
+
+![选号下单认领 Dial 已同步号码](docs/screenshots/v0.4.0/admin-order-new-dial-claim-desktop.png)
+
+![Dial 续费认领：套餐不超过真实到期](docs/screenshots/v0.4.0/admin-renew-dial-desktop.png)
 
 ### 前台顶部栏与号码卡片
 

@@ -17,7 +17,17 @@
               :expired="detail.expired" :expiring-soon="detail.expiring_soon" />
           </div>
         </div>
-        <CopyButton v-if="detail" :text="detail.phone_number" label="复制号码" variant="outline" />
+        <div v-if="detail" class="header-actions">
+          <CopyButton :text="detail.phone_number" label="复制号码" variant="outline" />
+          <template v-if="canSend">
+            <button type="button" class="btn btn-outline btn-sm" @click="openSend">
+              <Icon name="send" :size="15" />发短信
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" @click="openOutbox">
+              <Icon name="inbox" :size="15" />发信箱
+            </button>
+          </template>
+        </div>
       </header>
 
       <p v-if="detailError" class="notice bad" role="alert"><Icon name="alert" :size="16" /><span>{{ detailError }}</span><button class="btn btn-outline btn-sm retry" type="button" @click="retryDetail">重试</button></p>
@@ -60,24 +70,34 @@
         </aside>
       </div>
     </template>
+    <SendSmsDialog v-model="showSend" :endpoint="`/site/public-numbers/${slug}/sms/send`"
+      :phone-display="detail ? formatPhone(detail.phone_number, detail.phone_display) : ''"
+      :quota="sendQuota" @sent="onSent" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import CopyButton from '@/components/CopyButton.vue'
 import DaysLeft from '@/components/DaysLeft.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import Icon from '@/components/Icon.vue'
 import SmsList from '@/components/SmsList.vue'
+import SendSmsDialog from '@/components/SendSmsDialog.vue'
 import { apiGet, ApiError } from '@/api/client'
-import type { PublicNumber, PublicSms, PublicSmsResponse } from '@/api/types'
+import type { PublicNumber, PublicSms, PublicSmsResponse, SmsSendQuota } from '@/api/types'
+import { canShowSendEntry } from '@/utils/outbox'
+import { normalizeQuota } from '@/utils/dial'
+import { useSiteAuthStore } from '@/stores/siteAuth'
 import { countryLabel } from '@/utils/candidates'
 import { formatPhone } from '@/utils/format'
 import { dateTime, fullTime } from '@/utils/time'
 
-const slug = encodeURIComponent(String(useRoute().params.slug ?? ''))
+const route = useRoute()
+const router = useRouter()
+const auth = useSiteAuthStore()
+const slug = encodeURIComponent(String(route.params.slug ?? ''))
 const path = `/public/numbers/${slug}`
 const detail = ref<PublicNumber | null>(null)
 const items = ref<PublicSms[]>([])
@@ -91,6 +111,29 @@ let live = true
 let smsLoading = false
 let detailTicket = 0
 let smsTicket = 0
+const showSend = ref(false)
+const sendQuota = ref<SmsSendQuota | null>(null)
+const canSend = ref(false)
+
+async function requireLogin(): Promise<boolean> {
+  if (await auth.me(false)) return true
+  await router.push({ name: 'siteLogin', query: { next: route.fullPath } })
+  return false
+}
+async function openSend() {
+  if (!await requireLogin()) return
+  try {
+    const info = await apiGet<{ can_send: boolean; sms_send_quota: SmsSendQuota | null }>(
+      `/site/public-numbers/${slug}/send-info`)
+    sendQuota.value = normalizeQuota(info.sms_send_quota)
+  } catch { sendQuota.value = null }
+  showSend.value = true
+}
+async function openOutbox() {
+  if (!await requireLogin()) return
+  await router.push({ name: 'siteMe', query: { tab: 'outbox' } })
+}
+function onSent() { void auth.me(true) }
 
 function markUnavailable() {
   notFound.value = true
@@ -106,7 +149,7 @@ async function loadDetail() {
   detailError.value = ''
   try {
     const data = await apiGet<PublicNumber>(path)
-    if (live && ticket === detailTicket) detail.value = data
+    if (live && ticket === detailTicket) { detail.value = data; canSend.value = canShowSendEntry(data) }
   } catch (err) {
     if (!live || ticket !== detailTicket) return
     if (err instanceof ApiError && err.status === 404) markUnavailable()
@@ -163,6 +206,7 @@ onUnmounted(() => { live = false })
 .inbox-header :deep(.btn) { color: var(--desk-signal); border-color: var(--desk-line); background: color-mix(in srgb, var(--desk-soft) 55%, transparent); }
 .inbox-header :deep(.btn:hover) { background: var(--desk-soft); }
 .inbox-identity { min-width: 0; }
+.header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .inbox-header h1 { font-weight: 720; font-size: clamp(1.56rem, 5vw, 3.15rem); line-height: 1.16; margin-top: 6px; letter-spacing: -.04em; overflow-wrap: anywhere; }
 .inbox-label { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 14px; color: var(--ink-3); margin-top: 9px; overflow-wrap: anywhere; }
 .inbox-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(245px, 300px); align-items: start; gap: clamp(16px, 3vw, 42px); }
@@ -183,7 +227,14 @@ onUnmounted(() => { live = false })
 .waiting { display: flex; align-items: center; gap: 10px; color: var(--ink-3); }
 .retry { margin-left: auto; }
 @media (max-width: 740px) {
-  .inbox-grid { grid-template-columns: minmax(0, 1fr); }
+  .inbox-page { gap: 11px; }
+  .inbox-header { padding: 13px 14px; gap: 9px 12px; border-radius: 15px; }
+  .inbox-header h1 { font-size: 1.42rem; margin-top: 3px; }
+  .inbox-label { margin-top: 5px; }
+  .inbox-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .message-ledger { gap: 8px; }
+  .inbox-facts { padding: 11px 12px; }
+  .facts > div { padding-block: 6px; gap: 3px; }
   .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px; }
   .facts > div:last-child { grid-column: 1 / -1; }
 }

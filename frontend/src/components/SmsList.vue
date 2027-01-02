@@ -18,7 +18,7 @@
         <span class="sender-mark" aria-hidden="true"><Icon name="message" :size="17" /></span>
         <article>
           <header class="message-head">
-            <h3>{{ item.sender || '未知发送方' }}<span v-if="index === 0 && !query" class="latest-badge">最新</span></h3>
+            <h3>{{ item.direction === 'outbound' ? `发送至 ${item.receiver || '未知收件方'}` : (item.sender || '未知发送方') }}<span v-if="item.direction === 'outbound'" class="direction-badge">已发送</span><span v-else-if="showDirection" class="direction-badge inbound">已接收</span><span v-if="index === 0 && !query" class="latest-badge">最新</span></h3>
             <time v-if="item.send_time" :title="item.send_time" :datetime="item.send_time">{{ dateTime(item.send_time, 'upstream') }}</time>
             <span v-else class="faint">时间未知</span>
           </header>
@@ -51,8 +51,9 @@ import { copyText } from '@/utils/clipboard'
 import { dateTime } from '@/utils/time'
 import { filterSms } from '@/utils/smsFilter'
 
-const props = withDefaults(defineProps<{ items: PublicSms[]; loading?: boolean; emptyTitle?: string; emptyHint?: string }>(), {
+const props = withDefaults(defineProps<{ items: PublicSms[]; loading?: boolean; emptyTitle?: string; emptyHint?: string; showDirection?: boolean }>(), {
   loading: false,
+  showDirection: false,
   emptyTitle: '还没有短信',
   emptyHint: '暂未收到短信，可以刷新查看最新记录。',
 })
@@ -85,6 +86,11 @@ onUnmounted(() => { mounted = false; window.clearTimeout(timer) })
 .sms-filter-field:focus-within { border-color: var(--acc); box-shadow: var(--sh-focus); color: var(--acc); }
 .sms-filter-field input { flex: 1 1 auto; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink-1); font-size: var(--fs-13); }
 .sms-filter-count { color: var(--ink-3); font-size: var(--fs-11); flex: none; }
+.direction-badge {
+  margin-left: 7px; padding: 1px 7px; border-radius: var(--r-full); vertical-align: 1px;
+  color: var(--acc); background: var(--acc-soft); font-size: var(--fs-10); font-weight: 700;
+}
+.direction-badge.inbound { color: var(--ink-2); background: var(--muted-surface); }
 .latest-badge {
   margin-left: 7px; padding: 1px 7px; border-radius: var(--r-full); vertical-align: 1px;
   color: var(--on-acc); background: var(--acc); font-size: var(--fs-10); font-weight: 750; letter-spacing: .04em;

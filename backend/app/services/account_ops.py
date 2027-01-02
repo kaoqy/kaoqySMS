@@ -1,6 +1,7 @@
 """账号通用操作：按账号 provider 路由插件、解密取客户端、登录、保活排期。"""
 from __future__ import annotations
 
+import json
 import logging
 import re
 import secrets
@@ -46,6 +47,38 @@ def provider_for(account: Account, *, require_enabled: bool = False) -> Provider
                         require_enabled=require_enabled)
 
 
+def provider_fields(account: Account) -> dict:
+    """解密账号的插件 secret/extra 字段（provider_fields_enc 的 JSON）。"""
+    raw = decrypt(getattr(account, "provider_fields_enc", "") or "")
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        log.warning("账号 %s 的 provider_fields 无法解析，按空处理", account.id)
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def set_provider_fields(account: Account, fields: dict) -> None:
+    """加密保存插件字段；只保留非空字符串值，空 dict 清空列。"""
+    cleaned = {str(k): str(v) for k, v in (fields or {}).items()
+               if v not in (None, "")}
+    account.provider_fields_enc = encrypt(json.dumps(cleaned)) if cleaned else ""
+
+
+def update_provider_fields(account: Account, **updates) -> dict:
+    """合并更新插件字段（值为 None/空串表示删除该键），返回新 dict。"""
+    fields = provider_fields(account)
+    for key, value in updates.items():
+        if value in (None, ""):
+            fields.pop(key, None)
+        else:
+            fields[key] = str(value)
+    set_provider_fields(account, fields)
+    return fields
+
+
 def get_client(account: Account, token: str | None = None):
     """Resolve the account's provider + proxy route once (never fall back)."""
     provider = provider_for(account)
@@ -63,16 +96,17 @@ def get_client(account: Account, token: str | None = None):
         except ProxyConfigError as exc:
             raise ApiError("PROXY_UNAVAILABLE", str(exc)) from None
     return provider.create_client(ClientContext(
-        token=tok or None, proxy=proxy, account_id=account.id))
+        token=tok or None, proxy=proxy, account_id=account.id,
+        fields=provider_fields(account)))
 
 
 def login_account(db: Session, account: Account, password: str | None = None,
                   service=None) -> str:
     """经账号所属插件登录，成功则把 token 落库并返回。"""
     pwd = password or decrypt(account.password_enc)
-    if not pwd:
-        raise ApiError("NO_PASSWORD", "账号没有可用密码")
     provider = provider_for(account)
+    if not pwd and provider.password_required_for_login:
+        raise ApiError("NO_PASSWORD", "账号没有可用密码")
     client = service or get_client(account, token="")
     token = provider.login(client, account.email, pwd)
     account.token_enc = encrypt(token)
@@ -95,7 +129,12 @@ def touch_user_info(db: Session, account: Account) -> dict | None:
             return None
         raise
     if isinstance(info, dict):
-        account.kitesim_user_id = info.get("id") or account.kitesim_user_id
+        # kitesim_user_id 是整数列；字符串型上游 id（Dial）不往里塞。
+        upstream_id = info.get("id")
+        if isinstance(upstream_id, str) and upstream_id.isdigit():
+            upstream_id = int(upstream_id)
+        if isinstance(upstream_id, int) and not isinstance(upstream_id, bool):
+            account.kitesim_user_id = upstream_id
         account.balance = info.get("balance")
     account.last_login_at = utcnow()
     db.commit()

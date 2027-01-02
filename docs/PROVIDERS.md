@@ -1,8 +1,8 @@
-# 上游 Provider 插件开发指南（v0.3.0）
+# 上游 Provider 插件开发指南（v0.4.0）
 
 kaoqySMS 是可扩展的在线接码平台：每个上游是一个**内置插件**，平台层
 （routers / services / jobs）只经插件接口与注册表访问上游，不直接依赖
-某个上游的 client。现有 KiteSim 已拆为第一个内置插件。
+某个上游的 client。现有插件：KiteSim（v0.3.0 拆分）、Dial（v0.4.0）。
 
 ## 架构
 
@@ -15,6 +15,9 @@ backend/app/providers/
   kitesim/
     client.py        # KiteSim HTTP 传输 + ProviderClient 实现（节流/代理/支付组装）
     provider.py      # KitesimProvider：元信息/表单、OCR 登录、邮箱注册、订单同步
+  dial/
+    client.py        # Dial HTTP 传输（前缀回退/宽容解析）+ 认领/伪支付/到期估算
+    provider.py      # DialProvider：元信息/表单、key 校验登录、同步、guided 注册
   <your_provider>/   # 新插件照此结构
 ```
 
@@ -245,9 +248,107 @@ textarea)/required/modes/required_modes/placeholder/help/secret/options`。
 | `VALIDATION` | 422 | 表单字段校验失败、代理选择冲突 |
 | `PROXY_POOL_EMPTY` | 422 | random 模式代理池为空 |
 
+## Dial 插件（getdial.ai，v0.4.0）
+
+Dial 是美国 Virtual 号上游：**每账号仅一个手机号**，$1.50/月从账号
+余额自动扣费，注册赠金 $5（开通扣首月后余额 $3.50，约可用 3 个月），
+余额不足进入 7 天宽限期后释放号码。它没有「买号订单」概念，平台侧
+的选号/下单/续费是对**已同步号码的认领**，绝不新购上游号码。
+
+### 接入方式
+
+1. **手动 API Key**（`mode=manual`）：填邮箱 + `sk_live_` key
+   （`fields.api_key`，加密存 `accounts.provider_fields_enc`）。
+   平台用 `GET /account` + `GET /billing` 校验后自动同步号码。
+2. **Guided pending 注册**（管理员专用端点，逐步推进）：
+   `POST /api/admin/accounts/dial/register/start {email, coupon?}` →
+   `/verify-email {account_id, code}` →
+   `/register-number {account_id, phone_number}` →
+   `/verify-number {account_id, code}`。
+   状态存 `register_state` 的 `dial_pending_coupon` /
+   `dial_awaiting_email_code` / `dial_awaiting_phone` /
+   `dial_awaiting_sms_code`；`registrationId`/`verificationId`/
+   API Key/coupon 加密存 `provider_fields_enc`，审计日志绝不记录
+   code/key/coupon。当前上游新注册暂停（403，需 coupon，
+   disposable 域名被拒）：start 遇 403 时账号留在
+   `dial_pending_coupon` 并返回提示，拿到 coupon 后用同一邮箱再次
+   start 续跑；平台不绕过 coupon/风控。邮箱验证码一步若已拿到
+   API Key 且手机号已验证，直接激活+同步；否则绑定手机号收短信码，
+   验证成功保存 key、激活并同步。每账号一手机号、同号不能绑多账号
+   （上游校验）。邮箱全局唯一：pending 账号可续跑，其余冲突友好报错。
+
+### 同步与真实到期估算
+
+`sync_numbers` 拉 `GET /numbers` + `GET /billing`，**只导入第一个
+号码**，多余号码在结果 `ignored` 里报告；余额写回 `Account.balance`，
+号码 `upstream_id` 为上游 numberId（轮询/发送以它为准，
+`order_no=dial-{upstream_id 截断}`，不伪造订单号）。
+
+`expire_at` 为真实到期估算（假设不再充值）：billing 的 `releaseAt`
+优先；否则以号码 `createdAt` 为月锚点，当前月已付费到下一锚点，
+余额还能覆盖 `floor(balance/1.50)` 个后续锚点，第一个扣费失败的
+锚点 +7 天宽限即释放时刻（余额 $3.50 → 开通后约 3 个月 +7 天）；
+无 `createdAt` 时从同步时刻起算 `(balance+1.50)/1.50` 个月
+（30 天/月，封顶 12 个月）。充值后重新同步即可刷新估算。
+
+### 选号 / 认领 / 续费 / 伪支付
+
+- 选号返回已同步、未分配、未认领的 Dial 号码；无号码时响应带
+  `hint` 提示先同步。
+- 套餐按剩余真实到期生成：整月 `dial-m<n>` + 到到期日的按天
+  `dial-d<n>`，任何套餐结束时间都不超过真实到期；下单/续费时
+  服务端再次校验，超期直接报错不下单。
+- buy 认领该号码（复用本地号码行），create_payment 为伪支付占位
+  （`pay_url=dial-pseudo://...`），check_payment 恒成功、
+  order_detail 恒 `order_status=2`，走现有 `check_paid` 激活；
+  续费只续平台认领时长，绝不把 `expire_at` 延长过真实到期。
+
+### 短信收发与轮询间隔
+
+- 收短信：`GET /messages?direction=inbound&numberId=...`，上游无
+  otpCode，验证码靠平台现有提取。私有号轮询 5–15 秒（kitesim
+  保持 25–45 秒）；公开号访问触发刷新，Dial 间隔默认 10 秒、
+  下限 5 秒（设置 `dial_public_refresh_interval`，kitesim 保持
+  默认 40 秒/下限 30 秒）。
+- 发短信权限矩阵（后端拦截，不只是前端隐藏）：
+  公开号码 `POST /api/site/public-numbers/{slug}/sms/send`
+  必须登录站点用户（未登录 401）；私有号码
+  `POST /api/site/my/numbers/{id}/sms/send` 仅持有者
+  （非持有者 404）且使用期有效；管理员
+  `POST /api/admin/numbers/{id}/sms/send` 任意生效号码。
+  校验号码 active + `sms_send` capability（kitesim 不支持，
+  前端不显示任何发信/发信箱入口）。
+  **配额每上游账号 50 条、所有发送者合并计数**（按
+  `direction=outbound` 且 `send_status != failed` 的 Sms 计数，
+  达限拦截），成功落库 outbound 并返回 `sms_send_quota
+  {used, limit: 50, remaining}`，号码列表/详情序列化同样带
+  `can_send` 与该字段。失败记录保留在发信箱
+  （`send_status=failed`）但不占配额。
+- 发信箱：站点用户 `GET /api/site/my/outbox` 只看自己发送的
+  （分页）；管理员 `GET /api/admin/sms/outbox` 看全部（可按
+  `number_id` 过滤，带发送者）。outbound 短信绝不进公开页/
+  站点收件箱/MCP。注意 Virtual 号向美国号码发短信可能因
+  **10DLC** 注册要求被上游拒绝，错误原样透传且不占配额；
+  发送非幂等，平台不自动重试。
+
+### 传输与错误分类
+
+Base `https://api.getdial.ai`（`DIAL_BASE` 可覆盖），Bearer key；
+路径 `/v1/...`，404 时回退 `/api/v1/...` 并记住成功前缀。响应宽容
+解析（裸数组、`phoneNumbers`/`phoneNumber`/`status` 别名、
+`balanceCents`/`balance`、嵌套 `account`、error 字符串/对象、
+双层 `data`）。错误分类：401 auth、402 余额不足 business、
+403 注册暂停 business、409 冲突 business、429 rate_limited
+（带 Retry-After）、5xx transient。
+
 ## 数据迁移
 
 `accounts/numbers/orders` 新增 `provider VARCHAR(32) NOT NULL
 DEFAULT 'kitesim'`。`init_db` 幂等加列（旧行由 DEFAULT 回填）+
 空串兜底回填 + 建索引；新库由 ORM 直接建列。无需手工迁移，
 升级后首次启动自动完成，重复启动无副作用。
+
+v0.4.0 Dial 另加三列（同样幂等迁移）：`accounts.provider_fields_enc`
+（插件 secret/extra 字段加密 JSON，默认空）、`numbers.upstream_id`
+（上游号码 id，可空）、`sms.direction`（inbound/outbound，旧行默认
+inbound）。

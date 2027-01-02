@@ -138,6 +138,82 @@ def main() -> None:
                              status="pending", pay_url="https://example.test/pay/demo",
                              expire_at=storage_time(local + timedelta(hours=2 + i)),
                              created_at=now - timedelta(hours=1 + i)))
+            # Dial 演示数据（合成）：已激活账号+号码（真实到期约 87 天、发短信配额已用 3）、
+            # 两个 guided pending 账号（待绑定手机号 / 待 coupon）。
+            dial_account = Account(provider="dial", email="dial-desk@example.test",
+                                   status="active", password_enc="", token_enc="",
+                                   note="Dial 美国虚拟号（演示）", balance=3.50,
+                                   register_state="logged_in", last_login_at=now,
+                                   created_at=now - timedelta(days=3))
+            db.add(dial_account)
+            db.add(Account(provider="dial", email="dial-pending@example.test",
+                           status="need_relogin", password_enc="", token_enc="",
+                           note="引导注册进行中（演示）",
+                           register_state="dial_awaiting_phone",
+                           created_at=now - timedelta(hours=2)))
+            db.add(Account(provider="dial", email="dial-coupon@example.test",
+                           status="need_relogin", password_enc="", token_enc="",
+                           note="注册暂停待 coupon（演示）",
+                           register_state="dial_pending_coupon",
+                           last_error="Dial 当前暂停新注册（需 coupon）",
+                           created_at=now - timedelta(hours=5)))
+            db.flush()
+            dial_number = Number(provider="dial", account_id=dial_account.id,
+                                 phone_number="15075550146",
+                                 phone_display="+1 (507) 555-0146",
+                                 country_code="US", label="Dial 演示号",
+                                 status="active", is_public=True,
+                                 upstream_id="demo-dial-number-1",
+                                 order_no="dial-demo-dial",
+                                 public_slug="demoDial01",
+                                 expire_at=storage_time(local + timedelta(days=87)),
+                                 sms_count=5, poll_count=42,
+                                 last_polled_at=now - timedelta(seconds=9),
+                                 last_sms_at=now - timedelta(minutes=18),
+                                 created_at=now - timedelta(days=3))
+            db.add(dial_number)
+            db.flush()
+            db.add(Sms(number_id=dial_number.id, remote_id="demo-dial-in-1",
+                       sender="Signal Desk", direction="inbound", was_public=True,
+                       content="[演示] 你的登录验证码为 731205，10 分钟内有效。",
+                       code="731205", fetched_at=now - timedelta(minutes=18),
+                       send_time=(local - timedelta(minutes=18)).isoformat()))
+            db.add(Sms(number_id=dial_number.id, remote_id="demo-dial-in-2",
+                       sender="+14155550123", direction="inbound", was_public=True,
+                       content="[演示] 会议改到明天下午三点，收到请回复。",
+                       fetched_at=now - timedelta(hours=2),
+                       send_time=(local - timedelta(hours=2)).isoformat()))
+            for j, (text, status) in enumerate([
+                    ("[演示] 已收到，谢谢！", "sent"),
+                    ("[演示] 明天见，记得带证件。", "delivered"),
+                    ("[演示] 这条被上游拒绝（10DLC）。", "failed")]):
+                db.add(Sms(number_id=dial_number.id, remote_id=f"demo-dial-out-{j}",
+                           sender=dial_number.phone_number, receiver="+14155550123",
+                           direction="outbound", send_status=status,
+                           owner_user_id=member.id,
+                           content=text,
+                           fetched_at=now - timedelta(hours=1, minutes=j * 7),
+                           send_time=(local - timedelta(hours=1, minutes=j * 7)).isoformat()))
+            # lin 私有 Dial 号：演示持有者发信入口与发信箱标签。
+            dial_account2 = Account(provider="dial", email="dial-lin@example.test",
+                                    status="active", password_enc="", token_enc="",
+                                    note="Dial 私有号（演示）", balance=3.50,
+                                    register_state="logged_in", last_login_at=now,
+                                    created_at=now - timedelta(days=2))
+            db.add(dial_account2)
+            db.flush()
+            db.add(Number(provider="dial", account_id=dial_account2.id,
+                          phone_number="15075550147",
+                          phone_display="+1 (507) 555-0147",
+                          country_code="US", label="我的 Dial 号",
+                          status="active", is_public=False,
+                          owner_user_id=member.id,
+                          user_expire_at=storage_time(local + timedelta(days=60)),
+                          upstream_id="demo-dial-number-2",
+                          order_no="dial-demo-lin", public_slug="demoDial02",
+                          expire_at=storage_time(local + timedelta(days=87)),
+                          sms_count=0, poll_count=12,
+                          created_at=now - timedelta(days=2)))
             db.add(ApiKey(user_id=member.id, name="个人助手 · 演示", prefix="sms_demo",
                           key_hash="demo-key-not-valid-for-authentication", request_count=24,
                           last_used_at=now - timedelta(hours=2),

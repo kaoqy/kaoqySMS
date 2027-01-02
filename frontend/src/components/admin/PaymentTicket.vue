@@ -30,6 +30,7 @@
       </a>
       <CopyButton :text="url" label="复制链接" variant="outline" />
     </div>
+    <p v-else-if="pseudo" class="notice info" role="status">Dial 认领订单，无需付款，确认后自动激活。</p>
     <p v-else-if="canPay" class="notice warn" role="status">没有可用的安全支付链接，可从订单清单查看或更换链接。</p>
   </div>
 </template>
@@ -45,6 +46,7 @@ import { formatAmount, formatPhone } from '@/utils/format'
 import { RANDOM_SUMMARY, normalizeAssignment } from '@/utils/candidates'
 import { fullTime, shortTime } from '@/utils/time'
 import { paymentHref } from './paymentHref'
+import { isPseudoPayUrl } from '@/utils/dial'
 
 const props = withDefaults(defineProps<{ order: OrderCreated; openLabel?: string; providerName?: string }>(), {
   openLabel: '打开支付宝付款',
@@ -58,6 +60,7 @@ const ticketPhone = computed(() => randomPending.value
   ? RANDOM_SUMMARY
   : formatPhone(props.order.phone_number, props.order.phone_display) || '—')
 const url = computed(() => paymentHref(props.order.pay_url))
+const pseudo = computed(() => isPseudoPayUrl(props.order.pay_url))
 const canPay = computed(() => props.order.status === 'created' || props.order.status === 'pending')
 const base = computed(() => formatAmount(props.order.amount ?? props.order.paid_amount, props.order.currency))
 const due = computed(() => props.order.channel_amount != null

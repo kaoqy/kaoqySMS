@@ -50,6 +50,37 @@ def _hint(provider: Provider, exc: ApiError) -> str:
     return provider.error_hint(exc) or exc.message
 
 
+def _dial_number(db: Session, account: Account, phone_number: str) -> Number | None:
+    return (db.query(Number)
+            .filter(Number.account_id == account.id,
+                    Number.provider == "dial",
+                    Number.phone_number == phone_number)
+            .order_by(Number.id.desc()).first())
+
+
+def _validate_dial_package(db: Session, account: Account, phone_number: str,
+                           pkg: dict, number: Number | None = None) -> None:
+    """Dial 认领/续费时长不得超过号码真实到期，超出直接报错不下单。"""
+    from ..providers.dial.client import package_end
+
+    row = number or _dial_number(db, account, phone_number)
+    if row is None:
+        raise OrderError("VALIDATION",
+                         "该 Dial 号码尚未同步到本地，请先在账号页同步号码")
+    if row.expire_at is None:
+        raise OrderError("VALIDATION",
+                         "该 Dial 号码缺少真实到期信息，请先同步号码")
+    end = package_end(str(pkg.get("id")), storage_time(shanghai_now()))
+    if end is None:
+        raise OrderError("VALIDATION", f"未知 Dial 套餐：{pkg.get('id')}")
+    if end > storage_time(row.expire_at):
+        raise OrderError(
+            "VALIDATION",
+            f"所选时长结束时间（{end.isoformat()}）超过 Dial 号码真实到期"
+            f"（{storage_time(row.expire_at).isoformat()}），"
+            "请缩短时长或先给 Dial 账号充值续命")
+
+
 def _kite(db: Session, account: Account, *, probe: bool = True):
     """取账号插件 client；probe 时探活，401 时重登一次。"""
     provider = _provider(account)
@@ -124,8 +155,16 @@ def create_order(db: Session, account: Account, phone_number: str | None = "",
     pkg = None
     if package_id:
         pkg = next((p for p in packages if str(p["id"]) == str(package_id)), None)
+        if pkg is None and provider.id == "dial":
+            # Dial 套餐按剩余真实到期动态生成：不在列表里多半已超期，
+            # 不能像 kitesim 那样静默回退到最便宜套餐。
+            raise OrderError(
+                "VALIDATION",
+                "所选 Dial 套餐已不可用（可能超过号码真实到期），请重新选号")
     if pkg is None:
         pkg = min(packages, key=lambda p: float(p.get("buy_price") or 0))
+    if provider.id == "dial":
+        _validate_dial_package(db, account, placeholder, pkg)
 
     try:
         upstream = provider.buy(kite, country, placeholder, str(pkg["id"]))
@@ -142,16 +181,27 @@ def create_order(db: Session, account: Account, phone_number: str | None = "",
     actual_country = normalize_country(
         upstream.get("country_code") or detail.get("country_code")) or country
 
-    number = Number(
-        account_id=account.id, provider=provider.id, country_code=actual_country,
-        phone_number=actual_phone,
-        phone_display=format_phone_display(actual_phone, actual_country)
-        or ("随机分配" if assignment == "random" else ""),
-        order_no=order_no, order_id=detail.get("id"), package_id=str(pkg["id"]),
-        status=NumberStatus.unpaid.value,
-    )
-    db.add(number)
-    db.flush()
+    # 认领型上游（Dial）：buy 指向已同步的本地号码行，复用它而不是
+    # 新建 unpaid 行；号码保持 active（上游已开通），伪支付确认后激活订单。
+    number = None
+    if upstream.get("local_number_id"):
+        number = db.get(Number, upstream["local_number_id"])
+    if number is not None:
+        number.package_id = str(pkg["id"])
+        if upstream.get("upstream_id") and not number.upstream_id:
+            number.upstream_id = str(upstream["upstream_id"])
+        db.flush()
+    else:
+        number = Number(
+            account_id=account.id, provider=provider.id, country_code=actual_country,
+            phone_number=actual_phone,
+            phone_display=format_phone_display(actual_phone, actual_country)
+            or ("随机分配" if assignment == "random" else ""),
+            order_no=order_no, order_id=detail.get("id"), package_id=str(pkg["id"]),
+            status=NumberStatus.unpaid.value,
+        )
+        db.add(number)
+        db.flush()
 
     method_id = int(pay_method_id or provider.default_pay_method_id() or 0)
     try:
@@ -219,8 +269,16 @@ def create_renewal(db: Session, number: Number, package_id: str | None = None,
     pkg = None
     if package_id:
         pkg = next((p for p in packages if str(p["id"]) == str(package_id)), None)
+        if pkg is None and provider.id == "dial":
+            raise OrderError(
+                "VALIDATION",
+                "所选 Dial 套餐已不可用（可能超过号码真实到期），请刷新续费选项")
     if pkg is None:
         pkg = min(packages, key=lambda p: float(p.get("buy_price") or 0))
+    if provider.id == "dial":
+        # 续费只续平台认领时长，绝不把 expire_at 延长过真实到期。
+        _validate_dial_package(db, account, number.phone_number, pkg,
+                               number=number)
 
     try:
         upstream = provider.renew(kite, number.phone_number, str(pkg["id"]),
@@ -290,6 +348,22 @@ def _activate_number(db: Session, order: Order, detail: dict) -> Number:
                                                            country_code),
                         order_no=order.order_no)
         db.add(number)
+    if (number.provider or getattr(order, "provider", None)) == "dial":
+        # Dial 认领/续费：真实到期由上游余额扣费决定，伪支付确认只
+        # 更新状态与套餐，绝不延长 expire_at。
+        if number.status not in (NumberStatus.released.value,
+                                 NumberStatus.refunded.value):
+            number.status = (NumberStatus.expired.value
+                             if is_expired(number.expire_at, shanghai_now())
+                             else NumberStatus.active.value)
+            number.package_id = order.package_id or number.package_id
+            number.last_error = None
+        if not number.public_slug:
+            from ..models import nanoid
+
+            number.public_slug = nanoid(12)
+        db.flush()
+        return number
     current = storage_time(number.expire_at) if number.expire_at is not None else None
     can_update = number.status not in (NumberStatus.released.value, NumberStatus.refunded.value)
     if can_update:
@@ -427,7 +501,9 @@ def check_paid(db: Session, order_no: str) -> dict:
     order.number_id = number.id
     db.commit()
 
-    sms_service.restart_schedule(number.id)  # 激活后交给私有轮询队列。
+    # 激活后交给私有轮询队列（restart_schedule 按号码 provider 分窗口：
+    # Dial 5-15s，kitesim 25-45s）。
+    sms_service.restart_schedule(number.id)
 
     return _paid_payload(order, number, detail)
 

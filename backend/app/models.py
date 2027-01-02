@@ -50,6 +50,11 @@ class RegisterState(str, enum.Enum):
     signed_up = "signed_up"
     logged_in = "logged_in"
     failed = "failed"
+    # Dial guided 注册（v0.4.0）：管理员逐步推进的 pending 状态。
+    dial_pending_coupon = "dial_pending_coupon"
+    dial_awaiting_email_code = "dial_awaiting_email_code"
+    dial_awaiting_phone = "dial_awaiting_phone"
+    dial_awaiting_sms_code = "dial_awaiting_sms_code"
 
 
 class NumberStatus(str, enum.Enum):
@@ -181,6 +186,10 @@ class Account(Base):
                                           server_default="kitesim", index=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     password_enc: Mapped[str] = mapped_column(Text, default="")
+    # 插件声明的 secret/extra 账号字段（JSON 后 Fernet 加密），如 Dial api_key、
+    # guided 注册的 registrationId/verificationId。绝不存明文、绝不进审计日志。
+    provider_fields_enc: Mapped[str] = mapped_column(Text, default="",
+                                                     server_default="")
     kitesim_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     token_enc: Mapped[str] = mapped_column(Text, default="")
     token_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -211,6 +220,10 @@ class Number(Base):
     phone_display: Mapped[str] = mapped_column(String(32), default="")
     order_no: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     order_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # 上游号码 id（Dial numberId 等非订单型上游）；短信轮询/发送以它为准，
+    # 与 kitesim 的 order_id 二选一即可轮询。
+    upstream_id: Mapped[str | None] = mapped_column(String(64), nullable=True,
+                                                    index=True)
     package_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     status: Mapped[str] = mapped_column(String(16), default=NumberStatus.active.value, index=True)
     is_public: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
@@ -285,6 +298,13 @@ class Sms(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     number_id: Mapped[int] = mapped_column(ForeignKey("numbers.id"), index=True)
+    # inbound=收到的短信（公开/用户可见）；outbound=经上游发出的短信，
+    # 只在发信箱（发送者本人/管理员）可见，公开与收件查询必须过滤掉。
+    # outbound 时 owner_user_id 是发送者（管理员发送为 NULL）。
+    direction: Mapped[str] = mapped_column(String(16), default="inbound",
+                                           server_default="inbound", index=True)
+    # outbound 发送状态：sending/sent/queued/failed；inbound 与旧行为 NULL。
+    send_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
     remote_id: Mapped[str] = mapped_column(String(64))
     sender: Mapped[str | None] = mapped_column(String(64), nullable=True)
     receiver: Mapped[str | None] = mapped_column(String(64), nullable=True)

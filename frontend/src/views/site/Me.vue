@@ -80,6 +80,13 @@
             <template #default="{ items }"><RedemptionLedger :items="items" /></template>
             <template #empty><EmptyState title="还没有兑换记录" icon="receipt" hint="兑换成功后，记录会出现在这里。" /></template>
           </DeskList>
+          <div v-else-if="tab === 'outbox'" class="sd-stack">
+            <div class="sd-toolbar">
+              <div><p class="eyebrow accent">SENT MESSAGES</p><h2 class="section-title">发信箱</h2>
+              <p class="sd-note">只显示你自己发出的短信；配额每上游账号 50 条，失败不占配额。</p></div>
+            </div>
+            <OutboxList endpoint="/site/my/outbox" @fail="handleFailure" />
+          </div>
           <SiteApiKeys v-else-if="tab === 'api'" />
           <SiteTelegramForm v-else-if="tab === 'telegram'" @fail="handleFailure" />
           <SitePasswordForm v-else @fail="handleFailure" />
@@ -91,7 +98,7 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import AppButton from '@/components/AppButton.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -112,6 +119,7 @@ const RedemptionLedger = asyncTab(() => import('@/components/siteDesk/Redemption
 const SiteApiKeys = asyncTab(() => import('@/components/siteDesk/SiteApiKeys.vue'))
 const SiteTelegramForm = asyncTab(() => import('@/components/siteDesk/SiteTelegramForm.vue'))
 const SitePasswordForm = asyncTab(() => import('@/components/siteDesk/SitePasswordForm.vue'))
+const OutboxList = asyncTab(() => import('@/components/OutboxList.vue'))
 import { apiGet, ApiError } from '@/api/client'
 import type { SiteNumber } from '@/api/siteTypes'
 import type { Paged } from '@/api/types'
@@ -119,18 +127,22 @@ import { formatInt, formatPhone } from '@/utils/format'
 import { relativeTime } from '@/utils/time'
 import { useSiteAuthStore } from '@/stores/siteAuth'
 
-const tabs = [
+const allTabs = [
   { value: 'numbers', label: '我的号码', icon: 'phone' },
   { value: 'inbox', label: '收到的短信', icon: 'inbox' },
+  { value: 'outbox', label: '发信箱', icon: 'send' },
   { value: 'records', label: '兑换记录', icon: 'receipt' },
   { value: 'api', label: 'API / MCP', icon: 'key' },
   { value: 'telegram', label: 'Telegram 设置', icon: 'send' },
   { value: 'password', label: '修改密码', icon: 'shield' },
 ] as const
-type Tab = typeof tabs[number]['value']
+type Tab = typeof allTabs[number]['value']
 const auth = useSiteAuthStore()
+// 发信箱入口仅在支持发信的 provider 号码/已有发信记录时出现，kitesim 不显示。
+const tabs = computed(() => allTabs.filter(
+  (item) => item.value !== 'outbox' || auth.hasOutbox))
 const route = useRoute()
-const initialTab = tabs.some(item => item.value === route.query.tab) ? route.query.tab as Tab : 'numbers'
+const initialTab = allTabs.some(item => item.value === route.query.tab) ? route.query.tab as Tab : 'numbers'
 const tab = ref<Tab>(initialTab)
 const focusedTab = ref<Tab>(initialTab)
 const tablist = ref<HTMLElement | null>(null)
@@ -162,15 +174,15 @@ async function loadSummary() {
 onMounted(() => { void loadSummary() })
 
 async function onTabKey(event: KeyboardEvent, from: Tab) {
-  const index = tabs.findIndex(item => item.value === from)
+  const index = tabs.value.findIndex(item => item.value === from)
   let target: number
-  if (event.key === 'ArrowRight') target = (index + 1) % tabs.length
-  else if (event.key === 'ArrowLeft') target = (index + tabs.length - 1) % tabs.length
+  if (event.key === 'ArrowRight') target = (index + 1) % tabs.value.length
+  else if (event.key === 'ArrowLeft') target = (index + tabs.value.length - 1) % tabs.value.length
   else if (event.key === 'Home') target = 0
-  else if (event.key === 'End') target = tabs.length - 1
+  else if (event.key === 'End') target = tabs.value.length - 1
   else return
   event.preventDefault()
-  focusedTab.value = tabs[target].value
+  focusedTab.value = tabs.value[target].value
   await nextTick()
   tablist.value?.querySelector<HTMLElement>(`#me-tab-${focusedTab.value}`)?.focus()
 }
@@ -244,8 +256,14 @@ watch(() => auth.username, (username, previous) => {
   .sd-header h1 { grid-column: 1; margin-block: 2px 0; }
   .sd-header .sd-actions { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
   .sd-header > div:first-child > p:not(.eyebrow) { grid-column: 1 / -1; }
-  .me-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .me-stat { padding: 11px; border-radius: 14px; }
+  .me-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+  .me-stat { padding: 9px 10px; border-radius: 13px; }
+  .me-stat strong { font-size: 1.22rem; }
+  .stat-icon { width: 24px; height: 24px; border-radius: 7px; }
+  .recent-panel { padding: 10px 11px; border-radius: 13px; }
+  .recent-list li { padding-block: 6px; gap: 8px; }
+  .recent-country { width: 34px; min-height: 31px; }
+  .private-tabs button { min-height: 37px; padding: 4px 10px; }
         .recent-list li { flex-wrap: wrap; }
   .recent-main { flex: 1 1 calc(100% - 54px); }
   .recent-state { margin-left: 50px; }

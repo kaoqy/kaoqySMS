@@ -44,7 +44,8 @@
           <AccountRow v-for="a in accounts" :key="a.id" :account="a" :busy="busy"
             :provider-name="providerState.nameOf(a.provider)" 
             @open="(account) => detailState.openDetail(account.id, account.email)"
-            @sync="detailState.sync" @relogin="detailState.relogin" />
+            @sync="detailState.sync" @relogin="detailState.relogin"
+            @continue="forms.openDialGuided" />
         </ul>
       </template>
     </section>

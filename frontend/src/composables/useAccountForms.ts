@@ -11,8 +11,10 @@ import {
   providerModes, validateFieldValues, validateProxyChoice,
 } from '@/utils/providers'
 import { formProxyChoices, formProxyHintText, manualResultNotice } from './accounts/accountLogic'
+import { useDialGuided } from './useDialGuided'
+import { isDialProvider } from '@/utils/dial'
 
-export type AddAccountStep = 'provider' | 'mode' | 'form'
+export type AddAccountStep = 'provider' | 'mode' | 'form' | 'guided'
 
 /**
  * 账号表单弹窗：添加账号子弹窗流程（选上游插件 → 选添加方式 → 动态表单）、
@@ -26,6 +28,7 @@ export function useAccountForms(deps: {
   providerState: ProvidersState
 }) {
   const { load, message, providerState } = deps
+  const guided = useDialGuided({ load, message })
   const showPwd = ref(false)
   const pwdLoading = ref(false)
   const pwdError = ref('')
@@ -118,6 +121,7 @@ export function useAccountForms(deps: {
     proxyMode.value = 'none'
     proxyId.value = ''
     addError.value = ''
+    guided.reset()
     showAdd.value = true
     void providerState.load()
     void loadFormProxies()
@@ -149,10 +153,31 @@ export function useAccountForms(deps: {
   }
 
   function backStep() {
-    if (submitting.value) return
+    if (submitting.value || guided.submitting.value) return
     addError.value = ''
-    if (addStep.value === 'form') addStep.value = 'mode'
+    if (addStep.value === 'form' || addStep.value === 'guided') addStep.value = 'mode'
     else if (addStep.value === 'mode') addStep.value = 'provider'
+  }
+
+  /** Dial 引导注册入口（选方式页/手动表单均可进）；预填手动表单已填邮箱。 */
+  function chooseGuided() {
+    if (submitting.value || !isDialProvider(selectedProviderId.value)) return
+    guided.startFresh(fieldValues.value.email ?? '')
+    addError.value = ''
+    addStep.value = 'guided'
+  }
+
+  /** 账号清单 pending 行「继续注册」：直接打开向导并跳到对应步。 */
+  function openDialGuided(account: Account) {
+    selectedProviderId.value = 'dial'
+    addMode.value = 'manual'
+    fieldValues.value = {}
+    formKey = ''
+    addError.value = ''
+    guided.openFor(account)
+    addStep.value = 'guided'
+    showAdd.value = true
+    void providerState.load()
   }
 
   function setFieldValue(name: string, value: string) {
@@ -161,10 +186,11 @@ export function useAccountForms(deps: {
 
   watch(showAdd, (open) => {
     if (open) return
-    // 关闭即清字段值，secret 不留在内存里的表单状态中。
+    // 关闭即清字段值，secret/code/coupon 不留在内存里的表单状态中。
     fieldValues.value = {}
     formKey = ''
     addError.value = ''
+    guided.reset()
   }, { flush: 'sync' })
 
   async function submitAdd() {
@@ -216,6 +242,7 @@ export function useAccountForms(deps: {
     addMode, descriptors, fieldValues, setFieldValue,
     addCount, addTryLogin, proxyMode, proxyId,
     submitting, addError, openAdd, chooseProvider, chooseMode, backStep, submitAdd,
+    guided, chooseGuided, openDialGuided,
     providerState,
     formProxyLoading, formProxyHint, formProxyChoices: proxyChoices,
   }

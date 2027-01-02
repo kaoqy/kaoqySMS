@@ -32,6 +32,7 @@ DEFAULTS: dict[str, Any] = {
     "sms_poll_min": env.sms_poll_min,
     "sms_poll_max": env.sms_poll_max,
     "public_refresh_interval": env.public_refresh_interval,
+    "dial_public_refresh_interval": env.dial_public_refresh_interval,
     "order_poll_interval": env.order_poll_interval,
     "order_poll_timeout": env.order_poll_timeout,
     "keepalive_enabled": env.keepalive_enabled,

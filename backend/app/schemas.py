@@ -111,9 +111,10 @@ class RegisterIn(BaseModel):
 
 
 class AccountCreate(BaseModel):
-    """手动添加已有账号（不走自动注册）。"""
+    """手动添加已有账号（不走自动注册）。密码是否必填由插件声明决定
+    （KiteSim 必填，Dial 用 fields.api_key）。"""
     email: str = Field(min_length=3, max_length=255)
-    password: str = Field(min_length=1, max_length=128)
+    password: str = Field(default="", max_length=128)
     note: str | None = None
     country: str | None = None
     try_login: bool = True
@@ -147,6 +148,33 @@ class AccountAddIn(BaseModel):
 
 class ProviderPatchIn(BaseModel):
     enabled: bool
+
+
+class DialRegisterStartIn(BaseModel):
+    """Dial guided 注册第一步：邮箱 (+ 可选 coupon)。"""
+    email: str = Field(min_length=3, max_length=255)
+    coupon: str | None = Field(default=None, max_length=128, repr=False)
+
+
+class DialVerifyEmailIn(BaseModel):
+    account_id: int = Field(ge=1, le=2**63 - 1)
+    code: str = Field(min_length=1, max_length=32, repr=False)
+
+
+class DialRegisterNumberIn(BaseModel):
+    account_id: int = Field(ge=1, le=2**63 - 1)
+    phone_number: str = Field(min_length=5, max_length=32)
+
+
+class DialVerifyNumberIn(BaseModel):
+    account_id: int = Field(ge=1, le=2**63 - 1)
+    code: str = Field(min_length=1, max_length=32, repr=False)
+
+
+class SmsSendIn(BaseModel):
+    """管理员经上游号码发送短信（Dial，配额每账号 50 条）。"""
+    to: str = Field(min_length=5, max_length=32)
+    content: str = Field(min_length=1, max_length=1000)
 
 
 class AccountPatch(BaseModel):

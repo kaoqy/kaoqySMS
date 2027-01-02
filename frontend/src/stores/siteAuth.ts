@@ -20,6 +20,8 @@ export const useSiteAuthStore = defineStore('siteAuth', {
     avatarUrl: '',
     passwordSet: true,
     oauth: false,
+    hasSendableNumber: false,
+    hasOutbox: false,
     checked: false,
   }),
   getters: {
@@ -53,6 +55,8 @@ export const useSiteAuthStore = defineStore('siteAuth', {
           this.avatarUrl = data.avatar_url ?? ''
           this.passwordSet = data.password_set
           this.oauth = data.oauth
+          this.hasSendableNumber = !!data.has_sendable_number
+          this.hasOutbox = !!data.has_outbox
           this.checked = true
           markSiteAuthed(true)
         }
@@ -64,6 +68,8 @@ export const useSiteAuthStore = defineStore('siteAuth', {
           this.avatarUrl = ''
           this.passwordSet = true
           this.oauth = false
+          this.hasSendableNumber = false
+          this.hasOutbox = false
           this.checked = true
           markSiteAuthed(false)
         }
@@ -79,6 +85,8 @@ export const useSiteAuthStore = defineStore('siteAuth', {
       this.avatarUrl = ''
       this.passwordSet = true
       this.oauth = false
+      this.hasSendableNumber = false
+      this.hasOutbox = false
       this.checked = true
       markSiteAuthed(false)
     },

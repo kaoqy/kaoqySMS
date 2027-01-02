@@ -307,8 +307,20 @@ h1 { font-size: clamp(1.9rem, 4.2vw, 3.4rem); margin: 10px 0 8px; }
 .my-expiry { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; padding-block: 6px; border-block: 1px solid var(--acc-line); font-size: var(--fs-12); }
 @media (max-width: 800px) { .number-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 560px) {
-  .masthead { grid-template-columns: minmax(0, 1fr); min-height: 0; gap: 6px; padding: 15px 16px; }
-  .masthead h1 { font-size: 1.8rem; margin-block: 8px 6px; }
+  .directory-page { gap: 11px; }
+  .masthead { grid-template-columns: minmax(0, 1fr); min-height: 0; gap: 4px; padding: 12px 14px; }
+  .masthead h1 { font-size: 1.55rem; margin-block: 5px 4px; }
+  .mast-action { min-height: 40px; margin-top: 9px; }
+  .overview { gap: 7px; }
+  .overview > div { padding: 8px 10px; border-radius: 12px; }
+  .overview dd { font-size: 1.08rem; }
+  .number-grid, .my-grid { gap: 8px; }
+  .number-card, .my-card { padding: 11px 12px; gap: 5px; border-radius: 14px; }
+  .phone { font-size: 1.18rem; }
+  .my-card h3 { font-size: 1.12rem; }
+  .card-meta { padding: 7px 9px; gap: 6px; }
+  .read-link { min-height: 38px; padding-inline: 13px; }
+  .country-filters button { min-height: 34px; padding: 3px 9px; }
   .mast-copy > p:not(.mast-kicker) { font-size: var(--fs-13); }
   .mast-figure { display: none; }
   .mast-action { margin-top: 12px; }

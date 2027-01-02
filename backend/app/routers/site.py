@@ -46,11 +46,21 @@ from ..schemas import (
     SiteLoginIn,
     SitePasswordIn,
     SiteRegisterIn,
+    SmsSendIn,
     TelegramBindIn,
     TelegramVerifyIn,
 )
 from ..security import create_session_token, hash_password, mask_phone, verify_password
-from ..services import entitlements, notify, oauth, redemptions, settings_store, sms, turnstile
+from ..services import (
+    entitlements,
+    notify,
+    oauth,
+    redemptions,
+    settings_store,
+    sms,
+    sms_send,
+    turnstile,
+)
 from ..traffic import RateLimiter
 
 router = APIRouter(dependencies=[Depends(no_store), Depends(site_write_guard)])
@@ -209,11 +219,19 @@ def logout(response: Response):
 
 
 @router.get("/me")
-def me(user: User = Depends(current_user)):
+def me(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    # 发信箱入口仅在支持发信的 provider 号码/已有发信记录时出现；
+    # kitesim 号码不产生任何发信入口。
+    owned_providers = [row[0] for row in db.query(Number.provider)
+                       .filter(Number.owner_user_id == user.id).distinct().all()]
+    has_sendable = any(sms_send.provider_can_send(p) for p in owned_providers)
+    has_outbox = has_sendable or db.query(Sms.id).filter(
+        Sms.direction == "outbound", Sms.owner_user_id == user.id).first() is not None
     return {"ok": True, "data": {
         "username": user.username, "email": user.email, "avatar_url": user.avatar_url,
         "password_set": user.password_set, "oauth": bool(user.oauth_issuer),
         "last_login_at": redemptions.utc_iso(user.last_login_at),
+        "has_sendable_number": has_sendable, "has_outbox": has_outbox,
     }}
 
 
@@ -306,7 +324,17 @@ def my_numbers(page: int = Query(1, ge=1, le=1_000_000), size: int = Query(20, g
     rows = (query.outerjoin(counts, Number.id == counts.c.number_id).add_columns(counts.c.total)
             .order_by(Number.id.desc()).offset((page - 1) * size).limit(size).all())
     now = shanghai_now()
-    return {"ok": True, "data": {"items": [redemptions.mine(n, count or 0, now) for n, count in rows],
+    sendable_accounts = {n.account_id for n, _ in rows
+                         if sms_send.provider_can_send(n.provider)}
+    send_used = sms_send.outbound_counts(db, sendable_accounts)
+    items = []
+    for n, count in rows:
+        item = redemptions.mine(n, count or 0, now)
+        item["can_send"] = sms_send.provider_can_send(n.provider)
+        item["sms_send_quota"] = (sms_send.quota(send_used.get(n.account_id, 0))
+                                  if item["can_send"] else None)
+        items.append(item)
+    return {"ok": True, "data": {"items": items,
                                   "total": total, "page": page, "size": size}}
 
 
@@ -327,7 +355,9 @@ def _require_entitlement(number: Number, now: datetime) -> None:
 def _inbox(db: Session, user: User, number: Number, limit: int, *, refreshed: bool = False,
            added: int = 0) -> dict:
     now = shanghai_now()
-    query = db.query(Sms).filter(Sms.number_id == number.id, Sms.owner_user_id == user.id)
+    query = db.query(Sms).filter(Sms.number_id == number.id,
+                                 Sms.direction == "inbound",
+                                 Sms.owner_user_id == user.id)
     rows = query.order_by(Sms.id.desc()).limit(limit).all()
     # 未取满 limit 时行数就是总数；满页时对未限行的基础查询计数。
     total = len(rows) if len(rows) < limit else query.count()
@@ -371,6 +401,86 @@ def refresh_my_sms(number_id: int, limit: int = Query(50, ge=1, le=200),
         _error(409, "REFRESH_BUSY", "该号码正在刷新中，请稍后再试")
     db.refresh(number)
     return _inbox(db, user, number, limit, refreshed=True, added=result["added"])
+
+
+def _public_number(db: Session, slug: str) -> Number:
+    number = (db.query(Number)
+              .filter(Number.public_slug == slug, Number.is_public.is_(True),
+                      Number.owner_user_id.is_(None))
+              .first())
+    if number is None or number.effective_status(shanghai_now()) != "active":
+        _error(404, "NOT_FOUND", "号码不存在或未公开")
+    return number
+
+
+@router.get("/public-numbers/{slug}/send-info")
+def public_send_info(slug: str, db: Session = Depends(get_db),
+                     user: User = Depends(current_user_ready)):
+    """登录用户查看公开号码发信能力与剩余配额（打开弹窗前）。"""
+    number = _public_number(db, slug)
+    can_send = sms_send.provider_can_send(number.provider)
+    return {"ok": True, "data": {
+        "can_send": can_send, "provider": number.provider or "kitesim",
+        "sms_send_quota": (sms_send.quota(
+            sms_send.outbound_count(db, number.account_id))
+            if can_send else None)}}
+
+
+@router.post("/public-numbers/{slug}/sms/send")
+def send_from_public(slug: str, body: SmsSendIn, request: Request,
+                     db: Session = Depends(get_db),
+                     user: User = Depends(current_user_ready)):
+    """公开号码发短信：必须登录站点用户，未登录由依赖层 401 拦截。"""
+    _rate(f"site-send:{user.id}", 10, 600)
+    _rate(f"site-send-ip:{_ip(request)}", 30, 600)
+    number = _public_number(db, slug)
+    result = sms_send.send(db, number, body.to, body.content,
+                           sender_user_id=user.id)
+    db.add(AuditLog(actor=f"user:{user.id}", action="sms_send_public",
+                    target_type="number", target_id=str(number.id),
+                    payload={"quota_remaining":
+                             result["sms_send_quota"]["remaining"]},
+                    ip=_ip(request)))
+    db.commit()
+    return {"ok": True, "data": result}
+
+
+@router.post("/my/numbers/{number_id}/sms/send")
+def send_from_mine(number_id: int, body: SmsSendIn, request: Request,
+                   db: Session = Depends(get_db),
+                   user: User = Depends(current_user_ready)):
+    """私有号码发短信：仅持有者（非持有者 404 不泄露），且使用期有效。"""
+    _rate(f"site-send:{user.id}", 10, 600)
+    number = _owned_number(db, user, number_id)
+    _require_entitlement(number, shanghai_now())
+    result = sms_send.send(db, number, body.to, body.content,
+                           sender_user_id=user.id)
+    db.add(AuditLog(actor=f"user:{user.id}", action="sms_send_private",
+                    target_type="number", target_id=str(number.id),
+                    payload={"quota_remaining":
+                             result["sms_send_quota"]["remaining"]},
+                    ip=_ip(request)))
+    db.commit()
+    return {"ok": True, "data": result}
+
+
+@router.get("/my/outbox")
+def my_outbox(page: int = Query(1, ge=1, le=1_000_000),
+              size: int = Query(20, ge=1, le=100),
+              db: Session = Depends(get_db),
+              user: User = Depends(current_user_ready)):
+    """我的发信箱：只看自己发送的记录（公开号/私有号均含），分页倒序。"""
+    query = db.query(Sms).filter(Sms.direction == "outbound",
+                                 Sms.owner_user_id == user.id)
+    total = query.count()
+    rows = (query.order_by(Sms.id.desc())
+            .offset((page - 1) * size).limit(size).all())
+    numbers = {n.id: n for n in db.query(Number).filter(
+        Number.id.in_({r.number_id for r in rows})).all()} if rows else {}
+    return {"ok": True, "data": {
+        "items": [sms_send.serialize_outbox(r, numbers.get(r.number_id))
+                  for r in rows],
+        "total": total, "page": page, "size": size}}
 
 
 @router.post("/my/numbers/{number_id}/renew")

@@ -93,8 +93,9 @@
               </p>
             </div>
             <div class="number-expiry">
-              <span class="cell-label">上游服务期</span>
-              <DaysLeft :days-left="n.days_left" :expire-at="n.expire_at" :remaining-seconds="n.remaining_seconds" :expired="n.expired" :expiring-soon="n.expiring_soon" />
+              <span class="cell-label">{{ isDialProvider(n.provider) ? '真实到期' : '上游服务期' }}</span>
+              <span v-if="isDialProvider(n.provider)" class="pill" :class="dialExpiryInfo(n.expire_at, nowMs, n.days_left).tone">{{ dialExpiryInfo(n.expire_at, nowMs, n.days_left).text }}</span>
+              <DaysLeft v-else :days-left="n.days_left" :expire-at="n.expire_at" :remaining-seconds="n.remaining_seconds" :expired="n.expired" :expiring-soon="n.expiring_soon" />
               <time v-if="n.expire_at" :datetime="n.expire_at" class="faint mono secondary" :title="fullTime(n.expire_at, 'upstream')">{{ shortTime(n.expire_at, 'upstream') }} 到期</time>
             </div>
             <div class="number-user-expiry">
@@ -109,6 +110,7 @@
             <div class="number-sms">
               <span class="cell-label">短信</span>
               <span><strong class="mono">{{ n.sms_count }}</strong> 条</span>
+              <span v-if="normalizeQuota(n.sms_send_quota)" class="faint secondary">发短信剩余 <strong class="mono">{{ normalizeQuota(n.sms_send_quota)?.remaining }}</strong>/{{ normalizeQuota(n.sms_send_quota)?.limit }}</span>
               <time v-if="n.last_sms_at" :datetime="n.last_sms_at" class="faint secondary" :title="fullTime(n.last_sms_at)">{{ relativeTime(n.last_sms_at) }}</time>
               <span v-else class="faint secondary">暂无短信</span>
             </div>
@@ -157,6 +159,7 @@
       :number-id="renewTarget?.id ?? null"
       :phone-display="renewTarget?.phone_display ?? ''"
       :country-code="renewTarget?.country_code ?? ''"
+      :expire-at="renewTarget?.expire_at ?? null"
       @paid="load"
     />
   </div>
@@ -192,6 +195,7 @@ import { appendUnique, hasNextPage, nextVisibleCount, RENDER_BATCH } from '@/uti
 import { useListSort } from '@/utils/useListSort'
 import { useProviders } from '@/composables/useProviders'
 import { groupByProvider } from '@/utils/providers'
+import { dialExpiryInfo, isDialProvider, normalizeQuota } from '@/utils/dial'
 
 const OWNER_FILTERS = [
   { label: '全部归属', value: '' },
@@ -201,6 +205,7 @@ const OWNER_FILTERS = [
 import { fullTime, relativeTime, shortTime } from '@/utils/time'
 
 const route = useRoute()
+const nowMs = Date.now()
 const message = useMessage()
 const numbers = ref<AdminNumber[]>([])
 const total = ref(0)

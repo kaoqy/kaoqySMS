@@ -15,17 +15,20 @@
     </div>
     <div class="account-status">
       <div class="activity-fields faint">
-        <span>余额 <strong class="mono">{{ account.balance ?? '—' }}</strong></span>
+        <span>余额 <strong class="mono">{{ balanceText }}</strong></span>
         <span>登录 <strong class="mono">{{ shortTime(account.last_login_at) }}</strong></span>
         <span>保活 <strong class="mono">{{ shortTime(account.next_keepalive_at) }}</strong></span>
       </div>
       <p v-if="account.register_state !== 'none'" class="registration">
         <span>注册：{{ registerLabel(account.register_state) }}</span>
-        <span v-if="registerProgress(account.register_state) > 0" class="faint mono">{{ registerProgress(account.register_state) }}/{{ REGISTER_STEPS.length }}</span>
+        <span v-if="dialPending" class="faint mono">{{ dialRegisterProgress(account.register_state) }}/4</span>
+        <span v-else-if="registerProgress(account.register_state) > 0" class="faint mono">{{ registerProgress(account.register_state) }}/{{ REGISTER_STEPS.length }}</span>
       </p>
       <p v-if="account.last_error" class="row-error"><Icon name="alert" :size="14" /><span>最近错误：{{ account.last_error }}</span></p>
     </div>
     <div class="account-actions list-actions">
+      <AppButton v-if="dialPending" size="sm" variant="primary" :disabled="!!busy"
+        :aria-label="`继续注册 Dial 账号 ${account.email}`" @click="emit('continue', account)">继续注册</AppButton>
       <AppButton size="sm" variant="outline" :loading="busy === `sync:${account.id}`" :disabled="!!busy" :aria-label="`同步 ${account.email} 的号码`" @click="emit('sync', account)">同步号码</AppButton>
       <AppButton size="sm" variant="ghost" :loading="busy === `relogin:${account.id}`" :disabled="!!busy" @click="emit('relogin', account)">重新登录</AppButton>
       <AppButton size="sm" variant="ghost" aria-haspopup="dialog" @click="emit('open', account)">详情与管理</AppButton>
@@ -39,15 +42,24 @@ import Icon from '@/components/Icon.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import ProviderBadge from '@/components/admin/ProviderBadge.vue'
 import type { Account } from '@/api/types'
+import { computed } from 'vue'
 import { REGISTER_STEPS, registerLabel, registerProgress } from '@/utils/labels'
+import { dialRegisterProgress, isDialPending, isDialProvider } from '@/utils/dial'
 import { shortTime } from '@/utils/time'
 
-defineProps<{ account: Account; busy: string | null; providerName?: string }>()
+const props = defineProps<{ account: Account; busy: string | null; providerName?: string }>()
 const emit = defineEmits<{
   open: [account: Account]
   sync: [account: Account]
   relogin: [account: Account]
+  continue: [account: Account]
 }>()
+const dialPending = computed(() => isDialPending(props.account))
+const balanceText = computed(() => {
+  const balance = props.account.balance
+  if (balance === null || balance === undefined) return '—'
+  return isDialProvider(props.account.provider) ? `$${Number(balance).toFixed(2)}` : String(balance)
+})
 </script>
 
 <style scoped>

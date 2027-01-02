@@ -12,7 +12,7 @@ from ..errors import fail
 from ..expiry import shanghai_now
 from ..models import Number, NumberStatus, Sms
 from ..security import rate_limiter
-from ..services import public_feed, settings_store, turnstile
+from ..services import public_feed, settings_store, sms_send, turnstile
 
 router = APIRouter()
 _WINDOW_SECONDS = 60
@@ -51,6 +51,9 @@ def _serialize(number: Number, now: datetime) -> dict:
         last_sms = last_sms.replace(tzinfo=timezone.utc)
     return {
         "slug": number.public_slug, "country_code": number.country_code,
+        "provider": number.provider or "kitesim",
+        # 发信入口仅支持发信的 provider 显示；实际发送必须登录（后端拦截）。
+        "can_send": sms_send.provider_can_send(number.provider),
         "phone_number": number.phone_number, "phone_display": number.phone_display,
         "label": None, "sms_count": number.sms_count,
         "last_sms_at": last_sms.isoformat() if last_sms is not None else None,
@@ -59,7 +62,16 @@ def _serialize(number: Number, now: datetime) -> dict:
     }
 
 
-def public_refresh_interval() -> int:
+_DIAL_PUBLIC_MIN_INTERVAL = 5
+_DIAL_PUBLIC_DEFAULT_INTERVAL = 10
+
+
+def public_refresh_interval(provider_id: str | None = None) -> int:
+    """公开号码上游刷新最小间隔：Dial 默认 10s/下限 5s，其余默认 40s/下限 30s。"""
+    if str(provider_id or "").strip() == "dial":
+        return max(_DIAL_PUBLIC_MIN_INTERVAL,
+                   settings_store.get_int("dial_public_refresh_interval",
+                                          _DIAL_PUBLIC_DEFAULT_INTERVAL))
     return max(_PUBLIC_MIN_INTERVAL, settings_store.get_int("public_refresh_interval", _PUBLIC_MIN_INTERVAL))
 
 
@@ -103,7 +115,9 @@ def number_detail(slug: str, response: Response, db: Session = Depends(get_db)):
 
 
 def read_sms(db: Session, number_id: int, limit: int) -> tuple[list[dict], int]:
+    # outbound（管理员发出的短信）绝不进公开页。
     query = db.query(Sms).filter(Sms.number_id == number_id,
+                                 Sms.direction == "inbound",
                                  Sms.was_public.is_(True), Sms.owner_user_id.is_(None))
     rows = query.order_by(Sms.id.desc()).limit(limit).all()
     # 未取满 limit 时行数就是总数；满页时对未限行的基础查询计数。
@@ -119,7 +133,7 @@ def number_sms(slug: str, request: Request, response: Response,
     quota_wait = _rate_check(request, "public", quota, f"刷新太快了，每分钟最多 {quota} 次")
     number, _ = _find(db, slug)
     number_id = number.id
-    interval = public_refresh_interval()
+    interval = public_refresh_interval(getattr(number, "provider", None))
     # 前台永远立即返回快照；到间隔时只在后台发起一次上游查询。
     current = public_feed.snapshot(db, number_id)
     started = public_feed.maybe_refresh(number_id, interval)

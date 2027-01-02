@@ -31,6 +31,11 @@ const STATUS_MAP: Record<string, StatusMeta> = {
   code_received: { label: '收到验证码', tone: 'info' },
   signed_up: { label: '提交注册', tone: 'info' },
   logged_in: { label: '已登录', tone: 'ok' },
+  // Dial guided pending 注册
+  dial_pending_coupon: { label: '待 coupon（注册暂停）', tone: 'warn' },
+  dial_awaiting_email_code: { label: '待邮箱验证码', tone: 'info' },
+  dial_awaiting_phone: { label: '待绑定手机号', tone: 'info' },
+  dial_awaiting_sms_code: { label: '待短信验证码', tone: 'info' },
 }
 
 export function statusMeta(status: string): StatusMeta {

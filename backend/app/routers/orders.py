@@ -48,7 +48,8 @@ def create_order(body: OrderIn, request: Request, db: Session = Depends(get_db),
         # （含随机国空号查不到套餐）。其余沿用旧映射（业务冲突 400、
         # 上游失败 502）。
         status = {"VALIDATION": 422, "NO_PACKAGE": 409,
-                  "PROVIDER_DISABLED": 409, "UNKNOWN_PROVIDER": 422}.get(
+                  "PROVIDER_DISABLED": 409, "UNKNOWN_PROVIDER": 422,
+                  "402": 402, "403": 403, "409": 409, "429": 429}.get(
             exc.code, 400 if exc.code in ("9105", "9108", "9116") else 502)
         fail(status, exc.code, exc.message)
     audit(db, actor=f"admin:{admin.username}", action="order_create",

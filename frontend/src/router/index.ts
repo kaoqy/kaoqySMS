@@ -93,7 +93,7 @@ const router = createRouter({
           component: () => import('@/views/admin/OrderNew.vue'),
           meta: {
             title: '选号下单',
-            subtitle: '挑选号码与套餐，生成支付宝支付链接',
+            subtitle: '挑选号码与套餐，确认付款或认领激活',
           },
         },
         {

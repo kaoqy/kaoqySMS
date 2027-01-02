@@ -21,6 +21,12 @@
           </div>
           <div class="detail-actions">
             <CopyButton :text="detail.phone_number" label="复制号码" variant="outline" />
+            <AppButton v-if="isDial" size="sm" variant="outline" :disabled="detail.status !== 'active'"
+              :title="detail.status === 'active' ? '经此号码发送短信' : '只有生效中的号码可以发送短信'"
+              @click="showSendSms = true">
+              <template #icon><Icon name="message" :size="15" /></template>
+              发短信
+            </AppButton>
             <AppButton size="sm" variant="primary" :disabled="!detail.renewable" :title="detail.renewable ? '延长有效期' : '此号码暂不可续费'" @click="showRenew = true">
               <template #icon><Icon name="sync" :size="15" /></template>
               续费号码
@@ -32,8 +38,10 @@
         </p>
         <dl class="detail-metadata">
           <div>
-            <dt>上游服务期（{{ providerState.nameOf(detail.provider) }}）</dt>
-            <dd><DaysLeft :days-left="detail.days_left" :expire-at="detail.expire_at" :remaining-seconds="detail.remaining_seconds" :expired="detail.expired" :expiring-soon="detail.expiring_soon" /></dd>
+            <dt>{{ isDial ? '真实到期（余额估算）' : `上游服务期（${providerState.nameOf(detail.provider)}）` }}</dt>
+            <dd v-if="isDial"><span class="pill" :class="dialExpiry.tone">{{ dialExpiry.text }}</span></dd>
+            <dd v-else><DaysLeft :days-left="detail.days_left" :expire-at="detail.expire_at" :remaining-seconds="detail.remaining_seconds" :expired="detail.expired" :expiring-soon="detail.expiring_soon" /></dd>
+            <dd v-if="isDial" class="faint secondary">充值后同步刷新估算</dd>
             <dd v-if="detail.expire_at" class="faint mono secondary" :title="fullTime(detail.expire_at, 'upstream')">{{ shortTime(detail.expire_at, 'upstream') }} 到期</dd>
             <dd v-if="serviceProgress !== null" class="service-progress">
               <span class="progress-track" role="progressbar" aria-label="上游服务期剩余（以 90 天为满格）"
@@ -44,6 +52,9 @@
           </div>
           <div>
             <dt>归属账号</dt><dd class="mono">#{{ detail.account_id }}</dd>
+            <dd v-if="isDial && dialQuota" class="secondary">
+              <span class="pill" :class="quotaTone(dialQuota)">{{ quotaText(dialQuota) }}</span>
+            </dd>
           </div>
           <div>
             <dt>最近抓取</dt>
@@ -127,6 +138,10 @@
           <p v-if="!smsError" class="faint">已加载 <strong class="mono">{{ items.length }}</strong> 条短信</p>
         </div>
         <div class="inbox-actions">
+          <AppButton v-if="isDial" size="sm" variant="primary" :disabled="detail?.status !== 'active'" @click="showSendSms = true">
+            <template #icon><Icon name="message" :size="15" /></template>
+            发短信<template v-if="dialQuota">（剩余 {{ dialQuota.remaining }}）</template>
+          </AppButton>
           <AppButton size="sm" variant="outline" :loading="polling" :disabled="loading || toggling || detail?.status !== 'active'" @click="poll">
             <template #icon><Icon name="zap" :size="15" /></template>
             加入后台轮询
@@ -153,10 +168,23 @@
       <SmsList
         v-if="!smsError || items.length"
         :items="filteredItems"
+        :show-direction="isDial"
         :loading="loading && !items.length"
         :empty-title="smsQuery.trim() ? '没有匹配的短信' : '此号码还没有收到短信'"
         :empty-hint="smsQuery.trim() ? '换个关键词，或清除搜索查看全部已加载短信。' : '短信由后台错峰抓取；可加入高频轮询，稍后再刷新查看。'"
       />
+    </section>
+
+    <section v-if="detail && isDial" class="inbox outbox-section" aria-labelledby="detail-outbox-title">
+      <header class="inbox-head">
+        <div>
+          <p class="eyebrow">SENT MESSAGES</p>
+          <h2 id="detail-outbox-title" class="section-title">发信箱</h2>
+          <p class="faint">此号码发出的短信（含用户发送与失败记录，失败不占配额）</p>
+        </div>
+      </header>
+      <OutboxList endpoint="/admin/sms/outbox" admin
+        :params="{ number_id: detail.id }" :revision="outboxRevision" />
     </section>
 
     <RenewDialog
@@ -164,7 +192,15 @@
       :number-id="detail?.id ?? null"
       :phone-display="detail?.phone_display ?? ''"
       :country-code="detail?.country_code ?? ''"
+      :expire-at="detail?.expire_at ?? null"
       @paid="refreshAfterRenew"
+    />
+    <SendSmsDialog
+      v-model="showSendSms"
+      :number-id="detail?.id ?? null"
+      :phone-display="detail ? formatPhone(detail.phone_number, detail.phone_display) : ''"
+      :quota="dialQuota"
+      @sent="onSent"
     />
   </div>
 </template>
@@ -184,6 +220,8 @@ import NumberVisibility from '@/components/admin/NumberVisibility.vue'
 import Icon from '@/components/Icon.vue'
 import RefreshButton from '@/components/RefreshButton.vue'
 import RenewDialog from '@/components/RenewDialog.vue'
+import SendSmsDialog from '@/components/SendSmsDialog.vue'
+import OutboxList from '@/components/OutboxList.vue'
 import SmsList from '@/components/SmsList.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import ProviderBadge from '@/components/admin/ProviderBadge.vue'
@@ -193,6 +231,7 @@ import type { AdminNumber, AdminNumberDetail, AdminSms, AdminSmsResponse } from 
 import { formatAmount, formatPhone } from '@/utils/format'
 import { fullTime, shortTime } from '@/utils/time'
 import { createVisibilityPoller } from '@/utils/polling'
+import { dialExpiryInfo, isDialProvider, normalizeQuota, quotaText, quotaTone } from '@/utils/dial'
 
 const route = useRoute()
 const message = useMessage()
@@ -210,6 +249,12 @@ const polling = ref(false)
 const toggling = ref(false)
 const auto = ref(false)
 const showRenew = ref(false)
+const showSendSms = ref(false)
+const outboxRevision = ref(0)
+const isDial = computed(() => isDialProvider(detail.value?.provider))
+const dialQuota = computed(() => normalizeQuota(detail.value?.sms_send_quota))
+const dialExpiry = computed(() =>
+  dialExpiryInfo(detail.value?.expire_at, Date.now(), detail.value?.days_left))
 const adjustDays = ref(30)
 const adjusting = ref(false)
 const releasing = ref(false)
@@ -272,6 +317,7 @@ function refreshAfterRenew() {
   if (loadingInFlight || toggling.value || polling.value) reloadAfter = true
   else void load()
 }
+function onSent() { outboxRevision.value++; refreshAfterRenew() }
 
 async function togglePublic(value: boolean, withUndo = true) {
   if (!detail.value || loading.value || toggling.value || polling.value) return

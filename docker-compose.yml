@@ -1,6 +1,6 @@
 services:
   kaoqysms:
-    image: ghcr.io/kaoqy/kaoqysms:0.3.2
+    image: ghcr.io/kaoqy/kaoqysms:0.4.0
     container_name: kaoqysms
     restart: unless-stopped
     # 优雅停机：给 uvicorn/后台任务留足收尾时间（配合 SQLite WAL checkpoint）

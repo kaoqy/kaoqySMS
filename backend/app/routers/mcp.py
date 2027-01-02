@@ -210,7 +210,8 @@ def _refresh(db: Session, key: ApiKey, number: Number) -> dict:
 
 def _messages(db: Session, key: ApiKey, number: Number, limit: int) -> list[dict]:
     rows = (db.query(Sms)
-            .filter(Sms.number_id == number.id, Sms.owner_user_id == key.user_id)
+            .filter(Sms.number_id == number.id, Sms.direction == "inbound",
+                    Sms.owner_user_id == key.user_id)
             .order_by(Sms.id.desc()).limit(limit).all())
     return [{"id": row.id, "sender": row.sender, "content": row.content, "code": row.code,
              "send_time": row.send_time,
@@ -263,7 +264,8 @@ def _call_tool(db: Session, key: ApiKey, name: str, args: dict) -> dict:
             _refresh(db, key, number)
             db.refresh(number)
         row = (db.query(Sms)
-               .filter(Sms.number_id == number.id, Sms.owner_user_id == key.user_id,
+               .filter(Sms.number_id == number.id, Sms.direction == "inbound",
+                       Sms.owner_user_id == key.user_id,
                        Sms.code.is_not(None))
                .order_by(Sms.id.desc()).first())
         if row is None:
@@ -291,7 +293,8 @@ def _call_tool(db: Session, key: ApiKey, name: str, args: dict) -> dict:
                 last_error = exc.message
             db.refresh(number)
             row = (db.query(Sms)
-                   .filter(Sms.number_id == number.id, Sms.owner_user_id == key.user_id,
+                   .filter(Sms.number_id == number.id, Sms.direction == "inbound",
+                           Sms.owner_user_id == key.user_id,
                            Sms.code.is_not(None))
                    .order_by(Sms.id.desc()).first())
             if row is not None:

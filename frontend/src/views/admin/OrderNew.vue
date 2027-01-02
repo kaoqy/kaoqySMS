@@ -9,16 +9,16 @@
     </nav>
 
     <div v-if="order" class="payment-sheet" ref="paymentPanel">
-      <h2 class="section-title payment-heading" tabindex="-1">{{ order.status === 'paid' ? '支付已确认' : '订单与付款' }}</h2>
+      <h2 class="section-title payment-heading" tabindex="-1">{{ order.status === 'paid' ? (isDialOrder(order) ? '号码已认领' : '支付已确认') : isDialOrder(order) ? '认领确认中' : '订单与付款' }}</h2>
       <template v-if="order.status === 'paid'">
-        <p class="notice ok" role="status"><Icon name="checkCircle" :size="17" /> {{ checkResult || '支付已确认。' }}</p>
+        <p class="notice ok" role="status"><Icon name="checkCircle" :size="17" /> {{ checkResult || (isDialOrder(order) ? 'Dial 号码已认领激活。' : '支付已确认。') }}</p>
         <p class="faint">订单号 <span class="mono">{{ order.order_no }}</span>
           <ProviderBadge :provider="order.provider" :name="providerState.nameOf(order.provider)" /></p>
       </template>
       <template v-else>
         <PaymentTicket :order="order" :provider-name="providerState.nameOf(order.provider)" />
         <p v-if="checkResult" class="notice" :class="checkTone" :role="checkTone === 'bad' ? 'alert' : 'status'">{{ checkResult }}</p>
-        <p v-else class="faint pay-note">付款后回到这里，点击「已完成支付」确认结果。</p>
+        <p v-else class="faint pay-note">{{ isDialOrder(order) ? 'Dial 认领无需付款，正在自动确认激活；若未完成可点「确认认领」重试。' : '付款后回到这里，点击「已完成支付」确认结果。' }}</p>
       </template>
       <div class="footer-actions">
         <AppButton variant="ghost" :disabled="checking" @click="resetOrder">
@@ -28,7 +28,7 @@
         <RouterLink v-if="order.status === 'paid'" to="/admin/numbers" class="btn btn-primary">去「我的号码」查看</RouterLink>
         <AppButton v-else variant="outline" :loading="checking" @click="check">
           <template #icon><Icon name="checkCircle" :size="15" /></template>
-          已完成支付
+          {{ isDialOrder(order) ? '确认认领' : '已完成支付' }}
         </AppButton>
         <RouterLink v-if="order.status !== 'paid'" to="/admin/orders" class="btn btn-ghost">去订单清单</RouterLink>
       </div>
@@ -40,7 +40,7 @@
           <header class="step-head">
             <p class="eyebrow">01 / SOURCE</p>
             <h2 id="purchase-source-title" class="section-title" tabindex="-1">选择上游、账号与国家</h2>
-            <p class="faint">先选上游插件，再选该上游下正常状态且未持有号码的账号；已占号账号自动过滤。国家选项来自插件声明，可多选同屏分组拉取；随机分配国家不可挑选具体号码。</p>
+            <p class="faint">先选上游插件，再选账号（已占号账号自动过滤；Dial 为已同步号码认领，账号保留可选）。国家选项来自插件声明，可多选同屏分组拉取；随机分配国家不可挑选具体号码。</p>
           </header>
           <DeskState v-if="accountsError" kind="error" title="无法读取账号池" :hint="accountsError">
             <template #action><AppButton size="sm" variant="outline" @click="loadAccounts">重试</AppButton></template>
@@ -65,8 +65,8 @@
               已停用插件（{{ disabledProviders.map((provider) => provider.name).join('、') }}）不可选号下单，可在设置页重新启用。
             </p>
           </div>
-          <DeskState v-if="!accountsError && !loadingAccounts && !filteredAccounts.length" icon="users" title="没有可下单的空账号"
-            :hint="selectedProviderId ? '该上游下没有未持有号码的账号；可切换上游，或先在账号池为该上游添加账号。' : '持有号码的账号已自动过滤；可先在账号池添加账号，或收回账号下的号码后再来选号。'">
+          <DeskState v-if="!accountsError && !loadingAccounts && !filteredAccounts.length" icon="users" title="没有可下单的账号"
+            :hint="selectedProviderId === 'dial' ? '没有 Dial 账号；先在账号池添加 Dial 账号（手动 API Key 或引导注册）并同步号码。' : selectedProviderId ? '该上游下没有未持有号码的账号；可切换上游，或先在账号池为该上游添加账号。' : '持有号码的账号已自动过滤（Dial 除外）；可先在账号池添加账号，或收回账号下的号码后再来选号。'">
             <template #action><RouterLink to="/admin/accounts" class="btn btn-outline btn-sm">去账号池</RouterLink></template>
           </DeskState>
           <form v-if="!accountsError && !loadingAccounts && filteredAccounts.length" class="source-form" @submit.prevent="loadNumbers">
@@ -125,7 +125,7 @@
           </DeskState>
           <DeskState v-else-if="loadingNumbers" kind="loading" icon="clock" title="正在拉取可选号码与随机选项…" />
           <DeskState v-else-if="!matchingBatch" icon="phone" title="尚未拉取当前号码批次" hint="确认账号与国家后，点击「拉取号码」。" />
-          <DeskState v-else-if="!candidates.length && !countryErrors.length" icon="search" title="当前没有可选号码或随机选项" hint="可以重新拉取，或调整国家选择后再试。">
+          <DeskState v-else-if="!candidates.length && !countryErrors.length" icon="search" title="当前没有可选号码或随机选项" :hint="batchHint || '可以重新拉取，或调整国家选择后再试。'">
             <template #action><AppButton size="sm" variant="outline" :disabled="accountId === null || ordering" @click="loadNumbers">重新拉取</AppButton></template>
           </DeskState>
 
@@ -191,12 +191,16 @@
               <legend class="field-name">可用套餐</legend>
               <label v-for="p in selectedCandidate.packages" :key="p.id" class="package" :class="{ unavailable: p.already_bought, selected: packageId === p.id }">
                 <input v-model="packageId" type="radio" name="purchase-package" :value="p.id" :disabled="p.already_bought" @change="error = ''" />
-                <span class="package-label">{{ p.label }}</span>
+                <span class="package-label">{{ p.label }}<span v-if="dialPackageInfo(p.id)" class="faint package-hint"> · {{ dialPackageInfo(p.id)?.hint }}</span></span>
                 <span v-if="p.already_bought" class="faint package-badge">已购</span>
                 <span v-else-if="p.recommended" class="recommended package-badge">推荐</span>
                 <strong :class="{ mono: isKnownPrice(p.buy_price), 'price-unknown': !isKnownPrice(p.buy_price) }">{{ packagePrice(p.buy_price) }}</strong>
               </label>
             </fieldset>
+            <p v-if="isDialEffective && selectedCandidate" class="notice info package-unknown-note" role="status">
+              <Icon name="info" :size="15" />
+              <span>Dial 为已同步号码认领：$1.50/月从账号余额扣费，套餐时长不得超过真实到期（约 3 个月估算，充值后同步刷新）；确认后自动激活，无需付款跳转。</span>
+            </p>
             <p v-if="selectedCandidate && selectedRandom && !hasPackage(selectedCandidate)" class="notice info package-unknown-note" role="status">
               <Icon name="info" :size="15" />
               <span><strong>{{ PACKAGE_UNKNOWN_LABEL }}</strong>，{{ PRICE_UNKNOWN_LABEL }}。可直接下单，下单后在支付页确认套餐与金额。</span>
@@ -223,12 +227,12 @@
           <strong :class="{ mono: summaryPriceKnown, 'price-unknown': !!selectedCandidate && !summaryPriceKnown }">{{ summaryPrice }}</strong>
         </div>
         <p v-if="error" class="notice bad" role="alert"><Icon name="alert" :size="15" /> <span>{{ error }}</span></p>
-        <AppButton block variant="primary" :loading="ordering" :disabled="!canOrder" @click="submit">
+        <AppButton block variant="primary" :loading="ordering || checking" :disabled="!canOrder" @click="submit">
           <template #icon><Icon name="wallet" :size="16" /></template>
-          下单并生成支付链接
+          {{ isDialEffective ? '确认认领并激活' : '下单并生成支付链接' }}
         </AppButton>
         <p v-if="selectedRandom" class="faint pay-note">{{ summaryCountry }}号码由系统随机分配，不可挑选具体号码，支付后确认实际号码。</p>
-        <p class="faint pay-note">此操作只创建订单，不会自动扣款。实际支付金额以下单后的渠道金额为准。</p>
+        <p class="faint pay-note">{{ isDialEffective ? '认领不产生真实付款；号码费用已按月从 Dial 账号余额扣除。' : '此操作只创建订单，不会自动扣款。实际支付金额以下单后的渠道金额为准。' }}</p>
       </aside>
     </div>
   </div>
@@ -260,6 +264,7 @@ import {
   groupByProvider, providerById, providerCountries, providerIdOf,
 } from '@/utils/providers'
 import { statusMeta } from '@/utils/labels'
+import { dialPackageInfo, friendlyDialOrderError, isDialOrder, isDialProvider } from '@/utils/dial'
 import { formatAmount, formatPhone } from '@/utils/format'
 import { shortTime } from '@/utils/time'
 
@@ -273,6 +278,7 @@ const providerState = useProviders()
 const selectedProviderId = ref('')
 const selectedCountries = ref<string[]>([...DEFAULT_SELECTED_COUNTRIES])
 const batchProvider = ref('')
+const batchHint = ref('')
 const candidates = ref<Candidate[]>([])
 const selected = ref('')
 const candidateQuery = ref('')
@@ -292,7 +298,7 @@ const error = ref('')
 const paymentPanel = ref<HTMLElement | null>(null)
 const selectionPanel = ref<HTMLElement | null>(null)
 
-const stages = ['上游、账号与国家', '号码与套餐', '确认与付款']
+const stages = ['上游、账号与国家', '号码与套餐', '确认与激活']
 const filteredAccounts = computed(() => selectedProviderId.value
   ? accounts.value.filter((a) => providerIdOf(a) === selectedProviderId.value)
   : accounts.value)
@@ -309,6 +315,7 @@ const effectiveProvider = computed(() =>
 const effectiveProviderName = computed(() =>
   effectiveProviderId.value ? providerState.nameOf(effectiveProviderId.value) : '未选择')
 const providerDisabled = computed(() => effectiveProvider.value?.enabled === false)
+const isDialEffective = computed(() => isDialProvider(effectiveProviderId.value))
 /** 国家选项来自插件声明；清单未加载/插件未声明时回落内置三国（旧后端兼容）。 */
 const availableCountries = computed(() => {
   const declared = providerCountries(effectiveProvider.value)
@@ -421,10 +428,10 @@ async function loadAccounts() {
   loadingAccounts.value = true
   accountsError.value = ''
   try {
-    const data = await apiGet<Paged<Account>>('/admin/accounts', { page: 1, size: 100, has_numbers: false })
+    const data = await apiGet<Paged<Account>>('/admin/accounts', { page: 1, size: 200 })
     if (ticket !== accountsSeq) return
-    // 服务端已按“未持有号码”过滤；前端再过滤一次，避免旧接口返回已占号账号。
-    const free = data.items.filter((a) => !a.numbers_count)
+    // 已占号账号过滤；Dial 是已同步号码认领，持有号码的账号必须保留可选。
+    const free = data.items.filter((a) => !a.numbers_count || isDialProvider(a.provider))
     accounts.value = free
     const pool = selectedProviderId.value
       ? free.filter((a) => providerIdOf(a) === selectedProviderId.value)
@@ -451,6 +458,7 @@ function resetBatch() {
   fetchedCountries.value = null
   fetchedAccountId.value = null
   batchProvider.value = ''
+  batchHint.value = ''
   numbersError.value = ''
   error.value = ''
   candidateQuery.value = ''
@@ -562,6 +570,7 @@ async function loadNumbers() {
       }
     }
     candidates.value = items
+    batchHint.value = data.hint ?? ''
     batchProvider.value = data.provider || effectiveProviderId.value
     countryBatches.value = batches
     candidateQuery.value = ''
@@ -604,9 +613,12 @@ async function submit() {
     order.value = created
     await nextTick()
     paymentPanel.value?.querySelector<HTMLElement>('h2')?.focus()
+    // Dial 伪支付：不跳支付页，下单后自动 check_paid 激活认领。
+    if (isDialOrder(created) && created.status !== 'paid') await check()
   } catch (err) {
     if (ticket !== submitSeq) return
-    error.value = err instanceof ApiError ? `${err.message}（${err.code}）` : '下单失败'
+    error.value = friendlyDialOrderError(
+      err instanceof ApiError ? `${err.message}（${err.code}）` : '下单失败')
   } finally {
     if (ticket === submitSeq) ordering.value = false
   }
@@ -623,8 +635,11 @@ async function check() {
     if (ticket !== checkSeq || order.value?.order_no !== orderNo) return
     order.value = { ...order.value, status: data.status, provider: data.provider || order.value.provider }
     if (data.status === 'paid') {
-      checkResult.value = '支付成功，号码已进入「我的号码」。'
-      message.success('支付成功')
+      const dial = isDialOrder(order.value)
+      checkResult.value = dial
+        ? 'Dial 号码已认领激活，可在「我的号码」查看真实到期倒计时与发短信配额。'
+        : '支付成功，号码已进入「我的号码」。'
+      message.success(dial ? '认领成功' : '支付成功')
       await nextTick()
       paymentPanel.value?.querySelector<HTMLElement>('h2')?.focus()
     } else if (data.status === 'pending') {
@@ -719,6 +734,7 @@ onMounted(() => { void providerState.load(); void loadAccounts() })
 .package.unavailable { color: var(--ink-3); cursor: not-allowed; opacity: .65; }
 .package input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--acc); }
 .package-label { flex: 1 1 9ch; min-width: 0; font-weight: 600; }
+.package-hint { font-size: var(--fs-12, 12px); font-weight: 400; }
 .package-badge { padding: 2px 8px; border-radius: var(--r-full); background: var(--muted-surface); font-size: var(--fs-11, 11px); font-weight: 650; }
 .recommended { color: var(--acc); background: var(--acc-soft); }
 .price-unknown { color: var(--ink-2); font-size: var(--fs-12); font-weight: 650; white-space: normal; text-align: right; }

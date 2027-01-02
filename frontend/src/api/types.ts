@@ -78,6 +78,9 @@ export interface SetupStatus {
 export interface PublicNumber {
   slug: string
   country_code: string
+  provider?: string
+  /** 支持发信的 provider 才为 true；发送必须登录（后端拦截）。 */
+  can_send?: boolean
   phone_number: string
   phone_display: string
   label: string | null
@@ -96,6 +99,52 @@ export interface PublicSms {
   content: string
   code: string | null
   send_time: string | null
+  /** 管理员短信列表带方向（outbound 为平台发送）；公开页恒 inbound/缺失。 */
+  direction?: 'inbound' | 'outbound' | string
+  receiver?: string | null
+}
+
+/** Dial 每账号发短信配额（50 条/账号）；非 Dial 号码为 null/缺失。 */
+export interface SmsSendQuota {
+  used: number
+  limit: number
+  remaining: number
+}
+
+/** POST /admin/accounts/dial/register/* guided 注册响应。 */
+export interface DialGuidedResult {
+  account: Account
+  account_id: number
+  provider: string
+  register_state: RegisterState | string
+  next_step: 'coupon' | 'verify_email' | 'register_number' | 'verify_number' | 'done' | string | null
+  message: string | null
+  sync: { imported?: number; updated?: number; total?: number; balance?: number | null; expire_at?: string | null } | null
+  sync_error: string | null
+}
+
+/** 发信箱一行（outbound）。 */
+export interface OutboxItem {
+  id: number
+  number_id: number
+  phone_number: string | null
+  phone_display: string | null
+  provider: string | null
+  receiver: string | null
+  content: string
+  status: string
+  sender_username: string | null
+  fetched_at: string | null
+}
+
+/** 发短信响应（管理员/公开号/私有号三入口同构）。 */
+export interface SendSmsResult {
+  id: number
+  remote_id: string | null
+  status: string
+  to: string
+  from: string
+  sms_send_quota: SmsSendQuota
 }
 
 export interface PublicNumbersResponse {
@@ -124,6 +173,10 @@ export type RegisterState =
   | 'signed_up'
   | 'logged_in'
   | 'failed'
+  | 'dial_pending_coupon'
+  | 'dial_awaiting_email_code'
+  | 'dial_awaiting_phone'
+  | 'dial_awaiting_sms_code'
 
 export interface Account {
   id: number
@@ -181,6 +234,8 @@ export interface Pkg {
   recommended: boolean
   /** 选号接口返回；续费接口不返回该字段，故为可选 */
   already_bought?: boolean
+  /** Dial 套餐带真实到期（认领时长不得超过）；后端选号接口可能不透传，故可选 */
+  expire_at?: string | null
 }
 
 /** GET /admin/numbers/{id}/renew-options */
@@ -212,6 +267,8 @@ export interface Candidate {
   /** 号码所属国家（CA/US/AU）；下单 country 以此为准。 */
   country_code: string
   assignment?: NumberAssignment | string
+  /** Dial 已同步号码的真实到期估算（后端可能不透传）。 */
+  expire_at?: string | null
   /** 随机项可能为空数组：仍可下单，下单时 package_id 不传。 */
   packages: Pkg[]
 }
@@ -235,6 +292,8 @@ export interface AvailableNumbers {
   fetched_at: string
   items: Candidate[]
   countries?: AvailableCountry[]
+  /** 无候选项时的后端提示（如 Dial 需先同步号码）。 */
+  hint?: string | null
 }
 
 export interface OrderCreated {
@@ -356,6 +415,11 @@ export interface AdminNumber {
   upstream_expiring?: boolean
   service_state?: 'ok' | 'ended'
   entitlement_configured?: boolean
+  /** Dial 发短信配额；非 Dial 为 null/缺失。 */
+  sms_send_quota?: SmsSendQuota | null
+  /** 支持发信的 provider（Dial）才为 true，kitesim 不显示发信入口。 */
+  can_send?: boolean
+  upstream_id?: string | null
 }
 
 export interface AdminSms extends PublicSms {

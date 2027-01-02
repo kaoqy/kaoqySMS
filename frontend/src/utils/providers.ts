@@ -25,6 +25,7 @@ const CAPABILITY_LABELS: Record<string, string> = {
   renew: '续费',
   payment: '支付',
   sms_poll: '短信轮询',
+  sms_send: '发送短信',
   keepalive: '保活',
   balance: '余额',
   sync_numbers: '同步号码',

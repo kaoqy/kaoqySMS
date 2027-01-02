@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     kitesim_min_interval_ms: int = 300
     kitesim_max_concurrency: int = 2
 
+    # dial upstream (getdial.ai)
+    dial_base: str = "https://api.getdial.ai"
+    dial_public_refresh_interval: int = 10
+
     # polling / keepalive
     sms_poll_min: int = 25
     sms_poll_max: int = 45

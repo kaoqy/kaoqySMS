@@ -13,15 +13,24 @@ from ..errors import fail
 from ..expiry import as_shanghai, shanghai_now, storage_time
 from ..models import Account, Admin, Number, NumberStatus, Order, Sms, User
 from ..providers import ApiError, get_provider
-from ..schemas import EntitlementIn, NumberPatch, RenewIn
-from ..services import account_ops, entitlements, notify, public_feed
+from ..schemas import EntitlementIn, NumberPatch, RenewIn, SmsSendIn
+from ..services import account_ops, entitlements, notify, public_feed, sms_send
 from ..services import order as order_service
 from ..services import sms as sms_service
 
 router = APIRouter()
 
 
-def _serialize(n: Number, now: datetime | None = None, owner_username: str | None = None) -> dict:
+def _send_quota(used: int) -> dict:
+    return sms_send.quota(used)
+
+
+def _outbound_count(db: Session, account_id: int) -> int:
+    return sms_send.outbound_count(db, account_id)
+
+
+def _serialize(n: Number, now: datetime | None = None, owner_username: str | None = None,
+               sms_send_used: int | None = None) -> dict:
     now = now if now is not None else shanghai_now()
     expiry = n.validity(now)
     status = n.effective_status(now)
@@ -34,6 +43,11 @@ def _serialize(n: Number, now: datetime | None = None, owner_username: str | Non
         "phone_number": n.phone_number, "phone_display": n.phone_display,
         "label": n.label, "status": status, "is_public": n.is_public,
         "public_slug": n.public_slug, "order_no": n.order_no, "order_id": n.order_id,
+        "upstream_id": getattr(n, "upstream_id", None),
+        # 发短信配额（每 Dial 账号 50 条）；非 Dial 为 None。
+        "can_send": sms_send.provider_can_send(n.provider),
+        "sms_send_quota": (_send_quota(sms_send_used or 0)
+                           if sms_send.provider_can_send(n.provider) else None),
         "sms_count": n.sms_count, "poll_count": n.poll_count or 0,
         # 管理员看到的 expire_at 仍然是上游的真实服务期。
         **expiry,
@@ -98,8 +112,14 @@ def list_numbers(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=200)
     if owner_ids:
         owners = {uid: username for uid, username in
                   db.query(User.id, User.username).filter(User.id.in_(owner_ids)).all()}
-    return {"ok": True, "data": {"items": [_serialize(n, now, owners.get(n.owner_user_id)) for n in rows],
-                                 "total": total, "page": page, "size": size}}
+    dial_account_ids = {n.account_id for n in rows
+                        if (n.provider or "kitesim") == "dial"}
+    send_used = sms_send.outbound_counts(db, dial_account_ids)
+    return {"ok": True, "data": {
+        "items": [_serialize(n, now, owners.get(n.owner_user_id),
+                             sms_send_used=send_used.get(n.account_id, 0))
+                  for n in rows],
+        "total": total, "page": page, "size": size}}
 
 
 @router.get("/numbers/{number_id}")
@@ -109,7 +129,10 @@ def get_number(number_id: int, db: Session = Depends(get_db),
     if not n:
         fail(404, "NOT_FOUND", "号码不存在")
     owner = db.get(User, n.owner_user_id) if n.owner_user_id is not None else None
-    data = _serialize(n, owner_username=owner.username if owner else None)
+    data = _serialize(
+        n, owner_username=owner.username if owner else None,
+        sms_send_used=_outbound_count(db, n.account_id)
+        if (n.provider or "kitesim") == "dial" else None)
     data["owner"] = ({"id": owner.id, "username": owner.username, "email": owner.email,
                       "status": owner.status} if owner else None)
     order = db.query(Order).filter(Order.order_no == n.order_no).first() if n.order_no else None
@@ -122,7 +145,9 @@ def get_number(number_id: int, db: Session = Depends(get_db),
     rows = (db.query(Sms).filter(Sms.number_id == n.id)
             .order_by(Sms.id.desc()).limit(20).all())
     data["sms_preview"] = [{"id": s.id, "content": s.content, "code": s.code,
-                            "sender": s.sender, "send_time": s.send_time} for s in rows]
+                            "direction": s.direction or "inbound",
+                            "sender": s.sender, "receiver": s.receiver,
+                            "send_time": s.send_time} for s in rows]
     return {"ok": True, "data": data}
 
 
@@ -153,7 +178,7 @@ def _patch_number(number_id: int, body: NumberPatch, db: Session, actor: str):
             public_feed.reset_throttle(n.id)
         elif not body.is_public and n.is_public and n.owner_user_id is None:
             public_feed.invalidate(n.id)
-            sms_service.restart_schedule(n.id)
+            sms_service.restart_schedule(n.id, n.provider)
         n.is_public = body.is_public
     if body.label is not None:
         n.label = body.label
@@ -187,8 +212,11 @@ def number_sms(number_id: int, limit: int = Query(100, ge=1, le=300),
     rows = (db.query(Sms).filter(Sms.number_id == n.id)
             .order_by(Sms.id.desc()).limit(limit).all())
     return {"ok": True, "data": {
-        "number": _serialize(n),
+        "number": _serialize(
+            n, sms_send_used=_outbound_count(db, n.account_id)
+            if (n.provider or "kitesim") == "dial" else None),
         "items": [{"id": s.id, "sender": s.sender, "receiver": s.receiver,
+                   "direction": s.direction or "inbound",
                    "content": s.content, "code": s.code, "send_time": s.send_time,
                    "fetched_at": s.fetched_at.isoformat() if s.fetched_at else None}
                   for s in rows],
@@ -213,6 +241,54 @@ def poll_sms(number_id: int, request: Request, db: Session = Depends(get_db),
           ip=request.client.host if request.client else None)
     return {"ok": True, "data": {"added": result["added"], "queued": result["refreshed"],
                                  "reason": result["reason"]}}
+
+
+@router.post("/numbers/{number_id}/sms/send")
+def send_sms(number_id: int, body: SmsSendIn, request: Request,
+             db: Session = Depends(get_db), admin: Admin = Depends(current_admin)):
+    """管理员经上游号码发送短信（任意生效号码）。
+
+    配额每上游账号 50 条、所有发送者合并计数，失败不占配额；
+    权限矩阵与配额口径见 services/sms_send.py。
+    """
+    n = db.get(Number, number_id)
+    if not n:
+        fail(404, "NOT_FOUND", "号码不存在")
+    result = sms_send.send(db, n, body.to, body.content, sender_user_id=None)
+    audit(db, actor=f"admin:{admin.username}", action="sms_send",
+          target_type="number", target_id=number_id,
+          payload={"to": result["to"],
+                   "quota_remaining": result["sms_send_quota"]["remaining"]},
+          ip=request.client.host if request.client else None)
+    return {"ok": True, "data": result}
+
+
+@router.get("/sms/outbox")
+def admin_outbox(page: int = Query(1, ge=1, le=1_000_000),
+                 size: int = Query(20, ge=1, le=100),
+                 number_id: int | None = None,
+                 db: Session = Depends(get_db),
+                 _: Admin = Depends(current_admin)):
+    """管理员发信箱：全部 outbound 记录分页（可按号码过滤）。"""
+    query = db.query(Sms).filter(Sms.direction == "outbound")
+    if number_id is not None:
+        query = query.filter(Sms.number_id == number_id)
+    total = query.count()
+    rows = (query.order_by(Sms.id.desc())
+            .offset((page - 1) * size).limit(size).all())
+    numbers = {n.id: n for n in db.query(Number).filter(
+        Number.id.in_({r.number_id for r in rows})).all()} if rows else {}
+    senders = {}
+    sender_ids = {r.owner_user_id for r in rows if r.owner_user_id is not None}
+    if sender_ids:
+        senders = {uid: name for uid, name in db.query(User.id, User.username)
+                   .filter(User.id.in_(sender_ids)).all()}
+    return {"ok": True, "data": {
+        "items": [sms_send.serialize_outbox(
+            r, numbers.get(r.number_id),
+            sender_username=senders.get(r.owner_user_id)
+            if r.owner_user_id is not None else "管理员") for r in rows],
+        "total": total, "page": page, "size": size}}
 
 
 @router.get("/numbers/{number_id}/renew-options")
@@ -247,7 +323,8 @@ def renew_options(number_id: int, db: Session = Depends(get_db),
             "buy_price": price,
             "duration_type": p.get("duration_type"),
             "duration_value": p.get("duration_value"),
-            "label": f"{kinds.get(p.get('duration_type'), '?')}×{p.get('duration_value')}",
+            "label": p.get("label") or
+                     f"{kinds.get(p.get('duration_type'), '?')}×{p.get('duration_value')}",
             "recommended": cheapest is not None and price == cheapest,
         })
     return {"ok": True, "data": {"provider": n.provider or "kitesim",
@@ -265,7 +342,8 @@ def renew(number_id: int, body: RenewIn, request: Request,
     try:
         result = order_service.create_renewal(db, n, body.package_id, body.pay_method_id)
     except order_service.OrderError as exc:
-        status = {"PROVIDER_DISABLED": 409, "UNKNOWN_PROVIDER": 422}.get(
+        status = {"PROVIDER_DISABLED": 409, "UNKNOWN_PROVIDER": 422,
+                  "VALIDATION": 422, "NO_PACKAGE": 409}.get(
             exc.code, 400 if exc.code in ("9105", "9108", "9116") else 502)
         fail(status, exc.code, exc.message)
     audit(db, actor=f"admin:{admin.username}", action="number_renew",

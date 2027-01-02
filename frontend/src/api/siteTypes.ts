@@ -1,4 +1,4 @@
-import type { Paged, PublicSms } from './types'
+import type { Paged, PublicSms, SmsSendQuota } from './types'
 
 export interface TurnstileStatus {
   enabled: boolean
@@ -17,6 +17,9 @@ export interface SiteMe {
   avatar_url: string | null
   password_set: boolean
   oauth: boolean
+  /** 持有支持发信 provider 的号码 / 已有发信记录（发信箱入口可见性）。 */
+  has_sendable_number?: boolean
+  has_outbox?: boolean
   last_login_at: string | null
 }
 
@@ -48,6 +51,9 @@ export interface SiteRedeemResult {
 /** These rows and their SMS snapshots are returned only to their site owner. */
 export interface SiteNumber {
   id: number
+  provider?: string
+  can_send?: boolean
+  sms_send_quota?: SmsSendQuota | null
   phone_number: string
   phone_display: string
   country_code: string
