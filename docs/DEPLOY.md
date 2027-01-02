@@ -5,14 +5,14 @@
 解压源码后，在目录中运行：
 
 ```bash
-docker build -t kaoqysms:0.4.0 .
+docker build -t kaoqysms:0.4.1 .
 docker run -d --name kaoqysms --restart unless-stopped \
-  -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" kaoqysms:0.4.0
+  -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" kaoqysms:0.4.1
 ```
 
 打开 `/setup` 创建管理员。首次启动会生成 `data/instance.json`，包含 JWT 和字段加密密钥；重启或升级需复用同一份文件。数据库为 `data/kaoqysms.db`，请限制该目录的访问权限。
 
-若使用仓库的 `docker-compose.yml`，可将其中 `image:` 改为刚构建的 `kaoqysms:0.4.0` 后执行 `docker compose up -d`。如果 GHCR 版已由维护者发布，则保留 GHCR 地址、按需先 `docker login ghcr.io` 后启动；收到源码 ZIP 不代表镜像已发布。
+若使用仓库的 `docker-compose.yml`，可将其中 `image:` 改为刚构建的 `kaoqysms:0.4.1` 后执行 `docker compose up -d`。如果 GHCR 版已由维护者发布，则保留 GHCR 地址、按需先 `docker login ghcr.io` 后启动；收到源码 ZIP 不代表镜像已发布。
 
 容器从运行依赖安装 `httpx[socks]`（包含 `socksio`）和时区数据。部署 SOCKS5 时确认**从容器内部**能访问代理主机；容器的 `localhost` 不等于宿主机。只绑定可信代理；绑定停用、失效或认证失败时，不会自动回退直连。该代理只用于绑定账号的 KiteSim 请求，Telegram 与邮箱不走该账号代理。
 
