@@ -9,12 +9,13 @@
     <template v-else>
       <header class="inbox-header">
         <div class="inbox-identity">
-          <p class="eyebrow accent">SMS INBOX <span aria-hidden="true">/</span> {{ detail?.country_code || '收件箱' }}</p>
-          <h1 :class="detail ? 'mono' : 'display-type'">{{ detail ? formatPhone(detail.phone_number, detail.phone_display) : '号码收件箱' }}</h1>
+          <h1 :class="detail ? 'mono' : ''">{{ detail ? formatPhone(detail.phone_number, detail.phone_display) : '号码收件箱' }}</h1>
           <div v-if="detail" class="inbox-label">
             <p v-if="detail.label">{{ detail.label }}</p>
+            <span v-if="detail.country_code">{{ countryLabel(detail.country_code) }}</span>
             <DaysLeft :days-left="detail.days_left" :expire-at="detail.expire_at" :remaining-seconds="detail.remaining_seconds"
               :expired="detail.expired" :expiring-soon="detail.expiring_soon" />
+            <span v-if="detail.expire_at"><time class="mono" :datetime="detail.expire_at" :title="fullTime(detail.expire_at, 'upstream')">{{ dateTime(detail.expire_at, 'upstream') }}</time> 到期</span>
           </div>
         </div>
         <div v-if="detail" class="header-actions">
@@ -36,38 +37,15 @@
       <div v-if="detail" class="inbox-grid">
         <section class="message-ledger" aria-labelledby="inbox-title">
           <header class="toolbar">
-            <div>
-              <p class="eyebrow">MESSAGES</p>
-              <h2 id="inbox-title" class="section-title">收到的短信 <span v-if="fetchTime" class="item-count mono">{{ total }}</span></h2>
-              <p v-if="items.length < total" class="auto-note range-note">最近 {{ items.length }} 条</p>
-            </div>
+            <h2 id="inbox-title" class="section-title">短信 <span v-if="fetchTime" class="item-count mono">{{ total }}</span></h2>
+            <p class="auto-note"><span v-if="items.length < total">最近 {{ items.length }} 条 · </span>自动检查新短信<span v-if="fetchTime"> · <time class="mono" :datetime="fetchTime">{{ dateTime(fetchTime) }}</time> 读取</span></p>
 
           </header>
-          <p id="refresh-note" class="auto-note">页面只显示已缓存的短信；每次打开时后台会检查一次新短信（间隔不低于 30 秒），稍后重新打开即可看到更新。</p>
           <p v-if="smsError" role="alert" class="notice bad"><Icon name="alert" :size="16" /><span>{{ smsError }}</span><button class="btn btn-outline btn-sm retry" type="button" @click="retrySms">重试</button></p>
           <SmsList v-if="fetchTime || !smsError" :items="items" :loading="!fetchTime && !smsError"
             empty-title="还没有短信" empty-hint="该号码暂未收到短信。" />
         </section>
 
-        <aside class="inbox-facts" aria-labelledby="facts-title">
-          <p class="eyebrow">LINE RECORD</p>
-          <h2 id="facts-title" class="section-title">号码资料</h2>
-          <dl class="facts">
-            <div>
-              <dt>国家 / 地区</dt>
-              <dd>{{ detail.country_code ? countryLabel(detail.country_code) : '—' }}</dd>
-            </div>
-            <div v-if="detail.expire_at">
-              <dt>到期时间（本机时间）</dt>
-              <dd><time class="mono" :datetime="detail.expire_at">{{ fullTime(detail.expire_at, 'upstream') }}</time></dd>
-            </div>
-            <div>
-              <dt>最近读取</dt>
-              <dd class="fact-time"><time v-if="fetchTime" class="mono" :datetime="fetchTime">{{ dateTime(fetchTime) }}</time>
-                <span v-else>尚未读取</span></dd>
-            </div>
-          </dl>
-        </aside>
       </div>
     </template>
     <SendSmsDialog v-model="showSend" :endpoint="`/site/public-numbers/${slug}/sms/send`"
@@ -109,6 +87,7 @@ const smsError = ref('')
 const fetchTime = ref<string | null>(null)
 let live = true
 let smsLoading = false
+let smsTimer: ReturnType<typeof setTimeout> | null = null
 let detailTicket = 0
 let smsTicket = 0
 const showSend = ref(false)
@@ -157,6 +136,12 @@ async function loadDetail() {
   } finally { if (ticket === detailTicket) metadataLoading.value = false }
 }
 
+function scheduleSms(delaySeconds: number) {
+  if (!live || notFound.value) return
+  if (smsTimer) clearTimeout(smsTimer)
+  const delay = Math.min(60, Math.max(3, delaySeconds || 10)) * 1000
+  smsTimer = setTimeout(() => { void loadSms() }, delay)
+}
 async function loadSms() {
   if (!live || notFound.value || smsLoading) return
   const ticket = ++smsTicket
@@ -172,10 +157,13 @@ async function loadSms() {
     items.value = data.items
     total.value = data.total ?? data.items.length
     fetchTime.value = data.fetched_at
+    // 后台刷新在途时先拿到的是旧快照，必须短间隔重拉，否则新短信
+    // 已入库页面也不显示；刷新完成后按后端节流间隔继续守候新短信。
+    scheduleSms(data.refreshing ? 3 : (data.next_refresh_after || 10))
   } catch (err) {
     if (!live || ticket !== smsTicket) return
     if (err instanceof ApiError && err.status === 404) markUnavailable()
-    else smsError.value = err instanceof ApiError ? err.message : '暂时无法读取短信。'
+    else { smsError.value = err instanceof ApiError ? err.message : '暂时无法读取短信。'; scheduleSms(15) }
   } finally { if (ticket === smsTicket) smsLoading = false }
 }
 function retryDetail() { void loadDetail().then(() => { if (!notFound.value && detail.value) void loadSms() }) }
@@ -185,57 +173,35 @@ onMounted(async () => {
   await loadDetail()
   if (!notFound.value) await loadSms()
 })
-onUnmounted(() => { live = false })
+onUnmounted(() => { live = false; if (smsTimer) clearTimeout(smsTimer) })
 </script>
 
 <style scoped>
-.inbox-page { display: grid; justify-items: stretch; gap: clamp(15px, 2.5vw, 30px); }
+.inbox-page { display: grid; justify-items: stretch; gap: 12px; max-width: 860px; margin-inline: auto; width: 100%; }
 .back { justify-self: start; padding-inline: 0 12px; color: var(--ink-2); }
 .inbox-header {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 18px;
-  padding: clamp(18px, 3vw, 30px); border: 1px solid var(--desk); border-radius: var(--r-xl);
-  color: var(--desk-ink); --focus-color: var(--desk-signal);
-  background:
-    radial-gradient(420px 200px at 100% -40%, var(--desk-soft), transparent 65%),
-    radial-gradient(var(--desk-line) 1px, transparent 1px) 0 0 / 20px 20px,
-    var(--desk);
-  box-shadow: var(--sh-2);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px;
+  padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-lg);
+  background: var(--surface); box-shadow: var(--sh-1);
 }
-.inbox-header .eyebrow { color: var(--desk-signal); }
-.inbox-header .inbox-label { color: var(--desk-dim); }
-.inbox-header :deep(.btn) { color: var(--desk-signal); border-color: var(--desk-line); background: color-mix(in srgb, var(--desk-soft) 55%, transparent); }
-.inbox-header :deep(.btn:hover) { background: var(--desk-soft); }
 .inbox-identity { min-width: 0; }
 .header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.inbox-header h1 { font-weight: 720; font-size: clamp(1.56rem, 5vw, 3.15rem); line-height: 1.16; margin-top: 6px; letter-spacing: -.04em; overflow-wrap: anywhere; }
+.inbox-header h1 { font-weight: 720; font-size: clamp(1.35rem, 3.4vw, 1.9rem); line-height: 1.16; margin-top: 6px; letter-spacing: -.04em; overflow-wrap: anywhere; }
 .inbox-label { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 14px; color: var(--ink-3); margin-top: 9px; overflow-wrap: anywhere; }
-.inbox-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(245px, 300px); align-items: start; gap: clamp(16px, 3vw, 42px); }
+.inbox-grid { display: grid; gap: 10px; }
 .message-ledger { display: grid; gap: 12px; min-width: 0; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 14px; }
-.toolbar h2, .inbox-facts h2 { margin-top: 4px; }
-.auto-note { margin-top: -6px; }
-.auto-note span { display: block; }
-.range-note { margin-top: 2px; }
+
 .item-count { margin-left: 4px; color: var(--edition); font-size: var(--fs-13); }
-.inbox-facts { position: sticky; top: 92px; padding: clamp(14px, 2vw, 22px); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--sh-1); min-width: 0; }
-@media (max-width: 740px) { .inbox-facts { position: static; } }
-.facts { margin-block: 14px 7px; }
-.facts > div { display: grid; gap: 5px; padding-block: 9px; border-top: 1px solid var(--line); }
-.facts dt, .auto-note { color: var(--ink-3); font-size: var(--fs-12); }
-.facts dd { overflow-wrap: anywhere; }
-.fact-time { display: flex; align-items: center; gap: 8px; }
+.auto-note { color: var(--ink-3); font-size: var(--fs-12); }
 .waiting { display: flex; align-items: center; gap: 10px; color: var(--ink-3); }
 .retry { margin-left: auto; }
 @media (max-width: 740px) {
   .inbox-page { gap: 11px; }
-  .inbox-header { padding: 13px 14px; gap: 9px 12px; border-radius: 15px; }
-  .inbox-header h1 { font-size: 1.42rem; margin-top: 3px; }
+  .inbox-header { padding: 11px 12px; gap: 8px 10px; border-radius: 14px; }
+  .inbox-header h1 { font-size: 1.28rem; margin-top: 0; }
   .inbox-label { margin-top: 5px; }
   .inbox-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .message-ledger { gap: 8px; }
-  .inbox-facts { padding: 11px 12px; }
-  .facts > div { padding-block: 6px; gap: 3px; }
-  .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px; }
-  .facts > div:last-child { grid-column: 1 / -1; }
 }
 </style>

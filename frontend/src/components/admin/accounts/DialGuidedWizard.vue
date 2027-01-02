@@ -80,7 +80,7 @@
         </dl>
         <p v-if="syncError" class="notice warn">号码同步未完成（{{ syncError }}），可在账号清单点「同步号码」重试。</p>
         <p v-else-if="!resultPhone" class="faint form-hint">号码可能还在开通中，稍后在账号清单点「同步号码」查看。</p>
-        <p class="faint form-hint">$1.50/月从余额自动扣费，真实到期按余额估算（约 3 个月），可在号码详情查看倒计时。</p>
+        <p class="faint form-hint">注册即领取号码，无需选号。月租 $1.50 自动从余额扣费续期；余额变负后 7 天宽限（期间可用），宽限结束仍负则释放且不可恢复，充值回正重置宽限。真实到期=余额耗尽+7 天宽限，倒计时在号码详情查看。</p>
       </div>
       <div class="form-actions">
         <AppButton variant="primary" @click="emit('close')">完成</AppButton>

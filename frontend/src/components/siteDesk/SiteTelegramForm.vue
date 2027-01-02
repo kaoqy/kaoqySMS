@@ -1,7 +1,6 @@
 <template>
   <section class="card panel sd-stack telegram-panel" aria-labelledby="site-telegram-heading">
     <header>
-      <p class="eyebrow accent">PRIVATE NOTIFICATIONS</p>
       <h2 id="site-telegram-heading" class="section-title">Telegram 推送</h2>
       <p class="sd-note">绑定后，站点机器人只会向你的私聊推送归属期间收到的新短信，不推送历史短信或公开号码的短信。短信可能包含验证码，请勿转发。</p>
     </header>

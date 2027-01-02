@@ -1,7 +1,6 @@
 <template>
   <section class="card panel sd-stack security-panel" aria-labelledby="site-password-heading">
     <header>
-      <p class="eyebrow accent">ACCOUNT SECURITY</p>
       <h2 id="site-password-heading" class="section-title">修改站点密码</h2>
       <p class="sd-note">修改成功后，当前站点会话会更新。此操作不会更改管理员密码。</p>
     </header>

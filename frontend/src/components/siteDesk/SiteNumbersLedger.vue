@@ -4,9 +4,7 @@
     <template #toolbar="{ busy, reload }">
       <div class="sd-toolbar">
         <div>
-          <p class="eyebrow accent">{{ inbox ? 'SMS INBOX' : 'ASSIGNED LINES' }}</p>
           <h2 class="section-title">{{ inbox ? '选择收件号码' : '我的号码' }}</h2>
-          <p class="sd-note">{{ inbox ? '每个号码有独立收件箱，只显示归属期间收到的短信。' : '只有你登录后才能在这里查看完整号码和私有短信。' }}</p>
         </div>
         <AppButton size="sm" variant="outline" :loading="busy" @click="reload">
           <template #icon><Icon name="refresh" :size="15" /></template>刷新号码

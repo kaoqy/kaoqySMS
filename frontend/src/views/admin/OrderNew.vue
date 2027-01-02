@@ -40,7 +40,7 @@
           <header class="step-head">
             <p class="eyebrow">01 / SOURCE</p>
             <h2 id="purchase-source-title" class="section-title" tabindex="-1">选择上游、账号与国家</h2>
-            <p class="faint">先选上游插件，再选账号（已占号账号自动过滤；Dial 为已同步号码认领，账号保留可选）。国家选项来自插件声明，可多选同屏分组拉取；随机分配国家不可挑选具体号码。</p>
+            <p class="faint">先选上游插件，再选账号（已占号账号自动过滤）。Dial 不在此选号：添加账号即自动同步领取号码。国家选项来自插件声明，可多选同屏分组拉取；随机分配国家不可挑选具体号码。</p>
           </header>
           <DeskState v-if="accountsError" kind="error" title="无法读取账号池" :hint="accountsError">
             <template #action><AppButton size="sm" variant="outline" @click="loadAccounts">重试</AppButton></template>
@@ -52,7 +52,7 @@
               <select class="form-select" :value="selectedProviderId" :disabled="loadingNumbers || ordering"
                 aria-label="上游插件" @change="pickProvider">
                 <option value="">全部上游（账号按插件分组）</option>
-                <option v-for="provider in providerState.providers.value" :key="provider.id"
+                <option v-for="provider in orderProviders" :key="provider.id"
                   :value="provider.id" :disabled="!provider.enabled">
                   {{ provider.name }}{{ provider.enabled ? '' : '（已停用，不可选择）' }}
                 </option>
@@ -66,7 +66,7 @@
             </p>
           </div>
           <DeskState v-if="!accountsError && !loadingAccounts && !filteredAccounts.length" icon="users" title="没有可下单的账号"
-            :hint="selectedProviderId === 'dial' ? '没有 Dial 账号；先在账号池添加 Dial 账号（手动 API Key 或引导注册）并同步号码。' : selectedProviderId ? '该上游下没有未持有号码的账号；可切换上游，或先在账号池为该上游添加账号。' : '持有号码的账号已自动过滤（Dial 除外）；可先在账号池添加账号，或收回账号下的号码后再来选号。'">
+            :hint="selectedProviderId ? '该上游下没有未持有号码的账号；可切换上游，或先在账号池为该上游添加账号。' : '持有号码的账号已自动过滤；可先在账号池添加账号，或收回账号下的号码后再来选号。Dial 添加账号即领取号码，不走选号。'">
             <template #action><RouterLink to="/admin/accounts" class="btn btn-outline btn-sm">去账号池</RouterLink></template>
           </DeskState>
           <form v-if="!accountsError && !loadingAccounts && filteredAccounts.length" class="source-form" @submit.prevent="loadNumbers">
@@ -299,13 +299,16 @@ const paymentPanel = ref<HTMLElement | null>(null)
 const selectionPanel = ref<HTMLElement | null>(null)
 
 const stages = ['上游、账号与国家', '号码与套餐', '确认与激活']
+// Dial 注册/添加账号即领取号码，不做选号下单入口。
+const orderProviders = computed(() =>
+  providerState.providers.value.filter((provider) => !isDialProvider(provider.id)))
 const filteredAccounts = computed(() => selectedProviderId.value
   ? accounts.value.filter((a) => providerIdOf(a) === selectedProviderId.value)
   : accounts.value)
 const accountGroups = computed(() =>
   groupByProvider(filteredAccounts.value, providerState.providers.value))
 const disabledProviders = computed(() =>
-  providerState.providers.value.filter((provider) => !provider.enabled))
+  orderProviders.value.filter((provider) => !provider.enabled))
 const currentAccount = computed(() => accounts.value.find((a) => a.id === accountId.value))
 /** 生效上游：先选的插件优先，否则跟随所选账号所属插件。 */
 const effectiveProviderId = computed(() =>
@@ -430,8 +433,8 @@ async function loadAccounts() {
   try {
     const data = await apiGet<Paged<Account>>('/admin/accounts', { page: 1, size: 200 })
     if (ticket !== accountsSeq) return
-    // 已占号账号过滤；Dial 是已同步号码认领，持有号码的账号必须保留可选。
-    const free = data.items.filter((a) => !a.numbers_count || isDialProvider(a.provider))
+    // 已占号账号过滤；Dial 添加账号即领取号码，不进选号下单。
+    const free = data.items.filter((a) => !a.numbers_count && !isDialProvider(a.provider))
     accounts.value = free
     const pool = selectedProviderId.value
       ? free.filter((a) => providerIdOf(a) === selectedProviderId.value)

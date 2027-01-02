@@ -186,7 +186,8 @@ def _fetch_and_store(db: Session, number: Number, kite, notify_new: bool) -> int
                          was_public=number.is_public,
                          owner_user_id=owner_id if after_claim else None,
                          sender=note.get("sender"), receiver=note.get("receiver"),
-                         content=content, code=account_ops.extract_code(content),
+                         content=content,
+                         code=note.get("code") or account_ops.extract_code(content),
                          send_time=sent))
     if added:
         # 批量入库：一次 add_all + 一次 flush，替代逐条 flush 的往返。

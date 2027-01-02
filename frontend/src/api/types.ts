@@ -158,6 +158,7 @@ export interface PublicSmsResponse {
   items: PublicSms[]
   total: number
   cached: boolean
+  refreshing?: boolean
   fetched_at: string
   next_refresh_after: number
 }

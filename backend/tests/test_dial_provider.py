@@ -601,3 +601,41 @@ def test_poll_windows_provider_aware(monkeypatch):
         public_router.settings_store, "get_int",
         lambda key, default=0: default)
     assert public_router.public_refresh_interval("dial") == 10
+
+
+def test_poll_sms_real_shape_variants_and_grouped_code():
+    """真实形状回归：WhatsApp 分组验证码、metadata.otpCode、号码替换后
+    phoneNumberId 变化但 to 对得上、receivedAt 时间字段。"""
+    from backend.app.services.account_ops import extract_code
+
+    assert extract_code("您的 WhatsApp 验证码: 733-915\n请不要共享") == "733915"
+    assert extract_code("code 246 810 ok") == "246810"
+    assert extract_code("Your code is 246810") == "246810"
+    assert extract_code("no code here") is None
+
+    def handler(request):
+        return httpx.Response(200, json={"messages": [
+            {"id": "msg-wa", "phoneNumberId": "pn_replaced_new",
+             "from": "+18336241791", "to": "+15077075015",
+             "body": "您的 WhatsApp 验证码: 733-915",
+             "receivedAt": "2027-01-02T09:50:23.797Z",
+             "direction": "inbound", "status": "received"},
+            {"id": "msg-otp", "phoneNumberId": "pn_old",
+             "from": "12345", "to": "+15077075015",
+             "body": "verification", "createdAt": "2027-01-02T09:51:00Z",
+             "direction": "inbound", "metadata": {"otpCode": "112233"}},
+            {"id": "msg-other", "phoneNumberId": "pn_other",
+             "from": "12345", "to": "+15075559999",
+             "body": "not mine 999999", "direction": "inbound"},
+            {"id": "msg-out", "phoneNumberId": "pn_old",
+             "from": "+15077075015", "to": "+15075550111",
+             "body": "outbound 888888", "direction": "outbound"},
+        ]})
+
+    client = DialClient(api_key=FAKE_KEY,
+                        transport=httpx.MockTransport(handler))
+    result = client.poll_sms("pn_old", "+15077075015")
+    notes = {n["remote_id"]: n for n in result["messages"]}
+    assert set(notes) == {"msg-wa", "msg-otp"}
+    assert notes["msg-wa"]["send_time"] == "2027-01-02T09:50:23.797Z"
+    assert notes["msg-otp"]["code"] == "112233"

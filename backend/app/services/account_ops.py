@@ -161,10 +161,15 @@ def schedule_next_keepalive(window_start: str = "02:00", window_end: str = "06:0
 
 
 CODE_RE = re.compile(r"\b(\d{4,8})\b")
+# WhatsApp 等把验证码写成 733-915 / 733 915 分组形式，纯数字正则抓不到。
+GROUPED_CODE_RE = re.compile(r"\b(\d{3,4})[- ](\d{3,4})\b")
 
 
 def extract_code(text: str) -> str | None:
     if not text:
         return None
+    grouped = GROUPED_CODE_RE.search(text)
+    if grouped:
+        return grouped.group(1) + grouped.group(2)
     m = CODE_RE.search(text)
     return m.group(1) if m else None

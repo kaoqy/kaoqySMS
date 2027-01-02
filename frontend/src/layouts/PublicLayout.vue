@@ -5,16 +5,16 @@
       <div class="public-width top-inner">
         <BrandMark />
         <nav class="main-nav" aria-label="前台导航">
-          <RouterLink to="/" class="top-link" exact-active-class="current">号码目录</RouterLink>
-          <RouterLink to="/shop" class="top-link" exact-active-class="current">号码兑换</RouterLink>
-          <RouterLink v-if="site.username" to="/me" class="top-link" exact-active-class="current">我的工作台</RouterLink>
+          <RouterLink to="/" class="top-link" exact-active-class="current">号码</RouterLink>
+          <RouterLink to="/shop" class="top-link" exact-active-class="current">兑换</RouterLink>
+          <RouterLink v-if="site.username" to="/me" class="top-link" exact-active-class="current">工作台</RouterLink>
         </nav>
         <div class="top-tools">
           <template v-if="site.username">
-            <RouterLink to="/me" class="viewer-chip" :title="site.username" :aria-label="`我的工作台（${site.username}）`">
+            <span class="viewer-chip" :title="site.username">
               <span class="avatar" aria-hidden="true">{{ site.username.slice(0, 1).toUpperCase() }}</span>
               <span class="viewer mono">{{ site.username }}</span>
-            </RouterLink>
+            </span>
             <button type="button" class="btn btn-ghost btn-sm logout-btn" :disabled="loggingOut" @click="logout">退出</button>
           </template>
           <template v-else>
@@ -33,8 +33,7 @@
 
     <footer class="public-footer">
       <div class="public-width foot-inner">
-        <span class="foot-mark mono">kaoqySMS / SIGNAL DESK</span>
-        <span>公开目录仅展示管理员主动公开的号码与短信。</span>
+        <span class="foot-mark mono">kaoqySMS</span>
         <RouterLink to="/admin" class="inline-link admin-link"><Icon name="lock" :size="14" />管理后台</RouterLink>
       </div>
     </footer>
@@ -87,7 +86,7 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
   transition: box-shadow var(--t), background var(--t);
 }
 .public-top.scrolled { background: color-mix(in srgb, var(--surface) 94%, transparent); box-shadow: 0 10px 30px rgb(24 47 39 / 9%); }
-.top-inner { display: flex; gap: 10px 18px; justify-content: space-between; align-items: center; min-height: 60px; }
+.top-inner { display: flex; gap: 10px 18px; justify-content: space-between; align-items: center; min-height: 54px; }
 .main-nav {
   display: flex; align-items: center; gap: 3px; padding: 4px; min-width: 0;
   border: 1px solid var(--line); border-radius: var(--r-full); background: var(--muted-surface);
@@ -104,7 +103,6 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
   display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 3px 12px 3px 4px;
   border: 1px solid var(--line); border-radius: var(--r-full); background: var(--surface);
 }
-.viewer-chip:hover { border-color: var(--acc-line); background: var(--acc-soft-2); }
 .avatar {
   display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 50%;
   color: var(--desk-signal); background: var(--desk); font-weight: 750; font-size: var(--fs-13);
@@ -113,9 +111,9 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
 .register-btn { border-radius: var(--r-full); padding-inline: 16px; }
 .exit-error { margin-bottom: 12px; }
 .admin-link { display: inline-flex; gap: 6px; align-items: center; min-height: 44px; }
-.public-content { flex: 1; padding-block: clamp(14px, 3vw, 36px) clamp(36px, 5vw, 64px); }
+.public-content { flex: 1; padding-block: clamp(12px, 2.2vw, 24px) clamp(28px, 4vw, 44px); }
 .public-footer { border-top: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 55%, transparent); }
-.foot-inner { min-height: 66px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 5px 12px; padding-block: 14px; color: var(--ink-3); font-size: var(--fs-12); }
+.foot-inner { min-height: 52px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 5px 12px; padding-block: 14px; color: var(--ink-3); font-size: var(--fs-12); }
 .foot-mark { letter-spacing: .09em; }
 @media (max-width: 760px) {
   /* 紧凑两行：品牌+用户/退出/主题一行，导航一行。用户芯片只留头像，

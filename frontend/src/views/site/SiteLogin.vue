@@ -2,9 +2,8 @@
   <AuthFrame>
     <form class="site-auth-form" @submit.prevent="submit">
       <header>
-        <p class="eyebrow accent">SITE ACCESS / 01</p>
-        <h1 class="display-type">登录站点账号</h1>
-        <p class="faint">登录后可兑换号码、查看私有短信。这不是管理员登录入口。</p>
+        <h1>登录</h1>
+        <p class="faint">站点账号登录，管理员请走后台入口。</p>
       </header>
       <p v-if="registered" class="notice ok" role="status"><Icon name="checkCircle" :size="17" />注册成功，请使用新账号登录。</p>
       <p v-if="oauthMessage" class="notice bad" role="alert"><Icon name="alert" :size="17" />{{ oauthMessage }}</p>
@@ -33,8 +32,8 @@
         {{ loading ? '正在登录…' : '登录' }}<Icon v-if="!loading" name="arrowRight" :size="16" />
       </AppButton>
       <div class="site-auth-links">
-        <RouterLink :to="{ name: 'home' }" class="btn btn-ghost"><Icon name="arrowLeft" :size="15" />返回公开号码目录</RouterLink>
-        <RouterLink :to="{ name: 'siteRegister', query: nextQuery }" class="btn btn-ghost">注册站点账号</RouterLink>
+        <RouterLink :to="{ name: 'home' }" class="btn btn-ghost"><Icon name="arrowLeft" :size="15" />返回号码目录</RouterLink>
+        <RouterLink :to="{ name: 'siteRegister', query: nextQuery }" class="btn btn-ghost">注册账号</RouterLink>
       </div>
     </form>
     <template #footer><span>站点账号与管理员会话独立</span></template>

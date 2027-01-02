@@ -2,8 +2,7 @@
   <AuthFrame>
     <form class="site-auth-form" @submit.prevent="submit">
       <header>
-        <p class="eyebrow accent">SITE ACCESS / 03</p>
-        <h1 class="display-type">设置站点密码</h1>
+        <h1>设置站点密码</h1>
         <p class="faint">NodeLoc 已验证你的账号。设置一个仅用于本站的密码后，才能进入用户主页。</p>
       </header>
 

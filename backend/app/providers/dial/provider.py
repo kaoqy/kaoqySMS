@@ -88,8 +88,8 @@ class DialProvider(Provider):
 
     def empty_numbers_hint(self, country: str) -> str | None:
         if str(country or "").upper() == "US":
-            return ("Dial 号码需先同步：每账号仅一个号码，在账号页点「同步号码」"
-                    "后即可在此认领；若已认领/已分配则不会重复出现")
+            return ("Dial 不做选号：添加账号即自动同步领取号码（每账号一号），"
+                    "在号码清单查看")
         return None
 
     # ---- 账号级 ----

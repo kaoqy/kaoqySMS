@@ -75,7 +75,7 @@
           :class="{ selected: addMode === mode }" @click="chooseMode(mode)">
           <strong>{{ isDial && mode === 'manual' ? '手动填写 API Key' : MODE_LABELS[mode] }}</strong>
           <span class="faint">{{ isDial && mode === 'manual'
-            ? '已有 Dial 账号时填邮箱 + sk_live_ API Key，校验后自动同步号码与余额。'
+            ? '已有 Dial 账号时填邮箱 + sk_live_ API Key，校验后自动同步领取号码与余额，无需选号。'
             : MODE_HINTS[mode] }}</span>
         </button>
         <button v-if="isDial" type="button" class="mode-card" @click="chooseGuided">

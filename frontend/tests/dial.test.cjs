@@ -155,3 +155,14 @@ test('dial packages and pseudo payment detection', () => {
   assert.equal(dial.smsDirectionLabel('inbound'), '已接收')
   assert.equal(dial.smsDirectionLabel(undefined), '已接收')
 })
+
+test('public number detail auto-refetches while backend refreshing', () => {
+  const source = readFileSync(
+    resolve(__dirname, '../src/views/public/NumberDetail.vue'), 'utf8')
+  // 后台刷新在途时短间隔重拉，完成后按 next_refresh_after 继续守候，
+  // 否则短信已入库页面也不显示（用户实测抓不到）。
+  assert.match(source, /data\.refreshing \? 3 : \(data\.next_refresh_after/)
+  assert.match(source, /scheduleSms\(15\)/)
+  assert.match(source, /clearTimeout\(smsTimer\)/)
+  assert.doesNotMatch(source, /稍后重新打开即可看到更新/)
+})

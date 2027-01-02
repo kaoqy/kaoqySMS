@@ -2,8 +2,7 @@
   <AuthFrame>
     <form class="site-auth-form" @submit.prevent="submit">
       <header>
-        <p class="eyebrow accent">SITE ACCESS / 02</p>
-        <h1 class="display-type">注册站点账号</h1>
+        <h1>注册站点账号</h1>
         <p class="faint">创建独立的站点账号。注册成功后需要登录，才能兑换号码和查看短信。</p>
       </header>
       <div class="field">

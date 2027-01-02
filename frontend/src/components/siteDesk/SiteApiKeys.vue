@@ -2,7 +2,6 @@
   <section class="sd-stack api-panel" aria-labelledby="api-keys-title">
     <header class="sd-toolbar">
       <div>
-        <p class="eyebrow accent">AGENT ACCESS</p>
         <h2 id="api-keys-title" class="section-title">API / MCP 接入</h2>
         <p class="sd-note">
           创建 API Key 后，Agent 可以通过 MCP 端点读取<strong>你名下</strong>的号码与验证码。

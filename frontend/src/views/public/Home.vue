@@ -1,23 +1,13 @@
 <template>
   <div class="directory-page">
-    <section class="masthead" aria-labelledby="directory-title">
-      <div class="mast-copy">
-        <p class="mast-kicker mono"><span aria-hidden="true" /> SIGNAL DESK <span class="slash" aria-hidden="true">/</span> 01</p>
-        <h1 id="directory-title" class="display-type">公开号码目录</h1>
-        <p>查看管理员已公开的号码、服务有效期和收到的短信。</p>
-        <a href="#number-ledger" class="mast-action" @click.prevent="ledger?.focus()">浏览号码 <Icon name="arrowRight" :size="18" /></a>
-      </div>
-      <figure class="mast-figure" aria-hidden="true">
-        <SignalArtwork />
-        <figcaption class="mono">FIG. 01 <span>·</span> INBOUND SIGNAL</figcaption>
-      </figure>
-    </section>
-
-    <dl class="overview">
-      <div><dt>公开号码</dt><dd class="mono">{{ loaded ? numbers.length : '—' }}</dd></div>
-      <div><dt>公开短信</dt><dd class="mono">{{ loaded ? totalSms : '—' }}</dd></div>
-      <div><dt>目录更新</dt><dd class="mono at" :title="updatedAt ? fullTime(updatedAt) : undefined">{{ dateTime(updatedAt) }}</dd></div>
-    </dl>
+    <header class="page-head">
+      <h1 id="directory-title">公开号码</h1>
+      <p class="head-meta" aria-label="目录概览">
+        <span><strong class="mono">{{ loaded ? numbers.length : '—' }}</strong> 个号码</span>
+        <span><strong class="mono">{{ loaded ? totalSms : '—' }}</strong> 条短信</span>
+        <span v-if="updatedAt" :title="fullTime(updatedAt)">{{ dateTime(updatedAt) }} 更新</span>
+      </p>
+    </header>
 
     <p v-if="mineError" class="notice bad" role="alert">
       <Icon name="alert" :size="16" /><span>{{ mineError }}</span>
@@ -25,12 +15,7 @@
     </p>
     <section v-if="mine.length" id="my-numbers" class="my-lines" aria-labelledby="my-lines-title">
       <header class="ledger-head my-head">
-        <div>
-          <p class="eyebrow accent">MY LINES</p>
-          <h2 id="my-lines-title" class="section-title">我的私有号码 <span class="mono count-badge">{{ mine.length }}</span></h2>
-          <p class="my-note">只对你可见；点「进入收件箱」查看归属期间的短信。</p>
-        </div>
-        <RouterLink to="/me" class="btn btn-outline btn-sm">我的工作台 <Icon name="arrowRight" :size="14" /></RouterLink>
+        <h2 id="my-lines-title" class="section-title">我的号码 <span class="mono count-badge">{{ mine.length }}</span></h2>
       </header>
       <div class="my-grid">
         <article v-for="line in mine" :key="line.id" class="my-card">
@@ -52,10 +37,7 @@
 
     <section id="number-ledger" ref="ledger" tabindex="-1" aria-labelledby="ledger-title">
       <header class="ledger-head">
-        <div>
-          <p class="eyebrow accent">NUMBER INDEX</p>
-          <h2 id="ledger-title" class="section-title">号码清单 <span v-if="loaded" class="mono count-badge">{{ filtered.length }}</span></h2>
-        </div>
+        <h2 id="ledger-title" class="section-title">号码清单 <span v-if="loaded" class="mono count-badge">{{ filtered.length }}</span></h2>
         <div class="searchbar">
           <AppInput v-model="query" type="search" icon="search" placeholder="搜索号码、标签或国家" aria-label="搜索号码" />
         </div>
@@ -81,19 +63,17 @@
         <article v-for="n in filtered" :key="n.slug" class="number-card" :class="{ expiring: n.expiring_soon, expired: n.expired }">
           <header class="card-top">
             <span class="country-chip"><span class="live-dot" aria-hidden="true" />{{ n.country_code ? countryLabel(n.country_code) : '—' }}</span>
-            <span class="signal-bars" aria-hidden="true"><i /><i /><i /><i /></span>
-            <span class="public-badge">{{ n.expired ? '已到期' : n.expiring_soon ? '即将到期' : '公开收件' }}</span>
+            <span v-if="n.expired || n.expiring_soon" class="public-badge">{{ n.expired ? '已到期' : '即将到期' }}</span>
           </header>
           <RouterLink class="phone mono" :to="{ name: 'number', params: { slug: n.slug } }"
             :aria-label="`查看 ${formatPhone(n.phone_number, n.phone_display)} 的短信`">{{ formatPhone(n.phone_number, n.phone_display) }}</RouterLink>
-          <p class="card-label">{{ n.label || '公开号码 · 可查看收到的短信' }}</p>
-          <dl class="card-meta">
-            <div><dt>剩余有效期</dt><dd><DaysLeft :days-left="n.days_left" :expire-at="n.expire_at" :remaining-seconds="n.remaining_seconds"
-              :expired="n.expired" :expiring-soon="n.expiring_soon" :flag="false" /></dd></div>
-            <div><dt>短信</dt><dd><strong class="mono">{{ n.sms_count }}</strong> 条</dd></div>
-            <div><dt>最近短信</dt><dd>{{ n.last_sms_at ? relativeTime(n.last_sms_at) : '暂无' }}</dd></div>
-          </dl>
-          <p v-if="n.expire_at" class="expire-line"><Icon name="clock" :size="14" /><time :datetime="n.expire_at" :title="fullTime(n.expire_at, 'upstream')">{{ dateTime(n.expire_at, 'upstream') }} 到期</time></p>
+          <p v-if="n.label" class="card-label">{{ n.label }}</p>
+          <p class="card-meta">
+            <DaysLeft :days-left="n.days_left" :expire-at="n.expire_at" :remaining-seconds="n.remaining_seconds"
+              :expired="n.expired" :expiring-soon="n.expiring_soon" :flag="false" />
+            <span><strong class="mono">{{ n.sms_count }}</strong> 条短信</span>
+            <span v-if="n.last_sms_at">最近 {{ relativeTime(n.last_sms_at) }}</span>
+          </p>
           <footer class="card-actions">
             <CopyButton :text="n.phone_number" label="复制号码" />
             <RouterLink class="btn btn-primary btn-sm read-link" :to="{ name: 'number', params: { slug: n.slug } }">
@@ -115,7 +95,6 @@ import DaysLeft from '@/components/DaysLeft.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import Icon from '@/components/Icon.vue'
-import SignalArtwork from '@/components/SignalArtwork.vue'
 import { apiGet, ApiError } from '@/api/client'
 import type { PublicNumber, PublicNumbersResponse } from '@/api/types'
 import type { SiteNumber } from '@/api/siteTypes'
@@ -214,28 +193,11 @@ onUnmounted(() => { live = false; requestTicket++; mineTicket++ })
 </script>
 
 <style scoped>
-.directory-page { display: grid; gap: clamp(14px, 2.4vw, 26px); }
-.masthead {
-  position: relative; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: center;
-  min-height: 176px; border-radius: var(--r-lg); overflow: hidden; background: var(--desk); color: var(--desk-ink);
-  padding: clamp(16px, 2vw, 22px) clamp(18px, 3.6vw, 42px); gap: 18px; --focus-color: var(--desk-signal);
-}
-.mast-copy { min-width: 0; }
-.mast-kicker { display: flex; align-items: center; gap: 9px; color: var(--desk-signal); letter-spacing: .16em; font-size: var(--fs-11); font-weight: 600; }
-.mast-kicker > span:first-child { width: 7px; height: 7px; background: var(--desk-orange); }
-.slash { color: var(--desk-dim); }
-h1 { font-size: clamp(1.9rem, 4.2vw, 3.4rem); margin: 10px 0 8px; }
-.mast-copy > p:not(.mast-kicker) { color: var(--desk-dim); max-width: 31em; }
-.mast-action { margin-top: 15px; display: inline-flex; min-height: 44px; align-items: center; gap: 14px; padding: 5px 13px; color: var(--desk-signal); border: 1px solid var(--desk-line); border-radius: var(--r-sm); font-weight: 650; }
-.mast-action:hover { background: var(--desk-soft); }
-.mast-figure { width: min(100%, 218px); justify-self: end; }
-.mast-figure figcaption { display: flex; justify-content: end; gap: 8px; margin: -4px 6% 0; color: var(--desk-dim); font-size: var(--fs-10); letter-spacing: .11em; }
-.mast-figure figcaption span { color: var(--desk-orange); }
-.overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.25fr); gap: 10px; }
-.overview > div { display: grid; gap: 3px; align-content: start; min-width: 0; padding: 11px clamp(11px, 1.8vw, 18px); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--sh-1); }
-.overview dt { color: var(--ink-3); font-size: var(--fs-12); }
-.overview dd { font-size: clamp(1.2rem, 2.2vw, 1.65rem); line-height: 1.15; font-weight: 600; overflow-wrap: anywhere; }
-.overview .at { font-size: clamp(.76rem, 1.7vw, 1.22rem); margin-top: 3px; }
+.directory-page { display: grid; gap: clamp(12px, 1.8vw, 18px); }
+.page-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; }
+.page-head h1 { font-size: clamp(1.35rem, 2.4vw, 1.7rem); font-weight: 730; letter-spacing: -.02em; }
+.head-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--ink-3); font-size: var(--fs-12); }
+.head-meta strong { color: var(--ink-1); font-size: var(--fs-13); }
 .ledger-head { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 10px 18px; margin-bottom: 10px; }
 .ledger-head h2 { margin-top: 3px; }
 .count-badge { color: var(--edition); font-size: var(--fs-13); margin-left: 5px; }
@@ -254,7 +216,7 @@ h1 { font-size: clamp(1.9rem, 4.2vw, 3.4rem); margin: 10px 0 8px; }
 .country-filters button.active span { color: inherit; opacity: .78; }
 .number-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .number-card {
-  position: relative; display: grid; gap: 7px; min-width: 0; padding: 14px; overflow: hidden;
+  position: relative; display: grid; gap: 7px; min-width: 0; padding: 13px 14px; overflow: hidden;
   border: 1px solid var(--line); border-radius: 16px; background:
     radial-gradient(420px 180px at 100% -20%, var(--acc-soft), transparent 62%), var(--surface);
   box-shadow: var(--sh-1); transition: transform var(--t), border-color var(--t), box-shadow var(--t);
@@ -275,26 +237,19 @@ h1 { font-size: clamp(1.9rem, 4.2vw, 3.4rem); margin: 10px 0 8px; }
 .signal-bars i { width: 3px; border-radius: 2px; background: var(--acc); opacity: .82; }
 .signal-bars i:nth-child(1) { height: 5px; } .signal-bars i:nth-child(2) { height: 8px; }
 .signal-bars i:nth-child(3) { height: 11px; } .signal-bars i:nth-child(4) { height: 14px; }
-.public-badge, .private-badge { color: var(--ink-3); font-size: var(--fs-11); font-weight: 650; white-space: nowrap; }
+.public-badge, .private-badge { margin-left: auto; color: var(--warn); font-size: var(--fs-11); font-weight: 650; white-space: nowrap; }
 .phone {
   display: block; min-width: 0; color: var(--ink-1); font-size: clamp(1.25rem, 2.2vw, 1.6rem);
   font-weight: 760; line-height: 1.18; letter-spacing: -.035em; overflow-wrap: anywhere;
 }
 .phone:hover { color: var(--acc); }
 .card-label { color: var(--ink-2); font-size: var(--fs-13); overflow-wrap: anywhere; }
-.card-meta {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
-  padding: 9px 11px; border: 1px solid var(--line); border-radius: var(--r-md); background: color-mix(in srgb, var(--muted-surface) 72%, transparent);
-}
-.card-meta div { display: grid; gap: 3px; min-width: 0; }
-.card-meta dt { color: var(--ink-3); font-size: var(--fs-11); }
-.card-meta dd { color: var(--ink-1); font-size: var(--fs-13); font-weight: 620; overflow-wrap: anywhere; }
-.expire-line { display: flex; align-items: center; gap: 6px; color: var(--ink-3); font-size: var(--fs-12); }
+.card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; color: var(--ink-3); font-size: var(--fs-12); }
+.card-meta strong { color: var(--ink-1); }
 .card-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 1px; }
 .read-link { min-height: 40px; padding-inline: 16px; border-radius: var(--r-full); }
 .my-lines { display: grid; gap: 10px; }
 .my-head { margin-bottom: 0; }
-.my-note { color: var(--ink-3); font-size: var(--fs-12); margin-top: 4px; }
 .my-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 258px), 1fr)); gap: 10px; }
 .my-card {
   display: grid; gap: 7px; padding: 13px; min-width: 0;
@@ -307,23 +262,14 @@ h1 { font-size: clamp(1.9rem, 4.2vw, 3.4rem); margin: 10px 0 8px; }
 .my-expiry { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; padding-block: 6px; border-block: 1px solid var(--acc-line); font-size: var(--fs-12); }
 @media (max-width: 800px) { .number-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 560px) {
-  .directory-page { gap: 11px; }
-  .masthead { grid-template-columns: minmax(0, 1fr); min-height: 0; gap: 4px; padding: 12px 14px; }
-  .masthead h1 { font-size: 1.55rem; margin-block: 5px 4px; }
-  .mast-action { min-height: 40px; margin-top: 9px; }
-  .overview { gap: 7px; }
-  .overview > div { padding: 8px 10px; border-radius: 12px; }
-  .overview dd { font-size: 1.08rem; }
+  .directory-page { gap: 10px; }
+  .page-head h1 { font-size: 1.25rem; }
   .number-grid, .my-grid { gap: 8px; }
   .number-card, .my-card { padding: 11px 12px; gap: 5px; border-radius: 14px; }
   .phone { font-size: 1.18rem; }
   .my-card h3 { font-size: 1.12rem; }
-  .card-meta { padding: 7px 9px; gap: 6px; }
   .read-link { min-height: 38px; padding-inline: 13px; }
   .country-filters button { min-height: 34px; padding: 3px 9px; }
-  .mast-copy > p:not(.mast-kicker) { font-size: var(--fs-13); }
-  .mast-figure { display: none; }
-  .mast-action { margin-top: 12px; }
   .searchbar { width: 100%; }
   .searchbar :deep(.inp) { flex: 1 1 0; width: auto; }
 }

@@ -38,10 +38,10 @@
         </p>
         <dl class="detail-metadata">
           <div>
-            <dt>{{ isDial ? '真实到期（余额估算）' : `上游服务期（${providerState.nameOf(detail.provider)}）` }}</dt>
+            <dt>{{ isDial ? '真实到期（余额耗尽+7天宽限）' : `上游服务期（${providerState.nameOf(detail.provider)}）` }}</dt>
             <dd v-if="isDial"><span class="pill" :class="dialExpiry.tone">{{ dialExpiry.text }}</span></dd>
             <dd v-else><DaysLeft :days-left="detail.days_left" :expire-at="detail.expire_at" :remaining-seconds="detail.remaining_seconds" :expired="detail.expired" :expiring-soon="detail.expiring_soon" /></dd>
-            <dd v-if="isDial" class="faint secondary">充值后同步刷新估算</dd>
+            <dd v-if="isDial" class="faint secondary">月租自动从余额扣费；余额为负 7 天宽限后释放，充值回正重置宽限。同步后刷新倒计时（releaseAt 优先）</dd>
             <dd v-if="detail.expire_at" class="faint mono secondary" :title="fullTime(detail.expire_at, 'upstream')">{{ shortTime(detail.expire_at, 'upstream') }} 到期</dd>
             <dd v-if="serviceProgress !== null" class="service-progress">
               <span class="progress-track" role="progressbar" aria-label="上游服务期剩余（以 90 天为满格）"

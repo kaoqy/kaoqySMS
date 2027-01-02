@@ -528,25 +528,34 @@ class DialClient(ProviderClient):
         messages = []
         for row in _rows(payload, "messages", "items"):
             direction = str(row.get("direction") or "inbound").lower()
-            if direction == "outbound":
+            if direction in ("outbound", "outgoing", "sent"):
                 continue
             owner = _first(row, "phoneNumberId", "numberId", "phone_number_id")
-            if owner is not None and str(owner) != str(order_id):
+            recipient = _first(row, "to", "recipient", "toNumber")
+            # 号码被上游替换时 phoneNumberId 会变（旧 id 的历史并入新号）；
+            # 收件号码对得上就认领，避免整批短信被 owner 过滤掉。
+            if owner is not None and str(owner) != str(order_id) \
+                    and str(recipient or "") != str(phone_number):
                 continue
-            content = _first(row, "body", "content", "text") or ""
+            content = _first(row, "body", "content", "text", "message") or ""
             sender = _first(row, "from", "sender", "fromNumber")
-            send_time = _first(row, "createdAt", "created_at", "sendTime",
-                               "timestamp")
+            send_time = _first(row, "createdAt", "created_at", "receivedAt",
+                               "sendTime", "timestamp")
             remote_id = _first(row, "id", "messageId")
             if remote_id is None:
                 digest = hashlib.sha256(
                     f"{sender}|{send_time}|{content}".encode()).hexdigest()[:32]
                 remote_id = f"dial-{digest}"
+            metadata = row.get("metadata") if isinstance(
+                row.get("metadata"), dict) else {}
+            otp = _first(metadata, "otpCode", "otp_code", "code") \
+                or _first(row, "otpCode", "otp_code")
             messages.append({
                 "remote_id": str(remote_id),
                 "sender": str(sender) if sender is not None else None,
                 "receiver": phone_number,
                 "content": str(content),
+                "code": str(otp) if otp is not None else None,
                 "send_time": str(send_time) if send_time is not None else None,
                 "direction": "inbound",
                 "status": row.get("status"),
